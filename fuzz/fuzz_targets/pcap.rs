@@ -11,7 +11,7 @@ fuzz_target!(|data: &[u8]| {
         while let Ok(Some(_)) = reader.read_datagram() {}
     }
     if let Ok(source) = PcapSource::new(Cursor::new(data)) {
-        let mut reader = Reader::new(source, SflowProcessor);
+        let mut reader = Reader::new(source, SflowProcessor::default());
         while let Ok(Some(_)) = reader.read_datagram() {}
     }
 });

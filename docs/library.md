@@ -114,6 +114,24 @@ fn main() -> std::io::Result<()> {
 for them is not known yet, or does not match them. A count that keeps rising for an
 exporter means its templates are not arriving.
 
+`sequence` says where the datagram's sequence number stands in its stream, a stream being
+what the exporter numbers on its own: a NetFlow v5 engine, a NetFlow v9 source ID, an IPFIX
+observation domain or an sFlow sub-agent.
+
+| `Sequence` | Meaning |
+| --- | --- |
+| `Unknown` | Nothing to compare with: the first datagram of the stream, or one after an IPFIX message with an undecoded set. |
+| `InOrder` | The number is the one that was due. |
+| `Gap { missing }` | The numbers skipped ahead. |
+| `Late { recovered }` | A datagram from before the latest one: delivered out of order, or twice. |
+| `Restarted` | The numbers started over, as after a restart of the exporter. |
+
+UDP may deliver datagrams out of order, so a `Gap` is not yet a loss: the datagram may still
+arrive, as a `Late` one. The sum of `missing` less the sum of `recovered` is what was lost.
+Both are in what the protocol's sequence number counts: flows for NetFlow v5, data records
+for IPFIX, and datagrams for NetFlow v9 and sFlow. Some NetFlow v9 exporters count flows
+where RFC 3954 has them count datagrams; theirs show as a `Gap` on almost every datagram.
+
 ## Reading From a PCAP File
 
 With the `pcap` feature, `NetflowPcapReader` and `SflowPcapReader` read the UDP datagrams
@@ -328,7 +346,8 @@ The processor is stateful: it holds the templates and options of each exporter, 
 its address, so keep one per collector rather than creating one per datagram. The
 `Timestamp` is the receive time the flows are stamped with, and the `Instant` is the clock
 templates expire by. `process` is `parse` followed by `convert`; call those two yourself
-when you also want the packet as it is.
+when you also want the packet as it is, and `sequence` once for each packet, in the order
+they were received, if you want to know of missing datagrams.
 
 `SflowProcessor` is the sFlow equivalent.
 

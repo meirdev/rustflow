@@ -26,6 +26,7 @@ mod async_socket;
 #[cfg(feature = "pcap")]
 mod pcap;
 mod processor;
+mod sequence;
 mod source;
 
 use std::collections::VecDeque;
@@ -50,6 +51,7 @@ pub use self::pcap::PcapSource;
 pub use self::processor::{
     NetflowPacket, NetflowProcessor, Processor, SflowPacket, SflowProcessor, Summary,
 };
+pub use self::sequence::Sequence;
 pub use self::source::{Datagram, Recv, Source, StopHandle, UdpSource};
 use crate::ParseError;
 use crate::common_flow::{CommonFlow, FlowType};

@@ -7,7 +7,7 @@ use rustflow_core::reader::{Processor, SflowPacket, SflowProcessor};
 use rustflow_core::sflow_v5;
 
 fuzz_target!(|data: &[u8]| {
-    let mut processor = SflowProcessor;
+    let mut processor = SflowProcessor::default();
     let from = [192, 0, 2, 1].into();
     let now = Instant::now();
 

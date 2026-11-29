@@ -77,7 +77,7 @@ fn ingest(
         }
         FlowType::Sflow => collect(
             feed,
-            &mut SflowProcessor,
+            &mut SflowProcessor::default(),
             decoding.format,
             metrics,
             output,
@@ -128,7 +128,8 @@ where
         let processed = match format {
             OutputFormat::Raw => match processor.parse(src, payload, datagram.now) {
                 Ok(packet) => {
-                    let summary = P::summary(&packet);
+                    let sequence = processor.sequence(src, &packet, datagram.now);
+                    let summary = P::summary(&packet).with_sequence(sequence);
                     output.push_raw(&packet, summary.flows)?;
                     Ok(summary)
                 }
