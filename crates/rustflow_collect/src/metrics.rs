@@ -10,7 +10,7 @@ use prometheus_client::metrics::family::Family;
 use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::registry::Registry;
 use rustc_hash::FxHashMap;
-use rustflow_core::reader::Summary;
+use rustflow_core::reader::{Sequence, Summary};
 use tiny_http::{Response, Server};
 
 use crate::enrich::TableMetrics;
@@ -43,6 +43,15 @@ pub struct InputMetrics {
     /// Data sets dropped for lack of a matching template, by protocol
     /// version and source.
     pub undecoded_sets: Family<TypeSourceLabel, Counter>,
+    /// What sequence numbers skipped over, by protocol version and source,
+    /// in what the version's numbers count: flows for NetFlow v5, data
+    /// records for IPFIX, datagrams for NetFlow v9 and sFlow.
+    pub sequence_missing: Family<TypeSourceLabel, Counter>,
+    /// What late datagrams brought of the missing, in the same unit.
+    pub sequence_recovered: Family<TypeSourceLabel, Counter>,
+    /// Times the sequence numbers started over, by protocol version and
+    /// source.
+    pub sequence_restarts: Family<TypeSourceLabel, Counter>,
     /// Datagrams of an unknown protocol version, by source.
     pub unknown_version: Family<SourceLabel, Counter>,
     /// Unix time of the last datagram, by protocol family and source.
@@ -75,6 +84,21 @@ impl InputMetrics {
             "undecoded_sets",
             "Total data sets dropped for lack of a matching template",
             self.undecoded_sets.clone(),
+        );
+        registry.register(
+            "sequence_missing",
+            "Total flows, records or datagrams that sequence numbers skipped over",
+            self.sequence_missing.clone(),
+        );
+        registry.register(
+            "sequence_recovered",
+            "Total flows, records or datagrams missing at first and received late",
+            self.sequence_recovered.clone(),
+        );
+        registry.register(
+            "sequence_restarts",
+            "Total times an exporter's sequence numbers started over",
+            self.sequence_restarts.clone(),
         );
         registry.register(
             "unknown_version",
@@ -139,6 +163,9 @@ struct ExporterCounters {
     flows_processed: Counter,
     parse_errors: Counter,
     undecoded_sets: Counter,
+    sequence_missing: Counter,
+    sequence_recovered: Counter,
+    sequence_restarts: Counter,
 }
 
 pub struct ExporterMetrics {
@@ -200,6 +227,9 @@ impl ExporterMetrics {
                 flows_processed: input.flows_processed.get_or_create_owned(&by_version),
                 parse_errors: input.parse_errors.get_or_create_owned(&by_version),
                 undecoded_sets: input.undecoded_sets.get_or_create_owned(&by_version),
+                sequence_missing: input.sequence_missing.get_or_create_owned(&by_version),
+                sequence_recovered: input.sequence_recovered.get_or_create_owned(&by_version),
+                sequence_restarts: input.sequence_restarts.get_or_create_owned(&by_version),
             }
         })
     }
@@ -212,6 +242,12 @@ impl ExporterMetrics {
         counters
             .undecoded_sets
             .inc_by(summary.undecoded_sets as u64);
+        match summary.sequence {
+            Sequence::Gap { missing } => counters.sequence_missing.inc_by(missing.into()),
+            Sequence::Late { recovered } => counters.sequence_recovered.inc_by(recovered.into()),
+            Sequence::Restarted => counters.sequence_restarts.inc(),
+            _ => 0,
+        };
     }
 
     pub fn record_parse_error(&mut self, src: IpAddr, version: &'static str, bytes: usize) {

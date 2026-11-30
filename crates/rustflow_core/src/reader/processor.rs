@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 
+use super::sequence::{Sequence, Sequences};
 use super::{ReadError, nanoseconds};
 use crate::common_flow::{
     CommonFlow, ExporterOptions, ExtraFields, FlowType, extend_with_extra, from_ipfix,
@@ -39,8 +40,14 @@ pub trait Processor {
         flows: &mut impl Extend<CommonFlow>,
     );
 
-    /// What a packet holds.
+    /// What a packet holds. Its [`Summary::sequence`] is not known here;
+    /// [`sequence`](Self::sequence) tells it.
     fn summary(packet: &Self::Packet) -> Summary;
+
+    /// Where the packet's sequence number stands in its stream, which the
+    /// packet then moves on: to be asked once for each packet received, in
+    /// the order they were.
+    fn sequence(&mut self, from: IpAddr, packet: &Self::Packet, now: Instant) -> Sequence;
 
     /// Parses a datagram and adds its flows to `flows`, in one step.
     fn process(
@@ -53,7 +60,8 @@ pub trait Processor {
     ) -> Result<Summary, ReadError> {
         let packet = self.parse(from, payload, now)?;
         self.convert(from, &packet, nanoseconds(received), now, flows);
-        Ok(Self::summary(&packet))
+        let sequence = self.sequence(from, &packet, now);
+        Ok(Self::summary(&packet).with_sequence(sequence))
     }
 }
 
@@ -67,6 +75,8 @@ pub struct Summary {
     /// The data sets it could not decode, for lack of a template that
     /// matches them. How many records they held is not known.
     pub undecoded_sets: usize,
+    /// Whether datagrams of its stream went missing before it.
+    pub sequence: Sequence,
 }
 
 impl Summary {
@@ -75,11 +85,17 @@ impl Summary {
             flow_type,
             flows,
             undecoded_sets: 0,
+            sequence: Sequence::Unknown,
         }
     }
 
     pub fn with_undecoded_sets(mut self, undecoded_sets: usize) -> Self {
         self.undecoded_sets = undecoded_sets;
+        self
+    }
+
+    pub fn with_sequence(mut self, sequence: Sequence) -> Self {
+        self.sequence = sequence;
         self
     }
 }
@@ -120,6 +136,60 @@ impl NetflowPacket {
             Self::Ipfix(packet) => undecoded(&packet.sets),
         }
     }
+
+    /// The stream that numbers the packet, its sequence number, and how far
+    /// the packet moves that number on.
+    fn sequence(&self) -> (NetflowStream, u32, Option<u32>) {
+        match self {
+            Self::V5(packet) => {
+                let header = &packet.header;
+                let stream = NetflowStream::V5 {
+                    engine_type: header.engine_type,
+                    engine_id: header.engine_id,
+                };
+                let flows = u32::try_from(packet.flow_records.len()).ok();
+                (stream, header.flow_sequence, flows)
+            }
+            Self::V9(packet) => {
+                let header = &packet.header;
+                let stream = NetflowStream::V9 {
+                    source_id: header.source_id,
+                };
+                (stream, header.sequence_number, Some(1))
+            }
+            Self::Ipfix(packet) => {
+                let header = &packet.header;
+                let stream = NetflowStream::Ipfix {
+                    observation_domain_id: header.observation_domain_id,
+                };
+                (stream, header.sequence_number, ipfix_records(&packet.sets))
+            }
+        }
+    }
+}
+
+/// What an exporter numbers on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum NetflowStream {
+    V5 { engine_type: u8, engine_id: u8 },
+    V9 { source_id: u32 },
+    Ipfix { observation_domain_id: u32 },
+}
+
+/// The records an IPFIX sequence number counts (RFC 7011 §3.1): those of
+/// data sets, options data included, and not template records. An undecoded
+/// set holds a number of them that is not known.
+fn ipfix_records(sets: &[ipfix::Set]) -> Option<u32> {
+    let mut records = 0;
+    for set in sets {
+        records += match set {
+            Set::Data(data_set) => data_set.records.len(),
+            Set::OptionsData(data_set) => data_set.records.len(),
+            Set::Undecoded { .. } => return None,
+            Set::Templates(_) | Set::OptionsTemplates(_) | Set::Unknown(_) => 0,
+        };
+    }
+    u32::try_from(records).ok()
 }
 
 fn data_records<S>(sets: &[Set<S>]) -> usize {
@@ -141,6 +211,7 @@ pub struct NetflowProcessor {
     template_ttl: Duration,
     exporters: BoundedTimedMap<IpAddr, Exporter>,
     extra_fields: ExtraFields,
+    sequences: Sequences<(IpAddr, NetflowStream)>,
 }
 
 #[derive(Debug)]
@@ -174,6 +245,7 @@ impl NetflowProcessor {
             template_ttl: TEMPLATE_TTL,
             exporters: BoundedTimedMap::new(MAX_EXPORTERS, TEMPLATE_TTL),
             extra_fields: ExtraFields::default(),
+            sequences: Sequences::default(),
         }
     }
 
@@ -271,6 +343,7 @@ impl Processor for NetflowProcessor {
             template_ttl,
             exporters,
             extra_fields,
+            ..
         } = self;
         match packet {
             NetflowPacket::V5(packet) => flows.extend(from_netflow_v5(packet, from, received_ns)),
@@ -290,6 +363,11 @@ impl Processor for NetflowProcessor {
     fn summary(packet: &NetflowPacket) -> Summary {
         Summary::new(packet.flow_type(), packet.flow_count())
             .with_undecoded_sets(packet.undecoded_sets())
+    }
+
+    fn sequence(&mut self, from: IpAddr, packet: &NetflowPacket, now: Instant) -> Sequence {
+        let (stream, number, step) = packet.sequence();
+        self.sequences.observe((from, stream), number, step, now)
     }
 }
 
@@ -320,7 +398,17 @@ impl SflowPacket {
 }
 
 #[derive(Debug, Default)]
-pub struct SflowProcessor;
+pub struct SflowProcessor {
+    sequences: Sequences<SflowStream>,
+}
+
+/// A sub-agent, which numbers its datagrams on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct SflowStream {
+    from: IpAddr,
+    agent_address: Option<IpAddr>,
+    sub_agent_id: u32,
+}
 
 impl Processor for SflowProcessor {
     type Packet = SflowPacket;
@@ -361,5 +449,17 @@ impl Processor for SflowProcessor {
 
     fn summary(packet: &SflowPacket) -> Summary {
         Summary::new(packet.flow_type(), packet.flow_count())
+    }
+
+    fn sequence(&mut self, from: IpAddr, packet: &SflowPacket, now: Instant) -> Sequence {
+        let SflowPacket::V5(packet) = packet;
+        let header = &packet.header;
+        let stream = SflowStream {
+            from,
+            agent_address: header.agent_address,
+            sub_agent_id: header.sub_agent_id,
+        };
+        self.sequences
+            .observe(stream, header.sequence_number, Some(1), now)
     }
 }
