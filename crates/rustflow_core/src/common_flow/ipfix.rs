@@ -41,7 +41,7 @@ pub fn from_ipfix<'a>(
             header.sequence_number,
         )
     };
-    data_records(&packet.sets).map(move |(fields, record)| {
+    data_records(&packet.sets).map(move |(template, fields, record)| {
         // A PSAMP packet report carries the sampled packet's first octets.
         // Its headers go in first, so that the elements the record states
         // overwrite them, whatever their order in the template.
@@ -53,7 +53,7 @@ pub fn from_ipfix<'a>(
             dissect(&mut flow, protocol, &mut octets);
         }
         let mut flow = record_flow(flow, &export, fields, record, |sampler| {
-            options.sampling_rate(domain, sampler, now)
+            options.sampling_rate(domain, template, sampler, now)
         });
         if section.is_some() {
             // A packet report is about one packet.

@@ -9,6 +9,7 @@ pub(super) struct SamplingParams {
     size: Option<u32>,
     population: Option<u32>,
     sampler: Option<u64>,
+    template: Option<u16>,
 }
 
 impl SamplingParams {
@@ -23,12 +24,19 @@ impl SamplingParams {
             ElementId::SAMPLING_SIZE => self.size = number(),
             ElementId::SAMPLING_POPULATION => self.population = number(),
             ElementId::SAMPLER_ID | ElementId::SELECTOR_ID => self.sampler = value.as_u64(),
+            ElementId::TEMPLATE_ID => {
+                self.template = value.as_u64().and_then(|n| u16::try_from(n).ok());
+            }
             _ => {}
         }
     }
 
     pub(super) fn sampler(&self) -> Option<u64> {
         self.sampler
+    }
+
+    pub(super) fn template(&self) -> Option<u16> {
+        self.template
     }
 
     /// The 1-in-N rate. The PSAMP pairs (RFC 5477) select

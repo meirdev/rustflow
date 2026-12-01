@@ -1,0 +1,194 @@
+{
+  "reference": "RFC 7011 section 3.4.2.1, RFC 5477 sections 8.2.1 and 8.2.2",
+  "description": "Nokia states its sampling in an options record scoped by observationDomainId and templateId: systematic count-based sampling, samplingPacketInterval 1 and samplingPacketSpace 4999, 1 packet in every 5000. The templateId names the data records the rate is for, those of template 1610; another options record gives template 1611 1 in 1000, and the records of template 1612, which no options record names, have no rate.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 368,
+        "export_time": 1700000000,
+        "sequence_number": 33405,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 1610,
+                "fields": [
+                  { "information_element_id": 27, "field_length": 16 },
+                  { "information_element_id": 28, "field_length": 16 },
+                  { "information_element_id": 2, "field_length": 8 },
+                  { "information_element_id": 1, "field_length": 8 },
+                  { "information_element_id": 4, "field_length": 1 }
+                ]
+              },
+              {
+                "template_id": 1611,
+                "fields": [
+                  { "information_element_id": 27, "field_length": 16 },
+                  { "information_element_id": 28, "field_length": 16 },
+                  { "information_element_id": 2, "field_length": 8 },
+                  { "information_element_id": 1, "field_length": 8 },
+                  { "information_element_id": 4, "field_length": 1 }
+                ]
+              },
+              {
+                "template_id": 1612,
+                "fields": [
+                  { "information_element_id": 27, "field_length": 16 },
+                  { "information_element_id": 28, "field_length": 16 },
+                  { "information_element_id": 2, "field_length": 8 },
+                  { "information_element_id": 1, "field_length": 8 },
+                  { "information_element_id": 4, "field_length": 1 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 50210,
+                "scope_fields": [
+                  { "information_element_id": 149, "field_length": 4 },
+                  { "information_element_id": 145, "field_length": 2 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 304, "field_length": 2 },
+                  { "information_element_id": 305, "field_length": 4 },
+                  { "information_element_id": 306, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 50210,
+            "records": [
+              {
+                "observationDomainId": 0,
+                "templateId": 1610,
+                "selectorAlgorithm": 1,
+                "samplingPacketInterval": 1,
+                "samplingPacketSpace": 4999
+              },
+              {
+                "observationDomainId": 0,
+                "templateId": 1611,
+                "selectorAlgorithm": 1,
+                "samplingPacketInterval": 1,
+                "samplingPacketSpace": 999
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 1610,
+            "records": [
+              {
+                "sourceIPv6Address": "2001:db8:1::1",
+                "destinationIPv6Address": "2001:db8:2::1",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 8048,
+                "protocolIdentifier": 17
+              },
+              {
+                "sourceIPv6Address": "2001:db8:1::2",
+                "destinationIPv6Address": "2001:db8:2::1",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 8048,
+                "protocolIdentifier": 17
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 1611,
+            "records": [
+              {
+                "sourceIPv6Address": "2001:db8:1::3",
+                "destinationIPv6Address": "2001:db8:2::1",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 8048,
+                "protocolIdentifier": 17
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 1612,
+            "records": [
+              {
+                "sourceIPv6Address": "2001:db8:1::4",
+                "destinationIPv6Address": "2001:db8:2::1",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 8048,
+                "protocolIdentifier": 17
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 33405,
+      "observation_domain_id": 0,
+      "src_addr": "2001:db8:1::1",
+      "dst_addr": "2001:db8:2::1",
+      "packets": 1,
+      "bytes": 8048,
+      "proto": 17,
+      "sampling_rate": 5000,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 33405,
+      "observation_domain_id": 0,
+      "src_addr": "2001:db8:1::2",
+      "dst_addr": "2001:db8:2::1",
+      "packets": 1,
+      "bytes": 8048,
+      "proto": 17,
+      "sampling_rate": 5000,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 33405,
+      "observation_domain_id": 0,
+      "src_addr": "2001:db8:1::3",
+      "dst_addr": "2001:db8:2::1",
+      "packets": 1,
+      "bytes": 8048,
+      "proto": 17,
+      "sampling_rate": 1000,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 33405,
+      "observation_domain_id": 0,
+      "src_addr": "2001:db8:1::4",
+      "dst_addr": "2001:db8:2::1",
+      "packets": 1,
+      "bytes": 8048,
+      "proto": 17,
+      "etype": 34525
+    }
+  ]
+}

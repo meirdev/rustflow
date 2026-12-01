@@ -32,9 +32,9 @@ pub fn from_netflow_v9<'a>(
             header.sequence_number,
         )
     };
-    data_records(&packet.flow_sets).map(move |(fields, record)| {
+    data_records(&packet.flow_sets).map(move |(template, fields, record)| {
         let mut flow = record_flow(flow.clone(), &export, fields, record, |sampler| {
-            options.sampling_rate(domain, sampler, now)
+            options.sampling_rate(domain, template, sampler, now)
         });
         // "If not present in the template, then version 4 is assumed"
         // (RFC 3954 §8, IP_PROTOCOL_VERSION).

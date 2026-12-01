@@ -7,6 +7,7 @@ sampling rate applies to a record, so their flows matter as much as their
 packets.
 """
 
+import ipfix
 from netflow_v9 import (
     SYSTEM,
     data,
@@ -84,5 +85,58 @@ def system_sampler_in_another_source_id() -> Case:
     )
 
 
+def sampler_scoped_to_its_template() -> Case:
+    flows = [(27, 16), (28, 16), (2, 8), (1, 8), (4, 1)]
+    flow_names = [
+        "sourceIPv6Address",
+        "destinationIPv6Address",
+        "packetDeltaCount",
+        "octetDeltaCount",
+        "protocolIdentifier",
+    ]
+    sampler = [(304, 2), (305, 4), (306, 4)]
+    sampler_names = [
+        "observationDomainId",
+        "templateId",
+        "selectorAlgorithm",
+        "samplingPacketInterval",
+        "samplingPacketSpace",
+    ]
+
+    def flow(src: str) -> list:
+        return [IP(src), IP("2001:db8:2::1"), U(1, 8), U(8048, 8), U(17, 1)]
+
+    def sampling(template_id: int, space: int) -> list:
+        # Systematic count-based sampling (RFC 5475): 1 packet, then
+        # `space` skipped.
+        return [U(0, 4), U(template_id, 2), U(1, 2), U(1, 4), U(space, 4)]
+
+    return case(
+        "sampler_scoped_to_its_template",
+        "RFC 7011 section 3.4.2.1, RFC 5477 sections 8.2.1 and 8.2.2",
+        "Nokia states its sampling in an options record scoped by "
+        "observationDomainId and templateId: systematic count-based "
+        "sampling, samplingPacketInterval 1 and samplingPacketSpace 4999, "
+        "1 packet in every 5000. The templateId names the data records "
+        "the rate is for, those of template 1610; another options record "
+        "gives template 1611 1 in 1000, and the records of template 1612, "
+        "which no options record names, have no rate.",
+        [
+            ipfix.message(
+                [
+                    ipfix.templates(ipfix.template(1610, flows), ipfix.template(1611, flows), ipfix.template(1612, flows)),
+                    ipfix.options_templates(ipfix.options_template(50210, [(149, 4), (145, 2)], sampler), padding=b"\0\0"),
+                    ipfix.options_data(50210, sampler_names, [sampling(1610, 4999), sampling(1611, 999)]),
+                    ipfix.data(1610, flow_names, [flow("2001:db8:1::1"), flow("2001:db8:1::2")]),
+                    ipfix.data(1611, flow_names, [flow("2001:db8:1::3")]),
+                    ipfix.data(1612, flow_names, [flow("2001:db8:1::4")]),
+                ],
+                sequence_number=33405,
+                src=EXPORTER,
+            ),
+        ],
+    )
+
+
 def cases() -> list[Case]:
-    return [system_sampler_in_another_source_id()]
+    return [system_sampler_in_another_source_id(), sampler_scoped_to_its_template()]
