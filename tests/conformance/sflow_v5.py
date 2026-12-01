@@ -214,6 +214,44 @@ def extended_url(direction: int, url: str, host: str) -> Pair:
     return structure("ExtendedUrl", 1005, [("direction", u32(direction), name), text_field("url", url), text_field("host", host)])
 
 
+def u32s(key: str, values: list[int]) -> tuple[str, bytes, object]:
+    return key, array([u32(v) for v in values]), values
+
+
+def label_entry(label: int, exp: int, bottom: bool, ttl: int) -> int:
+    """An MPLS label stack entry (RFC 3032 section 2.1)."""
+    return label << 12 | exp << 9 | bottom << 8 | ttl
+
+
+def extended_mpls(nexthop: str | None, in_stack: list[int], out_stack: list[int]) -> Pair:
+    return structure("ExtendedMpls", 1006, [addr("nexthop", nexthop), u32s("in_stack", in_stack), u32s("out_stack", out_stack)])
+
+
+def extended_nat(src: str | None, dst: str | None) -> Pair:
+    return structure("ExtendedNat", 1007, [addr("src_address", src), addr("dst_address", dst)])
+
+
+def extended_mpls_tunnel(name: str, tunnel_id: int, cos: int) -> Pair:
+    return structure("ExtendedMplsTunnel", 1008, [text_field("tunnel_lsp_name", name), n32("tunnel_id", tunnel_id), n32("tunnel_cos", cos)])
+
+
+def extended_mpls_vc(name: str, vc_id: int, cos: int) -> Pair:
+    return structure("ExtendedMplsVc", 1009, [text_field("vc_instance_name", name), n32("vll_vc_id", vc_id), n32("vc_label_cos", cos)])
+
+
+def extended_mpls_ftn(description: str, mask: int) -> Pair:
+    return structure("ExtendedMplsFtn", 1010, [text_field("mpls_ftn_descr", description), n32("mpls_ftn_mask", mask)])
+
+
+def extended_mpls_ldp_fec(prefix_length: int) -> Pair:
+    return structure("ExtendedMplsLdpFec", 1011, [n32("mpls_fec_addr_prefix_length", prefix_length)])
+
+
+def extended_vlantunnel(stack: list[int]) -> Pair:
+    # The specification's name, without an underscore before "tunnel".
+    return structure("ExtendedVlantunnel", 1012, [u32s("stack", stack)])
+
+
 def extended_egress_queue(queue: int) -> Pair:
     return structure("ExtendedEgressQueue", 1036, [n32("queue", queue)])
 
@@ -727,6 +765,69 @@ def cases() -> list[Case]:
                 "sflow_5.extended_user.source_character_set": ["106", "0", "3", "3"],
                 "sflow_5.extended_url.url": ["/", "/ab", "/index.html?q=1"],
                 "sflow_245.vlan.in": ["1"],
+            },
+        )
+    )
+
+    pe = label_entry(299_776, 0, False, 255)
+    vpn = label_entry(16, 5, True, 64)
+    out.append(
+        case(
+            "s5_extended_mpls_nat_vlantunnel",
+            f"{SPEC}, extended_mpls (format 1006) to extended_vlantunnel (1012)",
+            "MPLS data: label stacks of two entries, of one, and empty, "
+            "with a next hop of each address type, and an entry with "
+            "every bit set; NAT data with addresses of each type; MPLS "
+            "tunnel, VC, FTN and LDP FEC data, whose names are XDR "
+            "strings of 0 to 6 bytes; and VLAN tunnel data with two "
+            "stripped tags, one, and none.",
+            [
+                datagram(
+                    [
+                        simple_flow(1, [extended_mpls("203.0.113.1", [pe, vpn], [vpn]), extended_nat("192.0.2.10", "198.51.100.20")]),
+                        simple_flow(2, [extended_mpls("2001:db8::1", [vpn], []), extended_nat(None, "2001:db8::2")]),
+                        simple_flow(3, [extended_mpls(None, [], [2**32 - 1]), extended_nat(None, None)]),
+                        simple_flow(
+                            4,
+                            [
+                                extended_mpls_tunnel("lsp-pe2", 7, 5),
+                                extended_mpls_vc("vc-100", 100, 3),
+                                extended_mpls_ftn("ftn", 1),
+                                extended_mpls_ldp_fec(24),
+                                extended_vlantunnel([0x88A8_0064, 0x8100_00C8]),
+                            ],
+                        ),
+                        simple_flow(
+                            5,
+                            [
+                                extended_mpls_tunnel("", 0, 0),
+                                extended_mpls_vc("a", 2**32 - 1, 2**32 - 1),
+                                extended_mpls_ftn("abcdef", 0),
+                                extended_mpls_ldp_fec(128),
+                                extended_vlantunnel([0x8100_0001]),
+                                extended_vlantunnel([]),
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={
+                "sflow_245.nexthop": ["203.0.113.1"],
+                "sflow_245.nexthop.v6": ["2001:db8::1"],
+                "sflow_245.ipv4_src": ["192.0.2.10"],
+                "sflow_245.ipv4_dst": ["198.51.100.20"],
+                "sflow_245.ipv6_dst": ["2001:db8::2"],
+                "sflow_245.extended_mpls.in_label": [str(pe), str(vpn), str(vpn)],
+                "sflow_245.extended_mpls.out_label": [str(vpn), str(2**32 - 1)],
+                "sflow_5.extended_mpls_tunnel.tunnel_name": ["lsp-pe2"],
+                "sflow_5.extended_mpls_tunnel.id": ["7", "0"],
+                "sflow_5.extended_mpls_vc.vc_instance_name": ["vc-100", "a"],
+                "sflow_5.extended_mpls_vc.id": ["100", str(2**32 - 1)],
+                "sflow_5.extended_mpls.ftn_description": ["ftn", "abcdef"],
+                "sflow_5.extended_mpls.ftn_mask": ["1", "0"],
+                "sflow_5.extended_mpls.fec_address_prefix_length": ["24", "128"],
+                "sflow_5.extended_vlan_tunnel.number_of_layers": ["2", "1", "0"],
+                "sflow_5.extended_vlan_tunnel.tpid_tci_pair": [str(0x88A8_0064), str(0x8100_00C8), str(0x8100_0001)],
             },
         )
     )

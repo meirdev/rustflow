@@ -290,6 +290,13 @@ fn flow_record_format(record: &FlowRecord) -> DataFormat {
         FlowRecord::ExtendedGateway(_) => standard(EXTENDED_GATEWAY),
         FlowRecord::ExtendedUser(_) => standard(EXTENDED_USER),
         FlowRecord::ExtendedUrl(_) => standard(EXTENDED_URL),
+        FlowRecord::ExtendedMpls(_) => standard(EXTENDED_MPLS),
+        FlowRecord::ExtendedNat(_) => standard(EXTENDED_NAT),
+        FlowRecord::ExtendedMplsTunnel(_) => standard(EXTENDED_MPLS_TUNNEL),
+        FlowRecord::ExtendedMplsVc(_) => standard(EXTENDED_MPLS_VC),
+        FlowRecord::ExtendedMplsFtn(_) => standard(EXTENDED_MPLS_FTN),
+        FlowRecord::ExtendedMplsLdpFec(_) => standard(EXTENDED_MPLS_LDP_FEC),
+        FlowRecord::ExtendedVlanTunnel(_) => standard(EXTENDED_VLAN_TUNNEL),
         FlowRecord::ExtendedEgressQueue(_) => standard(EXTENDED_EGRESS_QUEUE),
         FlowRecord::ExtendedAcl(_) => standard(EXTENDED_ACL),
         FlowRecord::ExtendedFunction(_) => standard(EXTENDED_FUNCTION),
@@ -454,6 +461,62 @@ fn put_flow_record_body(out: &mut impl BufMut, record: &FlowRecord) {
             out.put_u32((*direction).into());
             put_opaque(out, url.as_bytes());
             put_opaque(out, host.as_bytes());
+        }
+        FlowRecord::ExtendedMpls(record) => {
+            let ExtendedMpls {
+                nexthop,
+                in_stack,
+                out_stack,
+            } = record;
+            put_address(out, *nexthop);
+            put_u32s(out, in_stack);
+            put_u32s(out, out_stack);
+        }
+        FlowRecord::ExtendedNat(record) => {
+            let ExtendedNat {
+                src_address,
+                dst_address,
+            } = record;
+            put_address(out, *src_address);
+            put_address(out, *dst_address);
+        }
+        FlowRecord::ExtendedMplsTunnel(record) => {
+            let ExtendedMplsTunnel {
+                tunnel_lsp_name,
+                tunnel_id,
+                tunnel_cos,
+            } = record;
+            put_opaque(out, tunnel_lsp_name.as_bytes());
+            out.put_u32(*tunnel_id);
+            out.put_u32(*tunnel_cos);
+        }
+        FlowRecord::ExtendedMplsVc(record) => {
+            let ExtendedMplsVc {
+                vc_instance_name,
+                vll_vc_id,
+                vc_label_cos,
+            } = record;
+            put_opaque(out, vc_instance_name.as_bytes());
+            out.put_u32(*vll_vc_id);
+            out.put_u32(*vc_label_cos);
+        }
+        FlowRecord::ExtendedMplsFtn(record) => {
+            let ExtendedMplsFtn {
+                mpls_ftn_descr,
+                mpls_ftn_mask,
+            } = record;
+            put_opaque(out, mpls_ftn_descr.as_bytes());
+            out.put_u32(*mpls_ftn_mask);
+        }
+        FlowRecord::ExtendedMplsLdpFec(record) => {
+            let ExtendedMplsLdpFec {
+                mpls_fec_addr_prefix_length,
+            } = record;
+            out.put_u32(*mpls_fec_addr_prefix_length);
+        }
+        FlowRecord::ExtendedVlanTunnel(record) => {
+            let ExtendedVlanTunnel { stack } = record;
+            put_u32s(out, stack);
         }
         FlowRecord::ExtendedEgressQueue(record) => {
             let ExtendedEgressQueue { queue } = record;
