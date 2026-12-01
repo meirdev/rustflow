@@ -90,6 +90,12 @@ def instant(text: str) -> tuple[int, int]:
     return seconds, int(fraction.ljust(9, "0")) if fraction else 0
 
 
+def ms_before(uptime: int, earlier: int) -> int:
+    """How long before `uptime` a reading of the 32-bit millisecond uptime
+    counter is: the nearest of its readings, which may be after it."""
+    return (uptime - earlier + ERA // 2) % ERA - ERA // 2
+
+
 def nearest_era(seconds: int, epoch: int, reference: int) -> int:
     """A 32-bit seconds counter starting at `epoch`, in the era nearest
     `reference`."""
@@ -123,7 +129,7 @@ def netflow_v5(base: dict, sender: str, packet: dict) -> list[dict]:
     export_ns = packet["unix_secs"] * NS + packet["unix_nsecs"]
 
     def uptime_ns(uptime: int) -> int:
-        return export_ns - ((packet["sys_uptime"] - uptime) % ERA) * MS
+        return export_ns - ms_before(packet["sys_uptime"], uptime) * MS
 
     rate = packet["sampling_interval"]["interval"]
     out = []
@@ -334,7 +340,7 @@ def record_flow(flow: dict, record: dict, export_secs: int, uptime: int | None, 
         n = narrow(value, 32)
         if n is None or uptime is None:
             return None
-        return export_secs * NS - ((uptime - n) % ERA) * MS
+        return export_secs * NS - ms_before(uptime, n) * MS
 
     def put(key, value):
         if value is not None:
@@ -343,6 +349,16 @@ def record_flow(flow: dict, record: dict, export_secs: int, uptime: int | None, 
     def fill(key, value):
         if flow.get(key) is None:
             flow[key] = value
+
+    def interface(key, value):
+        """A logical interface: 0, unknown, does not replace a known one."""
+        if value != 0 or flow.get(key) is None:
+            put(key, value)
+
+    def physical_interface(key, value):
+        """Stands in for a logical interface missing or 0."""
+        if flow.get(key) in (None, 0):
+            put(key, value)
 
     for name, value in elements(record):
         match name:
@@ -407,9 +423,13 @@ def record_flow(flow: dict, record: dict, export_secs: int, uptime: int | None, 
             case "icmpCodeIPv4" | "icmpCodeIPv6":
                 put("icmp_code", narrow(value, 8))
             case "ingressInterface":
-                put("in_if", narrow(value, 32))
+                interface("in_if", narrow(value, 32))
             case "egressInterface":
-                put("out_if", narrow(value, 32))
+                interface("out_if", narrow(value, 32))
+            case "ingressPhysicalInterface":
+                physical_interface("in_if", narrow(value, 32))
+            case "egressPhysicalInterface":
+                physical_interface("out_if", narrow(value, 32))
             case "bgpSourceAsNumber":
                 put("src_as", narrow(value, 32))
             case "bgpDestinationAsNumber":

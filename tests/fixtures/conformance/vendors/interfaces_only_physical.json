@@ -1,0 +1,199 @@
+{
+  "reference": "RFC 7012 sections 5.3.2 and 5.3.3, IANA elements 252 and 253",
+  "description": "Nokia SR OS sends the interfaces as ingressPhysicalInterface and egressPhysicalInterface, ifIndex values such as 1342177292, with ingressInterface and egressInterface 0 or left out. They stand in for an interface that is missing or 0, whichever comes first in the template; a logical interface that is known is kept.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 324,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 16777216,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 8 },
+                  { "information_element_id": 2, "field_length": 8 },
+                  { "information_element_id": 10, "field_length": 4 },
+                  { "information_element_id": 14, "field_length": 4 },
+                  { "information_element_id": 252, "field_length": 4 },
+                  { "information_element_id": 253, "field_length": 4 }
+                ]
+              },
+              {
+                "template_id": 257,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 8 },
+                  { "information_element_id": 2, "field_length": 8 },
+                  { "information_element_id": 252, "field_length": 4 },
+                  { "information_element_id": 253, "field_length": 4 },
+                  { "information_element_id": 10, "field_length": 4 },
+                  { "information_element_id": 14, "field_length": 4 }
+                ]
+              },
+              {
+                "template_id": 258,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 8 },
+                  { "information_element_id": 2, "field_length": 8 },
+                  { "information_element_id": 252, "field_length": 4 },
+                  { "information_element_id": 253, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.10",
+                "octetDeltaCount": 1500,
+                "packetDeltaCount": 1,
+                "ingressInterface": 0,
+                "egressInterface": 0,
+                "ingressPhysicalInterface": 1342177292,
+                "egressPhysicalInterface": 1342177293
+              },
+              {
+                "sourceIPv4Address": "192.0.2.11",
+                "destinationIPv4Address": "198.51.100.10",
+                "octetDeltaCount": 1500,
+                "packetDeltaCount": 1,
+                "ingressInterface": 7,
+                "egressInterface": 8,
+                "ingressPhysicalInterface": 1342177292,
+                "egressPhysicalInterface": 1342177293
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.12",
+                "destinationIPv4Address": "198.51.100.10",
+                "octetDeltaCount": 1500,
+                "packetDeltaCount": 1,
+                "ingressPhysicalInterface": 1342177292,
+                "egressPhysicalInterface": 1342177293,
+                "ingressInterface": 0,
+                "egressInterface": 0
+              },
+              {
+                "sourceIPv4Address": "192.0.2.13",
+                "destinationIPv4Address": "198.51.100.10",
+                "octetDeltaCount": 1500,
+                "packetDeltaCount": 1,
+                "ingressPhysicalInterface": 1342177292,
+                "egressPhysicalInterface": 1342177293,
+                "ingressInterface": 7,
+                "egressInterface": 8
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 258,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.14",
+                "destinationIPv4Address": "198.51.100.10",
+                "octetDeltaCount": 1500,
+                "packetDeltaCount": 1,
+                "ingressPhysicalInterface": 1342177292,
+                "egressPhysicalInterface": 1342177293
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 16777216,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.10",
+      "bytes": 1500,
+      "packets": 1,
+      "in_if": 1342177292,
+      "out_if": 1342177293,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 16777216,
+      "src_addr": "192.0.2.11",
+      "dst_addr": "198.51.100.10",
+      "bytes": 1500,
+      "packets": 1,
+      "in_if": 7,
+      "out_if": 8,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 16777216,
+      "src_addr": "192.0.2.12",
+      "dst_addr": "198.51.100.10",
+      "bytes": 1500,
+      "packets": 1,
+      "in_if": 1342177292,
+      "out_if": 1342177293,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 16777216,
+      "src_addr": "192.0.2.13",
+      "dst_addr": "198.51.100.10",
+      "bytes": 1500,
+      "packets": 1,
+      "in_if": 7,
+      "out_if": 8,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 16777216,
+      "src_addr": "192.0.2.14",
+      "dst_addr": "198.51.100.10",
+      "bytes": 1500,
+      "packets": 1,
+      "in_if": 1342177292,
+      "out_if": 1342177293,
+      "etype": 2048
+    }
+  ]
+}

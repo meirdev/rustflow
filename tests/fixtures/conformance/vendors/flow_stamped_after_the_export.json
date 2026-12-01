@@ -1,0 +1,129 @@
+{
+  "reference": "RFC 3954 sections 5.1 and 8, RFC 1982 section 3",
+  "description": "Juniper MX stamps some flows a little after the export: a LAST_SWITCHED of 66892160 against a sysUptime of 66892000, 160 ms later. The 32-bit uptime counter wraps every 2^32 ms, about 49.7 days, so a flow's uptime is read as the one nearest the export: 160 ms after it, not 49.7 days before. A flow that ended 1 second before the counter wrapped, exported 1 second after, still ended 2 seconds before the export.",
+  "datagrams": 2,
+  "expected": [
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 3,
+        "sys_uptime": 66892000,
+        "unix_secs": 1664488348,
+        "sequence_number": 0,
+        "source_id": 0,
+        "flow_sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 22, "field_length": 4 },
+                  { "information_element_id": 21, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.10",
+                "octetDeltaCount": 1500,
+                "packetDeltaCount": 1,
+                "flowStartSysUpTime": 66880000,
+                "flowEndSysUpTime": 66890000
+              },
+              {
+                "sourceIPv4Address": "192.0.2.11",
+                "destinationIPv4Address": "198.51.100.10",
+                "octetDeltaCount": 1500,
+                "packetDeltaCount": 1,
+                "flowStartSysUpTime": 66891000,
+                "flowEndSysUpTime": 66892160
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 1,
+        "sys_uptime": 1000,
+        "unix_secs": 1664488349,
+        "sequence_number": 1,
+        "source_id": 0,
+        "flow_sets": [
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.12",
+                "destinationIPv4Address": "198.51.100.10",
+                "octetDeltaCount": 1500,
+                "packetDeltaCount": 1,
+                "flowStartSysUpTime": 4294962296,
+                "flowEndSysUpTime": 4294966296
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "NETFLOW_V9",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.10",
+      "bytes": 1500,
+      "packets": 1,
+      "time_flow_start_ns": 1664488336000000000,
+      "time_flow_end_ns": 1664488346000000000,
+      "etype": 2048
+    },
+    {
+      "flow_type": "NETFLOW_V9",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.11",
+      "dst_addr": "198.51.100.10",
+      "bytes": 1500,
+      "packets": 1,
+      "time_flow_start_ns": 1664488347000000000,
+      "time_flow_end_ns": 1664488348160000000,
+      "etype": 2048
+    },
+    {
+      "flow_type": "NETFLOW_V9",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.12",
+      "dst_addr": "198.51.100.10",
+      "bytes": 1500,
+      "packets": 1,
+      "time_flow_start_ns": 1664488343000000000,
+      "time_flow_end_ns": 1664488347000000000,
+      "etype": 2048
+    }
+  ]
+}

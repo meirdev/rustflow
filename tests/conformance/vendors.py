@@ -138,5 +138,118 @@ def sampler_scoped_to_its_template() -> Case:
     )
 
 
+def flow_stamped_after_the_export() -> Case:
+    flows = [(8, 4), (12, 4), (1, 4), (2, 4), (22, 4), (21, 4)]
+    names = [
+        "sourceIPv4Address",
+        "destinationIPv4Address",
+        "octetDeltaCount",
+        "packetDeltaCount",
+        "flowStartSysUpTime",
+        "flowEndSysUpTime",
+    ]
+
+    def flow(src: str, first: int, last: int) -> list:
+        return [IP(src), IP("198.51.100.10"), U(1500, 4), U(1, 4), U(first, 4), U(last, 4)]
+
+    era = 1 << 32
+    return case(
+        "flow_stamped_after_the_export",
+        "RFC 3954 sections 5.1 and 8, RFC 1982 section 3",
+        "Juniper MX stamps some flows a little after the export: a "
+        "LAST_SWITCHED of 66892160 against a sysUptime of 66892000, 160 "
+        "ms later. The 32-bit uptime counter wraps every 2^32 ms, about "
+        "49.7 days, so a flow's uptime is read as the one nearest the "
+        "export: 160 ms after it, not 49.7 days before. A flow that "
+        "ended 1 second before the counter wrapped, exported 1 second "
+        "after, still ended 2 seconds before the export.",
+        [
+            packet(
+                3,
+                [
+                    templates(template(256, flows)),
+                    data(
+                        256,
+                        names,
+                        [flow("192.0.2.10", 66_880_000, 66_890_000), flow("192.0.2.11", 66_891_000, 66_892_160)],
+                    ),
+                ],
+                sys_uptime=66_892_000,
+                unix_secs=1_664_488_348,
+                src=EXPORTER,
+            ),
+            packet(
+                1,
+                [data(256, names, [flow("192.0.2.12", era - 5_000, era - 1_000)])],
+                sys_uptime=1_000,
+                unix_secs=1_664_488_349,
+                sequence_number=1,
+                src=EXPORTER,
+            ),
+        ],
+    )
+
+
+def interfaces_only_physical() -> Case:
+    addresses = [(8, 4), (12, 4), (1, 8), (2, 8)]
+    logical = [(10, 4), (14, 4)]
+    physical = [(252, 4), (253, 4)]
+    address_names = ["sourceIPv4Address", "destinationIPv4Address", "octetDeltaCount", "packetDeltaCount"]
+    logical_names = ["ingressInterface", "egressInterface"]
+    physical_names = ["ingressPhysicalInterface", "egressPhysicalInterface"]
+
+    def addressed(src: str) -> list:
+        return [IP(src), IP("198.51.100.10"), U(1500, 8), U(1, 8)]
+
+    def ports(ingress: int, egress: int) -> list:
+        return [U(ingress, 4), U(egress, 4)]
+
+    port_in, port_out = 1342177292, 1342177293
+    return case(
+        "interfaces_only_physical",
+        "RFC 7012 sections 5.3.2 and 5.3.3, IANA elements 252 and 253",
+        "Nokia SR OS sends the interfaces as ingressPhysicalInterface and "
+        "egressPhysicalInterface, ifIndex values such as 1342177292, with "
+        "ingressInterface and egressInterface 0 or left out. They stand "
+        "in for an interface that is missing or 0, whichever comes first "
+        "in the template; a logical interface that is known is kept.",
+        [
+            ipfix.message(
+                [
+                    ipfix.templates(
+                        ipfix.template(256, addresses + logical + physical),
+                        ipfix.template(257, addresses + physical + logical),
+                        ipfix.template(258, addresses + physical),
+                    ),
+                    ipfix.data(
+                        256,
+                        address_names + logical_names + physical_names,
+                        [
+                            addressed("192.0.2.10") + ports(0, 0) + ports(port_in, port_out),
+                            addressed("192.0.2.11") + ports(7, 8) + ports(port_in, port_out),
+                        ],
+                    ),
+                    ipfix.data(
+                        257,
+                        address_names + physical_names + logical_names,
+                        [
+                            addressed("192.0.2.12") + ports(port_in, port_out) + ports(0, 0),
+                            addressed("192.0.2.13") + ports(port_in, port_out) + ports(7, 8),
+                        ],
+                    ),
+                    ipfix.data(258, address_names + physical_names, [addressed("192.0.2.14") + ports(port_in, port_out)]),
+                ],
+                domain=16777216,
+                src=EXPORTER,
+            ),
+        ],
+    )
+
+
 def cases() -> list[Case]:
-    return [system_sampler_in_another_source_id(), sampler_scoped_to_its_template()]
+    return [
+        system_sampler_in_another_source_id(),
+        sampler_scoped_to_its_template(),
+        flow_stamped_after_the_export(),
+        interfaces_only_physical(),
+    ]
