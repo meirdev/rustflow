@@ -120,7 +120,8 @@ where
                 continue;
             }
         };
-        let src = datagram.from.ip();
+        let from = datagram.from;
+        let src = from.ip();
         let payload = datagram.payload;
         let received_ns = i64::try_from(datagram.received.as_nanosecond()).unwrap_or(i64::MAX);
         exporters.heard_from(src, Some(received_ns));
@@ -128,7 +129,7 @@ where
         let processed = match format {
             OutputFormat::Raw => match processor.parse(src, payload, datagram.now) {
                 Ok(packet) => {
-                    let sequence = processor.sequence(src, &packet, datagram.now);
+                    let sequence = processor.sequence(from, &packet, datagram.now);
                     let summary = P::summary(&packet).with_sequence(sequence);
                     output.push_raw(&packet, summary.flows)?;
                     Ok(summary)
@@ -136,7 +137,7 @@ where
                 Err(error) => Err(error),
             },
             OutputFormat::Common => output.push(|flows| {
-                processor.process(src, payload, datagram.received, datagram.now, flows)
+                processor.process(from, payload, datagram.received, datagram.now, flows)
             })?,
         };
 

@@ -6,7 +6,7 @@
 //! ```
 
 use std::hint::black_box;
-use std::net::IpAddr;
+use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Instant;
 
@@ -17,7 +17,7 @@ use rustflow_core::reader::{
 };
 
 struct Capture {
-    datagrams: Vec<(IpAddr, Vec<u8>)>,
+    datagrams: Vec<(SocketAddr, Vec<u8>)>,
     received: Timestamp,
     now: Instant,
 }
@@ -30,7 +30,7 @@ impl Capture {
         let mut source = PcapSource::open(path).expect("the capture opens");
         let mut datagrams = Vec::new();
         while let Recv::Datagram(datagram) = source.recv().expect("the capture reads") {
-            datagrams.push((datagram.from.ip(), datagram.payload.to_vec()));
+            datagrams.push((datagram.from, datagram.payload.to_vec()));
         }
         Self {
             datagrams,
@@ -62,7 +62,7 @@ fn bench<P: Processor + Default>(criterion: &mut Criterion, name: &str, capture:
     group.bench_function("parse", |bencher| {
         bencher.iter(|| {
             for (from, payload) in &capture.datagrams {
-                black_box(processor.parse(*from, payload, capture.now)).expect("it parses");
+                black_box(processor.parse(from.ip(), payload, capture.now)).expect("it parses");
             }
         });
     });

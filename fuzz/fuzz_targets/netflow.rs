@@ -37,5 +37,5 @@ fuzz_target!(|data: &[u8]| {
             NetflowPacket::Ipfix(packet) => ipfix::encode_packet(&mut encoded, packet).is_ok(),
         };
     }
-    let _ = processor.process(from, rest, Timestamp::UNIX_EPOCH, now, &mut flows);
+    let _ = processor.process((from, 2055).into(), rest, Timestamp::UNIX_EPOCH, now, &mut flows);
 });

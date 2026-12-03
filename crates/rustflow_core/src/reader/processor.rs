@@ -1,4 +1,4 @@
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
@@ -46,20 +46,21 @@ pub trait Processor {
 
     /// Where the packet's sequence number stands in its stream, which the
     /// packet then moves on: to be asked once for each packet received, in
-    /// the order they were.
-    fn sequence(&mut self, from: IpAddr, packet: &Self::Packet, now: Instant) -> Sequence;
+    /// the order they were. Each source port of an exporter numbers its own
+    /// streams.
+    fn sequence(&mut self, from: SocketAddr, packet: &Self::Packet, now: Instant) -> Sequence;
 
     /// Parses a datagram and adds its flows to `flows`, in one step.
     fn process(
         &mut self,
-        from: IpAddr,
+        from: SocketAddr,
         payload: &[u8],
         received: Timestamp,
         now: Instant,
         flows: &mut impl Extend<CommonFlow>,
     ) -> Result<Summary, ReadError> {
-        let packet = self.parse(from, payload, now)?;
-        self.convert(from, &packet, nanoseconds(received), now, flows);
+        let packet = self.parse(from.ip(), payload, now)?;
+        self.convert(from.ip(), &packet, nanoseconds(received), now, flows);
         let sequence = self.sequence(from, &packet, now);
         Ok(Self::summary(&packet).with_sequence(sequence))
     }
@@ -211,7 +212,7 @@ pub struct NetflowProcessor {
     template_ttl: Duration,
     exporters: BoundedTimedMap<IpAddr, Exporter>,
     extra_fields: ExtraFields,
-    sequences: Sequences<(IpAddr, NetflowStream)>,
+    sequences: Sequences<(SocketAddr, NetflowStream)>,
 }
 
 #[derive(Debug)]
@@ -365,7 +366,7 @@ impl Processor for NetflowProcessor {
             .with_undecoded_sets(packet.undecoded_sets())
     }
 
-    fn sequence(&mut self, from: IpAddr, packet: &NetflowPacket, now: Instant) -> Sequence {
+    fn sequence(&mut self, from: SocketAddr, packet: &NetflowPacket, now: Instant) -> Sequence {
         let (stream, number, step) = packet.sequence();
         self.sequences.observe((from, stream), number, step, now)
     }
@@ -451,11 +452,11 @@ impl Processor for SflowProcessor {
         Summary::new(packet.flow_type(), packet.flow_count())
     }
 
-    fn sequence(&mut self, from: IpAddr, packet: &SflowPacket, now: Instant) -> Sequence {
+    fn sequence(&mut self, from: SocketAddr, packet: &SflowPacket, now: Instant) -> Sequence {
         let SflowPacket::V5(packet) = packet;
         let header = &packet.header;
         let stream = SflowStream {
-            from,
+            from: from.ip(),
             agent_address: header.agent_address,
             sub_agent_id: header.sub_agent_id,
         };

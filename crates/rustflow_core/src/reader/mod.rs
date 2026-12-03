@@ -331,7 +331,7 @@ fn read_batch<P: Processor>(processor: &mut P, datagram: Datagram<'_>) -> Read<B
         now,
     } = datagram;
     let mut flows = Vec::new();
-    match processor.process(from.ip(), payload, received, now, &mut flows) {
+    match processor.process(from, payload, received, now, &mut flows) {
         Ok(summary) => Read::Item(Batch {
             from,
             received,
@@ -359,7 +359,7 @@ fn queue_flows<P: Processor>(
         now,
     } = datagram;
     processor
-        .process(from.ip(), payload, received, now, pending)
+        .process(from, payload, received, now, pending)
         .err()
         .map(|error| Read::Malformed {
             from,
