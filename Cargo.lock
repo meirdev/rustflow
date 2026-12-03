@@ -1461,7 +1461,7 @@ dependencies = [
 
 [[package]]
 name = "rustflow_cli"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1473,7 +1473,7 @@ dependencies = [
 
 [[package]]
 name = "rustflow_collect"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "anyhow",
  "arrayvec",
@@ -1510,7 +1510,7 @@ dependencies = [
 
 [[package]]
 name = "rustflow_core"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "bytes",
  "criterion",
@@ -1529,7 +1529,7 @@ dependencies = [
 
 [[package]]
 name = "rustflow_export"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1545,7 +1545,7 @@ dependencies = [
 
 [[package]]
 name = "rustflow_generate"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "anyhow",
  "chrono",
