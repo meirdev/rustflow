@@ -343,7 +343,10 @@ fn main() {
 ```
 
 The processor is stateful: it holds the templates and options of each exporter, keyed by
-its address, so keep one per collector rather than creating one per datagram. The
+its address, so keep one per collector rather than creating one per datagram.
+`with_per_port(true)` keys them by the exporter's address and source port instead, which is
+how RFC 7011 scopes templates; it is off by default because some exporters send one stream
+from several ports. `SflowProcessor` has the same option, for its sequence numbers. The
 `Timestamp` is the receive time the flows are stamped with, and the `Instant` is the clock
 templates expire by. `process` is `parse` followed by `convert`; call those two yourself
 when you also want the packet as it is, and `sequence` once for each packet, in the order

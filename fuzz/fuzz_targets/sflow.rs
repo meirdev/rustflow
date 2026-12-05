@@ -8,7 +8,7 @@ use rustflow_core::sflow_v5;
 
 fuzz_target!(|data: &[u8]| {
     let mut processor = SflowProcessor::default();
-    let from = [192, 0, 2, 1].into();
+    let from = ([192, 0, 2, 1], 6343).into();
     let now = Instant::now();
 
     let Ok(packet) = processor.parse(from, data, now) else {

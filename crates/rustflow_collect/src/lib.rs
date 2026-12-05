@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 pub use args::CollectArgs;
-use args::{FlowType, Input};
+use args::{FlowType, Input, InputOptions};
 use enrich::{EnrichmentConfig, EnrichmentEngine};
 use log::{error, info, warn};
 use rustflow_core::information_element::Registry;
@@ -42,6 +42,7 @@ impl Shutdown {
 /// One input's datagrams.
 struct Feed {
     flow_type: FlowType,
+    options: InputOptions,
     source: Box<dyn Source + Send>,
     /// A capture file cannot be read past an error; a socket can.
     ends_on_error: bool,
@@ -65,7 +66,8 @@ fn ingest(
     let result = match feed.flow_type {
         FlowType::Netflow => {
             let mut processor = NetflowProcessor::new(decoding.registry.clone())
-                .with_template_ttl(decoding.template_timeout);
+                .with_template_ttl(decoding.template_timeout)
+                .with_per_port(feed.options.per_port);
             collect(
                 feed,
                 &mut processor,
@@ -77,7 +79,7 @@ fn ingest(
         }
         FlowType::Sflow => collect(
             feed,
-            &mut SflowProcessor::default(),
+            &mut SflowProcessor::default().with_per_port(feed.options.per_port),
             decoding.format,
             metrics,
             output,
@@ -127,7 +129,7 @@ where
         exporters.heard_from(src, Some(received_ns));
 
         let processed = match format {
-            OutputFormat::Raw => match processor.parse(src, payload, datagram.now) {
+            OutputFormat::Raw => match processor.parse(from, payload, datagram.now) {
                 Ok(packet) => {
                     let sequence = processor.sequence(from, &packet, datagram.now);
                     let summary = P::summary(&packet).with_sequence(sequence);
@@ -154,16 +156,25 @@ where
 
 fn open(input: &Input, recv_buffer: usize) -> Result<Feed> {
     match input {
-        Input::Pcap { flow_type, path } => {
+        Input::Pcap {
+            flow_type,
+            path,
+            options,
+        } => {
             let source = PcapSource::open(path)
                 .with_context(|| format!("Failed to open pcap file {}", path.display()))?;
             Ok(Feed {
                 flow_type: *flow_type,
+                options: *options,
                 source: Box::new(source),
                 ends_on_error: true,
             })
         }
-        Input::Listen { flow_type, addr } => {
+        Input::Listen {
+            flow_type,
+            addr,
+            options,
+        } => {
             let source = UdpSource::bind(addr)
                 .and_then(|source| source.with_read_timeout(Some(CHUNK_FLUSH_TIMEOUT)))
                 .and_then(|source| source.with_recv_buffer_size(recv_buffer))
@@ -182,6 +193,7 @@ fn open(input: &Input, recv_buffer: usize) -> Result<Feed> {
             );
             Ok(Feed {
                 flow_type: *flow_type,
+                options: *options,
                 source: Box::new(source),
                 ends_on_error: false,
             })

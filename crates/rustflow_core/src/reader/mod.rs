@@ -309,7 +309,7 @@ fn next_item<T>(mut read: impl FnMut() -> io::Result<Option<Read<T>>>) -> Option
 
 fn read_packet<P: Processor>(processor: &mut P, datagram: Datagram<'_>) -> Read<Raw<P::Packet>> {
     let from = datagram.from;
-    match processor.parse(from.ip(), datagram.payload, datagram.now) {
+    match processor.parse(from, datagram.payload, datagram.now) {
         Ok(packet) => Read::Item(Raw {
             from,
             received: datagram.received,

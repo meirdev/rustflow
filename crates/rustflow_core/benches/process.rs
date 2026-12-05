@@ -62,7 +62,7 @@ fn bench<P: Processor + Default>(criterion: &mut Criterion, name: &str, capture:
     group.bench_function("parse", |bencher| {
         bencher.iter(|| {
             for (from, payload) in &capture.datagrams {
-                black_box(processor.parse(from.ip(), payload, capture.now)).expect("it parses");
+                black_box(processor.parse(*from, payload, capture.now)).expect("it parses");
             }
         });
     });
