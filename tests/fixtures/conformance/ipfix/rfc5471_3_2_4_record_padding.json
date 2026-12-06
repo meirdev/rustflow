@@ -1,0 +1,124 @@
+{
+  "reference": "RFC 5471 section 3.2.4; RFC 7011 sections 3.3.1 and 7",
+  "description": "Padding inside records, with paddingOctets (210): records of the template of figure 2, a one-octet ipDiffServCodePoint padded to 4 octets; records padded to 3 octets, which the Set pads to a 4-octet boundary; and a variable-length paddingOctets that aligns the field after an interfaceName to 4 octets. The padding is read as the field it is, not as another record.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 112,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 195, "field_length": 1 },
+                  { "information_element_id": 210, "field_length": 3 }
+                ]
+              },
+              {
+                "template_id": 257,
+                "fields": [
+                  { "information_element_id": 195, "field_length": 1 },
+                  { "information_element_id": 210, "field_length": 2 }
+                ]
+              },
+              {
+                "template_id": 258,
+                "fields": [
+                  { "information_element_id": 82, "field_length": 65535 },
+                  { "information_element_id": 210, "field_length": 65535 },
+                  { "information_element_id": 10, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              { "ipDiffServCodePoint": 1, "paddingOctets": "000000" },
+              { "ipDiffServCodePoint": 2, "paddingOctets": "000000" }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              { "ipDiffServCodePoint": 3, "paddingOctets": "0000" },
+              { "ipDiffServCodePoint": 4, "paddingOctets": "0000" }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 258,
+            "records": [
+              {
+                "interfaceName": "eth0",
+                "paddingOctets": "0000",
+                "ingressInterface": 5
+              },
+              {
+                "interfaceName": "eth10",
+                "paddingOctets": "00",
+                "ingressInterface": 6
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 5
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 6
+    }
+  ]
+}
