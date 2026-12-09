@@ -137,7 +137,7 @@ where
         let src = from.ip();
         let payload = datagram.payload;
         let received_ns = i64::try_from(datagram.received.as_nanosecond()).unwrap_or(i64::MAX);
-        exporters.heard_from(src, Some(received_ns));
+        exporters.heard_from(src, received_ns);
 
         let processed = match format {
             OutputFormat::Raw => match processor.parse(from, payload, datagram.now) {
@@ -166,17 +166,17 @@ where
 }
 
 fn open(input: &Input, recv_buffer: usize) -> Result<Feed> {
-    match input {
+    match *input {
         Input::Pcap {
             flow_type,
-            path,
+            ref path,
             options,
         } => {
             let source = PcapSource::open(path)
                 .with_context(|| format!("Failed to open pcap file {}", path.display()))?;
             Ok(Feed {
-                flow_type: *flow_type,
-                options: *options,
+                flow_type,
+                options,
                 source: Box::new(source),
                 ends_on_error: true,
             })
@@ -203,8 +203,8 @@ fn open(input: &Input, recv_buffer: usize) -> Result<Feed> {
                 granted
             );
             Ok(Feed {
-                flow_type: *flow_type,
-                options: *options,
+                flow_type,
+                options,
                 source: Box::new(source),
                 ends_on_error: false,
             })

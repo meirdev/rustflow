@@ -1,8 +1,7 @@
 use rustc_hash::FxHashMap;
 
-use super::Source;
+use super::{Row, Source};
 use crate::enrich::key::Key;
-use crate::enrich::row::Row;
 
 #[derive(Default)]
 pub struct ExactTable {

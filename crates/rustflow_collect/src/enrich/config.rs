@@ -255,9 +255,7 @@ impl LookupKey {
     pub fn extract(&self, flow: &CommonFlow) -> Option<Key> {
         match self.source {
             KeySource::Flow(extract) => extract(flow),
-            KeySource::Extra(index, kind) => {
-                Key::of(Scalar::of_record(flow.extra().get(index)?.as_ref()?, kind)?)
-            }
+            KeySource::Extra(index, kind) => Key::of(Scalar::of_extra(flow, index, kind)?),
         }
     }
 }

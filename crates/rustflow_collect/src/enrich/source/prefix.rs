@@ -3,9 +3,8 @@ use std::net::IpAddr;
 use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 use prefix_trie::PrefixMap;
 
-use super::Source;
+use super::{Row, Source};
 use crate::enrich::key::Key;
-use crate::enrich::row::Row;
 
 #[derive(Default)]
 pub struct PrefixTable {

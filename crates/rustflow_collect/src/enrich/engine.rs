@@ -113,7 +113,7 @@ impl Snapshot<'_> {
                     continue;
                 };
                 for &(column, output) in &group.fields {
-                    if let Some(value) = &row.values()[column] {
+                    if let Some(value) = &row[column] {
                         out[output] = Some(value.clone());
                     }
                 }

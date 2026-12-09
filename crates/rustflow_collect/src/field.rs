@@ -6,6 +6,7 @@ use std::net::IpAddr;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use rustflow_core::common_flow::CommonFlow;
 use rustflow_core::information_element::DataType;
 use rustflow_core::mac_address::MacAddress;
 use rustflow_core::value;
@@ -156,6 +157,12 @@ impl<'a> Scalar<'a> {
             (Kind::Octets, V::OctetArray(v)) => Self::Octets(v),
             _ => return None,
         })
+    }
+
+    /// The value of the extra field at `index` of `flow`, as a column of
+    /// `kind`; `None` when the record has none, or not of that kind.
+    pub fn of_extra(flow: &'a CommonFlow, index: usize, kind: Kind) -> Option<Self> {
+        Self::of_record(flow.extra().get(index)?.as_ref()?, kind)
     }
 
     pub fn of_table(value: &'a Value) -> Self {

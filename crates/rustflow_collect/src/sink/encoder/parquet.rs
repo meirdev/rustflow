@@ -60,6 +60,10 @@ fn writer_properties(schema: &ArrowSchema) -> WriterProperties {
 }
 
 impl Parquet {
+    pub fn open(out: Writer, schema: &Schema) -> io::Result<Self> {
+        Self::open_with_batch_rows(out, schema, BATCH_ROWS)
+    }
+
     /// `open` with `BATCH_ROWS`; smaller batches make row-group behaviour
     /// testable.
     pub fn open_with_batch_rows(
@@ -115,12 +119,6 @@ impl Drop for Parquet {
         if !self.finished {
             let _ = self.write_footer();
         }
-    }
-}
-
-impl Parquet {
-    pub fn open(out: Writer, schema: &Schema) -> io::Result<Self> {
-        Self::open_with_batch_rows(out, schema, BATCH_ROWS)
     }
 }
 

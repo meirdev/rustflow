@@ -3,21 +3,20 @@ use std::path::Path;
 use maxminddb::{PathElement, Reader};
 use serde_json::Value;
 
-use super::Source;
+use super::{Row, Source};
 use crate::enrich::Result;
 use crate::enrich::key::Key;
-use crate::enrich::row::{Row, Schema};
 use crate::field::{self, Kind};
 
 pub struct MmdbSource {
     reader: Reader<Vec<u8>>,
-    schema: Schema,
-    paths: Vec<Vec<String>>,
+    /// The path of each column in a record, and the kind of its values.
+    columns: Vec<(Vec<String>, Kind)>,
     networks: usize,
 }
 
 impl MmdbSource {
-    pub fn open(path: &Path, schema: &Schema) -> Result<Self> {
+    pub fn open(path: &Path, columns: &[(String, Kind)]) -> Result<Self> {
         let reader = Reader::open_readfile(path)?;
 
         let networks = reader
@@ -25,16 +24,14 @@ impl MmdbSource {
             .map(|result| Ok(usize::from(result?.has_data())))
             .sum::<Result<usize>>()?;
 
-        let paths = schema
-            .columns()
+        let columns = columns
             .iter()
-            .map(|(column, _)| column.split('.').map(str::to_owned).collect())
+            .map(|(column, kind)| (column.split('.').map(str::to_owned).collect(), *kind))
             .collect();
 
         Ok(Self {
             reader,
-            schema: schema.clone(),
-            paths,
+            columns,
             networks,
         })
     }
@@ -51,18 +48,17 @@ impl Source for MmdbSource {
             return None;
         }
 
-        let values: Vec<_> = self
-            .paths
+        let values: Row = self
+            .columns
             .iter()
-            .zip(self.schema.columns())
-            .map(|(path, (_, kind))| {
+            .map(|(path, kind)| {
                 let path: Vec<_> = path.iter().map(|k| PathElement::Key(k)).collect();
                 let value = result.decode_path::<Value>(&path).ok().flatten()?;
                 value_of(value, *kind)
             })
             .collect();
 
-        (!values.iter().all(Option::is_none)).then(|| self.schema.row(values))
+        values.iter().any(Option::is_some).then_some(values)
     }
 
     fn len(&self) -> usize {

@@ -8,7 +8,7 @@ use super::{Encoder, Writer};
 use crate::enrich::Enriched;
 use crate::schema::Schema;
 
-/// Apache ArrowIpc IPC streaming format. A record batch goes out on every
+/// Apache Arrow IPC streaming format. A record batch goes out on every
 /// pipeline flush and whenever `BATCH_ROWS` accumulate, so a reader on
 /// stdout sees flows as they arrive; the end-of-stream marker is written by
 /// `finish`.

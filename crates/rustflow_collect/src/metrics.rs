@@ -1,6 +1,5 @@
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 use std::{io, thread};
 
 use log::info;
@@ -185,9 +184,8 @@ impl ExporterMetrics {
         }
     }
 
-    /// Any datagram counts, whether it parses or not. `time_received_ns`
-    /// falls back to the current time.
-    pub fn heard_from(&mut self, src: IpAddr, time_received_ns: Option<i64>) {
+    /// Any datagram counts, whether it parses or not.
+    pub fn heard_from(&mut self, src: IpAddr, time_received_ns: i64) {
         let (input, family) = (&self.metrics.input, self.family);
         let gauge = self.last_seen.entry(src).or_insert_with(|| {
             input
@@ -197,13 +195,7 @@ impl ExporterMetrics {
                     source_ip: src.to_string(),
                 })
         });
-        let secs = match time_received_ns {
-            Some(ns) => ns.div_euclid(1_000_000_000),
-            None => SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as i64),
-        };
-        gauge.set(secs);
+        gauge.set(time_received_ns.div_euclid(1_000_000_000));
     }
 
     fn get_or_create(&mut self, src: IpAddr, version: &'static str) -> &ExporterCounters {

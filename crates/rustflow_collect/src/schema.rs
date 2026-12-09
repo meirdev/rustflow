@@ -48,9 +48,7 @@ impl Added {
         enriched: &'a [Option<Value>],
     ) -> Option<Scalar<'a>> {
         match self.source {
-            Source::Extra(index) => {
-                Scalar::of_record(flow.extra().get(index)?.as_ref()?, self.kind)
-            }
+            Source::Extra(index) => Scalar::of_extra(flow, index, self.kind),
             Source::Lookup(index) => enriched.get(index)?.as_ref().map(Scalar::of_table),
         }
     }

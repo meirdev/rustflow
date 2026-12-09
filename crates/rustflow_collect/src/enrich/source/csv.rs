@@ -1,22 +1,22 @@
 use std::collections::HashSet;
 use std::io::Read;
 
-use super::{ExactTable, PrefixTable, Source};
+use super::{ExactTable, PrefixTable, Row, Source};
 use crate::enrich::config::CsvLookup;
 use crate::enrich::key::parse_prefix;
-use crate::enrich::row::{Row, Schema};
 use crate::enrich::{Error, Result};
+use crate::field::Kind;
 
 pub fn open(
     input: impl Read,
     key_columns: &[String],
     lookup: &CsvLookup,
-    schema: &Schema,
+    columns: &[(String, Kind)],
 ) -> Result<Box<dyn Source>> {
     Ok(match lookup {
         CsvLookup::Exact(key_types) => {
             let mut table = ExactTable::default();
-            read(input, key_columns, schema, |keys, row| {
+            read(input, key_columns, columns, |keys, row| {
                 let key = keys
                     .iter()
                     .zip(key_types)
@@ -29,7 +29,7 @@ pub fn open(
         }
         CsvLookup::Prefix => {
             let mut table = PrefixTable::default();
-            read(input, key_columns, schema, |keys, row| {
+            read(input, key_columns, columns, |keys, row| {
                 table.insert(parse_prefix(keys[0])?, row);
                 Ok(())
             })?;
@@ -43,7 +43,7 @@ pub fn open(
 fn read(
     input: impl Read,
     key_columns: &[String],
-    schema: &Schema,
+    columns: &[(String, Kind)],
     mut emit: impl FnMut(&[&str], Row) -> Result<()>,
 ) -> Result<()> {
     let mut reader = ::csv::Reader::from_reader(input);
@@ -72,8 +72,7 @@ fn read(
         })
         .collect::<Result<Vec<_>>>()?;
 
-    let column_indexes = schema
-        .columns()
+    let column_indexes = columns
         .iter()
         .map(|(column, kind)| {
             let index = headers
@@ -109,9 +108,9 @@ fn read(
                     ))
                 }),
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect::<Result<Row>>()?;
 
-        emit(&keys, schema.row(values))?;
+        emit(&keys, values)?;
     }
 
     Ok(())
@@ -124,7 +123,7 @@ mod tests {
 
     use super::*;
     use crate::enrich::key::{Key, KeyType};
-    use crate::field::{Kind, Value};
+    use crate::field::Value;
 
     #[test]
     fn exact_rows_match_on_every_key_column() {
@@ -134,21 +133,17 @@ mod tests {
         writeln!(file, "lan,10.0.0.1,2").unwrap();
         writeln!(file, "wan,10.0.0.2,1").unwrap();
 
-        let schema = Schema::new([("name", Kind::Text)]);
+        let columns = [("name".into(), Kind::Text)];
         let table = open(
             file.reopen().unwrap(),
             &["exporter".into(), "ifindex".into()],
             &CsvLookup::Exact(vec![KeyType::Ip, KeyType::Number]),
-            &schema,
+            &columns,
         )
         .unwrap();
 
         let exporter = Key::Ip(Ipv4Addr::new(10, 0, 0, 1).into());
-        let name = |keys: &[Key]| {
-            table
-                .lookup(keys)
-                .map(|row| row.values()[0].clone().unwrap())
-        };
+        let name = |keys: &[Key]| table.lookup(keys).map(|row| row[0].clone().unwrap());
 
         assert_eq!(table.len(), 3);
         let lan = Value::Text("lan".into());
@@ -161,22 +156,22 @@ mod tests {
     #[test]
     fn cells_are_values_of_the_kind_of_their_column() {
         let lookup = CsvLookup::Exact(vec![KeyType::Number]);
-        let schema = Schema::new([("speed", Kind::U64), ("name", Kind::Text)]);
+        let columns = [("speed".into(), Kind::U64), ("name".into(), Kind::Text)];
         let open = |rows: &str| {
             let csv = format!("ifindex,speed,name\n{rows}");
-            open(csv.as_bytes(), &["ifindex".into()], &lookup, &schema)
+            open(csv.as_bytes(), &["ifindex".into()], &lookup, &columns)
         };
 
         let table = open("1,1000,uplink\n2,,lan\n").unwrap();
         let row = |ifindex| table.lookup(&[Key::Number(ifindex)]).unwrap();
         assert_eq!(
-            row(1).values(),
+            *row(1),
             [
                 Some(Value::Unsigned(1000)),
                 Some(Value::Text("uplink".into()))
             ]
         );
-        assert_eq!(row(2).values()[0], None);
+        assert_eq!(row(2)[0], None);
 
         let error = open("1,fast,uplink\n").err().unwrap().to_string();
         assert!(error.contains("'fast' in CSV column 'speed' at record 1"));

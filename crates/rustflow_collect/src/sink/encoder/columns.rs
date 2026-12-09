@@ -13,7 +13,7 @@ use rustflow_core::for_each_flow_field;
 use super::text::Text;
 use crate::enrich::Enriched;
 use crate::field::{Kind, Scalar};
-use crate::schema::{ALL_FLOW_FIELDS, Added, FlowFields, Schema};
+use crate::schema::{ALL_FLOW_FIELDS, FlowFields, Schema};
 
 /// Rows per record batch when nothing flushes earlier.
 pub const BATCH_ROWS: usize = 32_768;
@@ -226,11 +226,11 @@ for_each_flow_field!(flow_columns);
 
 /// Rows accumulating in per-column builders until taken as a batch.
 pub struct Columns {
-    schema: Arc<ArrowSchema>,
+    arrow_schema: Arc<ArrowSchema>,
+    schema: Schema,
     flow: FlowColumns,
-    /// The fields of the flow that are columns.
-    selection: Schema,
-    added: Vec<(Added, Builder)>,
+    /// A builder for each of the schema's added fields.
+    added: Vec<Builder>,
     text: Vec<u8>,
     rows: usize,
 }
@@ -242,12 +242,12 @@ impl Columns {
         for field in schema.added() {
             let (data_type, builder) = Builder::new(field.kind);
             fields.push(Field::new(&field.name, data_type, true));
-            added.push((field.clone(), builder));
+            added.push(builder);
         }
         Self {
-            schema: Arc::new(ArrowSchema::new(fields)),
+            arrow_schema: Arc::new(ArrowSchema::new(fields)),
+            schema: schema.clone(),
             flow: FlowColumns::new(),
-            selection: schema.clone(),
             added,
             text: Vec::new(),
             rows: 0,
@@ -255,7 +255,7 @@ impl Columns {
     }
 
     pub fn schema(&self) -> &Arc<ArrowSchema> {
-        &self.schema
+        &self.arrow_schema
     }
 
     pub fn rows(&self) -> usize {
@@ -263,11 +263,11 @@ impl Columns {
     }
 
     pub fn append(&mut self, flow: &CommonFlow, enriched: &Enriched) {
-        match self.selection.selection() {
+        match self.schema.selection() {
             None => self.flow.append(&mut self.text, flow, &ALL_FLOW_FIELDS),
             Some(selected) => self.flow.append(&mut self.text, flow, selected),
         }
-        for (added, builder) in &mut self.added {
+        for (added, builder) in self.schema.added().iter().zip(&mut self.added) {
             builder.append(&mut self.text, added.value(flow, enriched));
         }
         self.rows += 1;
@@ -280,9 +280,9 @@ impl Columns {
             return Ok(None);
         }
         self.rows = 0;
-        let mut columns = self.flow.finish(self.selection.flow());
-        columns.extend(self.added.iter_mut().map(|(_, builder)| builder.finish()));
-        RecordBatch::try_new(Arc::clone(&self.schema), columns)
+        let mut columns = self.flow.finish(self.schema.flow());
+        columns.extend(self.added.iter_mut().map(Builder::finish));
+        RecordBatch::try_new(Arc::clone(&self.arrow_schema), columns)
             .map(Some)
             .map_err(io::Error::other)
     }

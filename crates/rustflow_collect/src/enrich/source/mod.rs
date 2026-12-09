@@ -6,6 +6,7 @@ pub mod prefix;
 
 use std::fs::File;
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 pub use exact::ExactTable;
@@ -14,8 +15,12 @@ pub use prefix::PrefixTable;
 
 use crate::enrich::config::{Origin, SourceConfig, SourceFormat};
 use crate::enrich::key::Key;
-use crate::enrich::row::{Row, Schema};
 use crate::enrich::{Error, Result};
+use crate::field::Value;
+
+/// What a source holds for a key: a value for each of its columns, or
+/// `None` where the row has none.
+pub type Row = Arc<[Option<Value>]>;
 
 pub trait Source: Send + Sync {
     fn lookup(&self, key: &[Key]) -> Option<Row>;
@@ -32,7 +37,7 @@ pub fn open(config: &SourceConfig, cancel: &AtomicBool) -> Result<Box<dyn Source
 }
 
 fn load(config: &SourceConfig, cancel: &AtomicBool) -> Result<Box<dyn Source>> {
-    let schema = Schema::new(config.columns().iter().cloned());
+    let columns = config.columns();
 
     match (config.format(), config.origin()) {
         (
@@ -41,7 +46,7 @@ fn load(config: &SourceConfig, cancel: &AtomicBool) -> Result<Box<dyn Source>> {
                 lookup,
             },
             Origin::File(path),
-        ) => csv::open(File::open(path)?, key_columns, lookup, &schema),
+        ) => csv::open(File::open(path)?, key_columns, lookup, columns),
         (
             SourceFormat::Csv {
                 key_columns,
@@ -49,7 +54,7 @@ fn load(config: &SourceConfig, cancel: &AtomicBool) -> Result<Box<dyn Source>> {
             },
             Origin::Command { program, timeout },
         ) => command::read(Command::new(program), *timeout, cancel, |output| {
-            let source = csv::open(output, key_columns, lookup, &schema)?;
+            let source = csv::open(output, key_columns, lookup, columns)?;
             // A script that ignores a failed step still exits successfully,
             // and would replace a good table with an empty one.
             if source.len() == 0 {
@@ -57,7 +62,7 @@ fn load(config: &SourceConfig, cancel: &AtomicBool) -> Result<Box<dyn Source>> {
             }
             Ok(source)
         }),
-        (SourceFormat::Mmdb, Origin::File(path)) => Ok(Box::new(MmdbSource::open(path, &schema)?)),
+        (SourceFormat::Mmdb, Origin::File(path)) => Ok(Box::new(MmdbSource::open(path, columns)?)),
         (SourceFormat::Mmdb, Origin::Command { .. }) => {
             Err(Error::Config("A command supports only CSV".into()))
         }
