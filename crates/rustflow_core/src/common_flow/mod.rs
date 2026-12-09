@@ -10,9 +10,11 @@ mod sets;
 mod sflow_v5;
 
 use std::net::IpAddr;
+use std::sync::Arc;
 
+pub use self::extra::ExtraFields;
+use self::extra::ExtraRows;
 pub(crate) use self::extra::extend_with_extra;
-pub use self::extra::{ExtraFields, ExtraValues};
 pub use self::ipfix::from_ipfix;
 pub use self::netflow_v5::from_netflow_v5;
 pub use self::netflow_v9::from_netflow_v9;
@@ -123,20 +125,21 @@ macro_rules! flow_field_type {
 macro_rules! define_common_flow {
     (@field [$($field:tt)*] [$($param:tt)*] [$($init:tt)*]) => {
         #[derive(Debug, Clone)]
-        #[cfg_attr(feature = "serde", derive(serde::Serialize))]
         #[non_exhaustive]
         pub struct CommonFlow {
             $($field)*
-            /// The values of the processor's [`ExtraFields`]. Empty unless
-            /// extra fields are set.
-            #[cfg_attr(feature = "serde", serde(skip_serializing_if = "ExtraValues::is_empty"))]
-            pub extra: ExtraValues,
+            /// What [`CommonFlow::extra`] gives: the flow's row of the
+            /// values of its datagram. Two fields and not one type of
+            /// their own, which would be padded: a larger flow slows the
+            /// collector down even when no extra fields are set.
+            extra_rows: Option<Arc<ExtraRows>>,
+            extra_row: u32,
         }
 
         impl CommonFlow {
             /// A flow with the required fields set and the rest empty.
             pub fn new($($param)*) -> Self {
-                Self { $($init)* extra: ExtraValues::default() }
+                Self { $($init)* extra_rows: None, extra_row: 0 }
             }
         }
     };
@@ -151,9 +154,7 @@ macro_rules! define_common_flow {
     (@field [$($field:tt)*] [$($param:tt)*] [$($init:tt)*]
         $name:ident: $type:ident optional, $($rest:tt)*) => {
         define_common_flow!(@field
-            [$($field)*
-                #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-                pub $name: Option<flow_field_type!($type)>,]
+            [$($field)* pub $name: Option<flow_field_type!($type)>,]
             [$($param)*]
             [$($init)* $name: None,]
             $($rest)*);
@@ -176,3 +177,33 @@ macro_rules! define_field_names {
 }
 
 for_each_flow_field!(define_field_names);
+
+/// The fields that have a value, and the extra values if there are any.
+#[cfg(feature = "serde")]
+macro_rules! serialize_common_flow {
+    (@entry $map:ident, $flow:ident, $name:ident required) => {
+        $map.serialize_entry(stringify!($name), &$flow.$name)?;
+    };
+    (@entry $map:ident, $flow:ident, $name:ident optional) => {
+        if let Some(value) = &$flow.$name {
+            $map.serialize_entry(stringify!($name), value)?;
+        }
+    };
+    ($( $name:ident : $kind:ident $presence:ident ),* $(,)?) => {
+        impl serde::Serialize for CommonFlow {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeMap;
+
+                let mut map = serializer.serialize_map(None)?;
+                $( serialize_common_flow!(@entry map, self, $name $presence); )*
+                if !self.extra().is_empty() {
+                    map.serialize_entry("extra", self.extra())?;
+                }
+                map.end()
+            }
+        }
+    };
+}
+
+#[cfg(feature = "serde")]
+for_each_flow_field!(serialize_common_flow);

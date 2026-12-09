@@ -34,7 +34,7 @@ impl KeyType {
     pub fn of(kind: Kind) -> Option<Self> {
         match kind {
             Kind::Address => Some(Self::Ip),
-            Kind::U8 | Kind::U16 | Kind::U32 | Kind::U64 => Some(Self::Number),
+            Kind::U64 => Some(Self::Number),
             _ => None,
         }
     }

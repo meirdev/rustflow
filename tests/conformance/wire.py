@@ -60,10 +60,23 @@ class Pair:
 
 @dataclass(frozen=True)
 class Datagram:
+    """`after` is how many seconds it is captured after the datagram before
+    it."""
+
     payload: bytes
     src: str = "192.0.2.1"
     src_port: int = 49152
     dst_port: int = 2055
+    after: int = 1
+
+
+def capture_times(datagrams: list[Datagram]) -> list[int]:
+    """The Unix time each datagram is captured at, the first at
+    `CAPTURE_START`."""
+    times = []
+    for datagram in datagrams:
+        times.append(times[-1] + datagram.after if times else CAPTURE_START)
+    return times
 
 
 @dataclass
@@ -94,9 +107,10 @@ class Case:
 def case(name, reference, description, packets, **kwargs) -> Case:
     """A case from its datagrams in capture order, each with the packet the
     collector prints for it, or `None` for one it must discard."""
+    times = capture_times([datagram for datagram, _ in packets])
     received = [
-        (CAPTURE_START + i, datagram.src, text)
-        for i, (datagram, text) in enumerate(packets)
+        (time, datagram.src, text)
+        for time, (datagram, text) in zip(times, packets)
         if text is not None
     ]
     return Case(
@@ -154,10 +168,12 @@ def frame(datagram: Datagram) -> bytes:
 
 
 def write_pcap(path: Path, datagrams: list[Datagram]) -> None:
-    """A classic pcap file of Ethernet frames, one second apart."""
-    out = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
-    for i, datagram in enumerate(datagrams):
-        data = frame(datagram)
-        out += struct.pack("<IIII", CAPTURE_START + i, 0, len(data), len(data))
+    """A classic pcap file of Ethernet frames, whose snapshot length holds
+    the longest of them."""
+    frames = [frame(datagram) for datagram in datagrams]
+    snaplen = max([65535, *map(len, frames)])
+    out = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, snaplen, 1)
+    for time, data in zip(capture_times(datagrams), frames):
+        out += struct.pack("<IIII", time, 0, len(data), len(data))
         out += data
     path.write_bytes(out)

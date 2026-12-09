@@ -1,0 +1,231 @@
+{
+  "reference": "sFlow Version 5 section 5, extended_mpls (format 1006) to extended_vlantunnel (1012)",
+  "description": "MPLS data: label stacks of two entries, of one, and empty, with a next hop of each address type, and an entry with every bit set; NAT data with addresses of each type; MPLS tunnel, VC, FTN and LDP FEC data, whose names are XDR strings of 0 to 6 bytes; and VLAN tunnel data with two stripped tags, one, and none.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "sflow_v5",
+      "packet": {
+        "version": 5,
+        "sub_agent_id": 0,
+        "sequence_number": 1,
+        "uptime": 3600000,
+        "samples": [
+          {
+            "type": "flow",
+            "sequence_number": 1,
+            "source_id": { "source_id_type": 0, "source_id_index": 3 },
+            "sampling_rate": 1000,
+            "sample_pool": 1000,
+            "drops": 0,
+            "input": { "format": 0, "value": 3 },
+            "output": { "format": 0, "value": 4 },
+            "records": [
+              {
+                "type": "extended_mpls",
+                "nexthop": "203.0.113.1",
+                "in_stack": [1227882751, 68416],
+                "out_stack": [68416]
+              },
+              {
+                "type": "extended_nat",
+                "src_address": "192.0.2.10",
+                "dst_address": "198.51.100.20"
+              }
+            ]
+          },
+          {
+            "type": "flow",
+            "sequence_number": 2,
+            "source_id": { "source_id_type": 0, "source_id_index": 3 },
+            "sampling_rate": 1000,
+            "sample_pool": 2000,
+            "drops": 0,
+            "input": { "format": 0, "value": 3 },
+            "output": { "format": 0, "value": 4 },
+            "records": [
+              {
+                "type": "extended_mpls",
+                "nexthop": "2001:db8::1",
+                "in_stack": [68416],
+                "out_stack": []
+              },
+              { "type": "extended_nat", "dst_address": "2001:db8::2" }
+            ]
+          },
+          {
+            "type": "flow",
+            "sequence_number": 3,
+            "source_id": { "source_id_type": 0, "source_id_index": 3 },
+            "sampling_rate": 1000,
+            "sample_pool": 3000,
+            "drops": 0,
+            "input": { "format": 0, "value": 3 },
+            "output": { "format": 0, "value": 4 },
+            "records": [
+              {
+                "type": "extended_mpls",
+                "in_stack": [],
+                "out_stack": [4294967295]
+              },
+              { "type": "extended_nat" }
+            ]
+          },
+          {
+            "type": "flow",
+            "sequence_number": 4,
+            "source_id": { "source_id_type": 0, "source_id_index": 3 },
+            "sampling_rate": 1000,
+            "sample_pool": 4000,
+            "drops": 0,
+            "input": { "format": 0, "value": 3 },
+            "output": { "format": 0, "value": 4 },
+            "records": [
+              {
+                "type": "extended_mpls_tunnel",
+                "tunnel_lsp_name": "lsp-pe2",
+                "tunnel_id": 7,
+                "tunnel_cos": 5
+              },
+              {
+                "type": "extended_mpls_vc",
+                "vc_instance_name": "vc-100",
+                "vll_vc_id": 100,
+                "vc_label_cos": 3
+              },
+              {
+                "type": "extended_mpls_ftn",
+                "mpls_ftn_descr": "ftn",
+                "mpls_ftn_mask": 1
+              },
+              {
+                "type": "extended_mpls_ldp_fec",
+                "mpls_fec_addr_prefix_length": 24
+              },
+              {
+                "type": "extended_vlantunnel",
+                "stack": [2292711524, 2164261064]
+              }
+            ]
+          },
+          {
+            "type": "flow",
+            "sequence_number": 5,
+            "source_id": { "source_id_type": 0, "source_id_index": 3 },
+            "sampling_rate": 1000,
+            "sample_pool": 5000,
+            "drops": 0,
+            "input": { "format": 0, "value": 3 },
+            "output": { "format": 0, "value": 4 },
+            "records": [
+              {
+                "type": "extended_mpls_tunnel",
+                "tunnel_lsp_name": "",
+                "tunnel_id": 0,
+                "tunnel_cos": 0
+              },
+              {
+                "type": "extended_mpls_vc",
+                "vc_instance_name": "a",
+                "vll_vc_id": 4294967295,
+                "vc_label_cos": 4294967295
+              },
+              {
+                "type": "extended_mpls_ftn",
+                "mpls_ftn_descr": "abcdef",
+                "mpls_ftn_mask": 0
+              },
+              {
+                "type": "extended_mpls_ldp_fec",
+                "mpls_fec_addr_prefix_length": 128
+              },
+              {
+                "type": "extended_vlantunnel",
+                "stack": [2164260865]
+              },
+              {
+                "type": "extended_vlantunnel",
+                "stack": []
+              }
+            ]
+          }
+        ],
+        "agent_address": "192.0.2.1"
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "SFLOW_V5",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "sampling_rate": 1000,
+      "in_if": 3,
+      "out_if": 4,
+      "packets": 1
+    },
+    {
+      "flow_type": "SFLOW_V5",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "sampling_rate": 1000,
+      "in_if": 3,
+      "out_if": 4,
+      "packets": 1
+    },
+    {
+      "flow_type": "SFLOW_V5",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "sampling_rate": 1000,
+      "in_if": 3,
+      "out_if": 4,
+      "packets": 1
+    },
+    {
+      "flow_type": "SFLOW_V5",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "sampling_rate": 1000,
+      "in_if": 3,
+      "out_if": 4,
+      "packets": 1
+    },
+    {
+      "flow_type": "SFLOW_V5",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "sampling_rate": 1000,
+      "in_if": 3,
+      "out_if": 4,
+      "packets": 1
+    }
+  ],
+  "tshark": {
+    "sflow_245.nexthop": ["203.0.113.1"],
+    "sflow_245.nexthop.v6": ["2001:db8::1"],
+    "sflow_245.ipv4_src": ["192.0.2.10"],
+    "sflow_245.ipv4_dst": ["198.51.100.20"],
+    "sflow_245.ipv6_dst": ["2001:db8::2"],
+    "sflow_245.extended_mpls.in_label": ["1227882751", "68416", "68416"],
+    "sflow_245.extended_mpls.out_label": ["68416", "4294967295"],
+    "sflow_5.extended_mpls_tunnel.tunnel_name": ["lsp-pe2"],
+    "sflow_5.extended_mpls_tunnel.id": ["7", "0"],
+    "sflow_5.extended_mpls_vc.vc_instance_name": ["vc-100", "a"],
+    "sflow_5.extended_mpls_vc.id": ["100", "4294967295"],
+    "sflow_5.extended_mpls.ftn_description": ["ftn", "abcdef"],
+    "sflow_5.extended_mpls.ftn_mask": ["1", "0"],
+    "sflow_5.extended_mpls.fec_address_prefix_length": ["24", "128"],
+    "sflow_5.extended_vlan_tunnel.number_of_layers": ["2", "1", "0"],
+    "sflow_5.extended_vlan_tunnel.tpid_tci_pair": [
+      "2292711524",
+      "2164261064",
+      "2164260865"
+    ]
+  }
+}

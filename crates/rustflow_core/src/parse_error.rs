@@ -70,7 +70,7 @@ mod tests {
         packet.extend([0, 0, 0, 2]);
 
         let read_error = NetflowProcessor::default()
-            .parse(Ipv4Addr::LOCALHOST.into(), &packet, Instant::now())
+            .parse((Ipv4Addr::LOCALHOST, 2055).into(), &packet, Instant::now())
             .unwrap_err();
         assert_eq!(
             read_error.to_string(),

@@ -6,7 +6,7 @@ application.
 
 ```toml
 [dependencies]
-rustflow_core = "0.22"
+rustflow_core = "0.23"
 ```
 
 Heavier dependencies are behind features: `pcap` for reading capture files, `tokio` for
@@ -114,6 +114,24 @@ fn main() -> std::io::Result<()> {
 for them is not known yet, or does not match them. A count that keeps rising for an
 exporter means its templates are not arriving.
 
+`sequence` says where the datagram's sequence number stands in its stream, a stream being
+what the exporter numbers on its own: a NetFlow v5 engine, a NetFlow v9 source ID, an IPFIX
+observation domain or an sFlow sub-agent.
+
+| `Sequence` | Meaning |
+| --- | --- |
+| `Unknown` | Nothing to compare with: the first datagram of the stream, or one after an IPFIX message with an undecoded set. |
+| `InOrder` | The number is the one that was due. |
+| `Gap { missing }` | The numbers skipped ahead. |
+| `Late { recovered }` | A datagram from before the latest one: delivered out of order, or twice. |
+| `Restarted` | The numbers started over, as after a restart of the exporter. |
+
+UDP may deliver datagrams out of order, so a `Gap` is not yet a loss: the datagram may still
+arrive, as a `Late` one. The sum of `missing` less the sum of `recovered` is what was lost.
+Both are in what the protocol's sequence number counts: flows for NetFlow v5, data records
+for IPFIX, and datagrams for NetFlow v9 and sFlow. Some NetFlow v9 exporters count flows
+where RFC 3954 has them count datagrams; theirs show as a `Gap` on almost every datagram.
+
 ## Reading From a PCAP File
 
 With the `pcap` feature, `NetflowPcapReader` and `SflowPcapReader` read the UDP datagrams
@@ -143,7 +161,7 @@ of a socket instead of blocking on them:
 
 ```toml
 [dependencies]
-rustflow_core = { version = "0.22", features = ["tokio"] }
+rustflow_core = { version = "0.23", features = ["tokio"] }
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -203,7 +221,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Extra Fields
 
 `CommonFlow` has a fixed set of fields. To keep other elements of NetFlow v9 and IPFIX data
-records, list them on the processor. Each flow's `extra` then holds their values, in the
+records, list them on the processor. Each flow's `extra()` then gives their values, in the
 same order, with `None` where a record has no such element:
 
 ```rust
@@ -221,7 +239,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for flow in reader.flows() {
         let flow = flow?;
-        if let Some(interface) = flow.extra.get(0) {
+        if let Some(Some(interface)) = flow.extra().first() {
             println!("{} came in on physical interface {interface:?}", flow.sampler_address);
         }
     }
@@ -233,7 +251,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 The values are decoded by each element's data type, so an enterprise element must be in
 the registry, as above, to have a type. An element a template lists twice gives its first
 value. NetFlow v5 and sFlow flows have no extra values, and when no extra fields are set
-`extra` is empty and costs nothing.
+`extra()` is empty and costs nothing.
 
 ## Template Cache
 
@@ -325,10 +343,14 @@ fn main() {
 ```
 
 The processor is stateful: it holds the templates and options of each exporter, keyed by
-its address, so keep one per collector rather than creating one per datagram. The
+its address, so keep one per collector rather than creating one per datagram.
+`with_per_port(true)` keys them by the exporter's address and source port instead, which is
+how RFC 7011 scopes templates; it is off by default because some exporters send one stream
+from several ports. `SflowProcessor` has the same option, for its sequence numbers. The
 `Timestamp` is the receive time the flows are stamped with, and the `Instant` is the clock
 templates expire by. `process` is `parse` followed by `convert`; call those two yourself
-when you also want the packet as it is.
+when you also want the packet as it is, and `sequence` once for each packet, in the order
+they were received, if you want to know of missing datagrams.
 
 `SflowProcessor` is the sFlow equivalent.
 

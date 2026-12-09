@@ -90,6 +90,12 @@ def instant(text: str) -> tuple[int, int]:
     return seconds, int(fraction.ljust(9, "0")) if fraction else 0
 
 
+def ms_before(uptime: int, earlier: int) -> int:
+    """How long before `uptime` a reading of the 32-bit millisecond uptime
+    counter is: the nearest of its readings, which may be after it."""
+    return (uptime - earlier + ERA // 2) % ERA - ERA // 2
+
+
 def nearest_era(seconds: int, epoch: int, reference: int) -> int:
     """A 32-bit seconds counter starting at `epoch`, in the era nearest
     `reference`."""
@@ -123,7 +129,7 @@ def netflow_v5(base: dict, sender: str, packet: dict) -> list[dict]:
     export_ns = packet["unix_secs"] * NS + packet["unix_nsecs"]
 
     def uptime_ns(uptime: int) -> int:
-        return export_ns - ((packet["sys_uptime"] - uptime) % ERA) * MS
+        return export_ns - ms_before(packet["sys_uptime"], uptime) * MS
 
     rate = packet["sampling_interval"]["interval"]
     out = []
@@ -166,9 +172,10 @@ def netflow_v5(base: dict, sender: str, packet: dict) -> list[dict]:
 
 # Scope fields that cover part of a domain: v9 scope types by the name
 # they print as (an unknown one prints as its number, and may be any part),
-# IPFIX elements by ID.
+# IPFIX elements by ID. An IPFIX templateId scope is not one of them: it
+# names the data records a rate is for.
 V9_PARTIAL = {"interface", "lineCard", "template"}
-IPFIX_PARTIAL = {10, 14, 141, 145}
+IPFIX_PARTIAL = {10, 14, 141}
 
 
 def extent(v9: bool, scopes: list[dict]) -> str:
@@ -186,7 +193,7 @@ class Sampling:
 
     def __init__(self, record: dict):
         self.rate = self.packet_interval = self.packet_space = None
-        self.size = self.population = self.sampler = None
+        self.size = self.population = self.sampler = self.template = None
         for name, value in elements(record):
             n = narrow(value, 32)
             if name in ("samplingInterval", "samplerRandomInterval"):
@@ -201,6 +208,8 @@ class Sampling:
                 self.population = n
             elif name in ("samplerId", "selectorId"):
                 self.sampler = number(value)
+            elif name == "templateId":
+                self.template = narrow(value, 16)
 
     def one_in(self) -> int | None:
         """The 1-in-N rate (PSAMP pairs only when they are a whole 1 in N)."""
@@ -247,7 +256,8 @@ class Exporter:
             self.rates["system"] = rate
         if sampling.sampler is None:
             if extent != "partial":
-                self.rates["domain", domain] = rate
+                key = ("domain", domain) if sampling.template is None else ("template", domain, sampling.template)
+                self.rates[key] = rate
             return
         self.rates["sampler", domain, sampling.sampler] = rate
         self.rates["exporter sampler", sampling.sampler] = rate
@@ -256,11 +266,11 @@ class Exporter:
             return
         self.rates["any sampler", domain] = CONFLICT if known not in (None, rate) else rate
 
-    def rate(self, domain: int, sampler: int | None) -> int | None:
+    def rate(self, domain: int, template: int, sampler: int | None) -> int | None:
         keys = []
         if sampler is not None:
             keys += [("sampler", domain, sampler), ("exporter sampler", sampler)]
-        keys += [("domain", domain), ("any sampler", domain), "system"]
+        keys += [("template", domain, template), ("domain", domain), ("any sampler", domain), "system"]
         for key in keys:
             rate = self.rates.get(key)
             if rate not in (None, CONFLICT):
@@ -312,7 +322,7 @@ def templated(base: dict, sender: str, protocol: str, packet: dict, exporter: Ex
         if flow_set["type"] != "data":
             continue
         for record in flow_set["records"]:
-            flow_record = record_flow(dict(flow), record, export_secs, uptime, exporter, domain)
+            flow_record = record_flow(dict(flow), record, export_secs, uptime, exporter, domain, flow_set["template_id"])
             # RFC 3954 section 8: without IP_PROTOCOL_VERSION, version 4 is
             # assumed.
             if v9 and flow_record.get("etype") is None and "ipVersion" not in record:
@@ -321,7 +331,7 @@ def templated(base: dict, sender: str, protocol: str, packet: dict, exporter: Ex
     return out
 
 
-def record_flow(flow: dict, record: dict, export_secs: int, uptime: int | None, exporter: Exporter, domain: int) -> dict:
+def record_flow(flow: dict, record: dict, export_secs: int, uptime: int | None, exporter: Exporter, domain: int, template: int) -> dict:
     section = packet_section(record)
     if section is not None:
         dissect(flow, *section)
@@ -330,7 +340,7 @@ def record_flow(flow: dict, record: dict, export_secs: int, uptime: int | None, 
         n = narrow(value, 32)
         if n is None or uptime is None:
             return None
-        return export_secs * NS - ((uptime - n) % ERA) * MS
+        return export_secs * NS - ms_before(uptime, n) * MS
 
     def put(key, value):
         if value is not None:
@@ -339,6 +349,16 @@ def record_flow(flow: dict, record: dict, export_secs: int, uptime: int | None, 
     def fill(key, value):
         if flow.get(key) is None:
             flow[key] = value
+
+    def interface(key, value):
+        """A logical interface: 0, unknown, does not replace a known one."""
+        if value != 0 or flow.get(key) is None:
+            put(key, value)
+
+    def physical_interface(key, value):
+        """Stands in for a logical interface missing or 0."""
+        if flow.get(key) in (None, 0):
+            put(key, value)
 
     for name, value in elements(record):
         match name:
@@ -403,9 +423,13 @@ def record_flow(flow: dict, record: dict, export_secs: int, uptime: int | None, 
             case "icmpCodeIPv4" | "icmpCodeIPv6":
                 put("icmp_code", narrow(value, 8))
             case "ingressInterface":
-                put("in_if", narrow(value, 32))
+                interface("in_if", narrow(value, 32))
             case "egressInterface":
-                put("out_if", narrow(value, 32))
+                interface("out_if", narrow(value, 32))
+            case "ingressPhysicalInterface":
+                physical_interface("in_if", narrow(value, 32))
+            case "egressPhysicalInterface":
+                physical_interface("out_if", narrow(value, 32))
             case "bgpSourceAsNumber":
                 put("src_as", narrow(value, 32))
             case "bgpDestinationAsNumber":
@@ -432,7 +456,7 @@ def record_flow(flow: dict, record: dict, export_secs: int, uptime: int | None, 
                 put("time_flow_end_ns", None if n is None else export_secs * NS - n * 1000)
 
     sampling = Sampling(record)
-    flow["sampling_rate"] = sampling.one_in() or exporter.rate(domain, sampling.sampler)
+    flow["sampling_rate"] = sampling.one_in() or exporter.rate(domain, template, sampling.sampler)
     if flow.get("etype") is None:
         some = flow.get("src_addr") or flow.get("dst_addr")
         if some is not None:

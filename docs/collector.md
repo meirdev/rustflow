@@ -153,7 +153,8 @@ rustflow collect \
   --fields time_received_ns,src_addr,dst_addr,bytes,packets
 ```
 
-The columns are written in the order of the list. In protobuf the fields left out are unset, and
+The columns keep their place in the output, whatever the order of the list: the flow's fields,
+then the extra fields, then the enrichment outputs. In protobuf the fields left out are unset, and
 the numbers of the others do not change. An enrichment lookup can still use a flow field that is
 not written as its key. `--fields` requires `--format common`.
 
@@ -172,6 +173,27 @@ rustflow collect \
 ```
 
 The default timeout is `600` seconds.
+
+### Exporters per source port
+
+By default templates, and the options an exporter sends such as its sampling rate, are kept
+for the exporter's IP address. [RFC 7011](https://datatracker.ietf.org/doc/html/rfc7011)
+scopes them more narrowly, to the address and UDP source port together. RustFlow does not do
+that by default because some routers send one stream of data from several ports, and its
+data would then find no template.
+
+To follow the RFC, add `per_port=true` to the input:
+
+```bash
+rustflow collect --input "netflow://:4739?per_port=true"
+```
+
+It is set for each input on its own, and applies to NetFlow v9 as well as IPFIX. Use it when
+several exporting processes share one address and the same observation domain or source ID.
+
+On an `sflow` input, which has no templates, it keeps the sequence numbers of each source
+port apart, so that two agents behind one address are not taken for one whose datagrams go
+missing.
 
 ## Receive Buffer
 

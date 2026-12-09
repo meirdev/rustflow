@@ -23,10 +23,7 @@ impl Scope for FieldSpecifier {
     fn is_partial(&self) -> bool {
         matches!(
             FieldSpecifier::element_id(self),
-            ElementId::INGRESS_INTERFACE
-                | ElementId::EGRESS_INTERFACE
-                | ElementId::LINE_CARD_ID
-                | ElementId::TEMPLATE_ID
+            ElementId::INGRESS_INTERFACE | ElementId::EGRESS_INTERFACE | ElementId::LINE_CARD_ID
         )
     }
 
@@ -66,15 +63,17 @@ fn extent<S: Scope>(scopes: &[S]) -> Extent {
     }
 }
 
+/// Each data record with its template's ID and fields.
 pub(super) fn data_records<S>(
     sets: &[Set<S>],
-) -> impl Iterator<Item = (&[FieldSpecifier], &[Value])> {
+) -> impl Iterator<Item = (u16, &[FieldSpecifier], &[Value])> {
     sets.iter().filter_map(Set::as_data).flat_map(|data_set| {
-        let fields = data_set.template.fields.as_slice();
+        let template = &data_set.template;
+        let fields = template.fields.as_slice();
         data_set
             .records
             .iter()
-            .map(move |record| (fields, record.as_slice()))
+            .map(move |record| (template.template_id, fields, record.as_slice()))
     })
 }
 

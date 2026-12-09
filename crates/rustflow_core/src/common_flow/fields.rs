@@ -31,10 +31,12 @@ impl ExportTime {
         }
     }
 
-    /// The Unix time, in nanoseconds, of an earlier uptime of the exporter,
-    /// even when the 32-bit millisecond counter wrapped in between.
+    /// The Unix time, in nanoseconds, of an uptime of the exporter: the
+    /// reading of the 32-bit millisecond counter nearest the export, as it
+    /// may have wrapped since, and some exporters stamp a flow a little
+    /// after the export (RFC 1982 serial number arithmetic).
     pub(super) fn uptime_ns(&self, uptime: u32) -> Option<i64> {
-        let before_export = self.uptime?.wrapping_sub(uptime);
+        let before_export = self.uptime?.wrapping_sub(uptime).cast_signed();
         Some(self.time_ns - i64::from(before_export) * NANOS_PER_MILLI)
     }
 
@@ -136,8 +138,16 @@ fn set_field(flow: &mut CommonFlow, export: &ExportTime, id: ElementId, value: &
             set(&mut flow.icmp_code, narrow(number));
         }
 
-        ElementId::INGRESS_INTERFACE => set(&mut flow.in_if, narrow(number)),
-        ElementId::EGRESS_INTERFACE => set(&mut flow.out_if, narrow(number)),
+        ElementId::INGRESS_INTERFACE => set_interface(&mut flow.in_if, narrow(number)),
+        ElementId::EGRESS_INTERFACE => set_interface(&mut flow.out_if, narrow(number)),
+        // Nokia SR OS sends the interfaces only as these, with
+        // ingressInterface and egressInterface 0 or left out.
+        ElementId::INGRESS_PHYSICAL_INTERFACE => {
+            fallback_interface(&mut flow.in_if, narrow(number));
+        }
+        ElementId::EGRESS_PHYSICAL_INTERFACE => {
+            fallback_interface(&mut flow.out_if, narrow(number));
+        }
         ElementId::BGP_SOURCE_AS_NUMBER => set(&mut flow.src_as, narrow(number)),
         ElementId::BGP_DESTINATION_AS_NUMBER => set(&mut flow.dst_as, narrow(number)),
         ElementId::VLAN_ID => set(&mut flow.src_vlan, narrow(number)),
@@ -196,6 +206,18 @@ fn set<T>(field: &mut Option<T>, value: Option<T>) {
 fn fallback<T>(field: &mut Option<T>, value: Option<T>) {
     if field.is_none() {
         *field = value;
+    }
+}
+
+fn set_interface(field: &mut Option<u32>, value: Option<u32>) {
+    if value != Some(0) || field.is_none() {
+        set(field, value);
+    }
+}
+
+fn fallback_interface(field: &mut Option<u32>, value: Option<u32>) {
+    if field.is_none_or(|known| known == 0) {
+        set(field, value);
     }
 }
 

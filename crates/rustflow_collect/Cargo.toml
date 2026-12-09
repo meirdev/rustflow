@@ -27,10 +27,10 @@ duration-str = "0.21.0"
 maxminddb = "0.30.3"
 notify-debouncer-full = "0.7.0"
 thiserror = "2.0.20"
-parquet = { version = "60.0.0", default-features = false, features = ["arrow", "snap"] }
-arrow-array = "60.0.0"
-arrow-ipc = "60.0.0"
-arrow-schema = "60.0.0"
+parquet = { version = "60.2.0", default-features = false, features = ["arrow", "snap"] }
+arrow-array = "60.2.0"
+arrow-ipc = "60.2.0"
+arrow-schema = "60.2.0"
 ctrlc.workspace = true
 socket2.workspace = true
 arrayvec = "0.7"

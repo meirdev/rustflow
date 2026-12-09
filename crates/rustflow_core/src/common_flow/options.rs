@@ -10,6 +10,8 @@ use crate::value::Value;
 enum Scope {
     /// The whole observation domain.
     Domain(u32),
+    /// The domain's data records sent with this template.
+    Template(u32, u16),
     /// The domain's data records naming this sampler or selector.
     Sampler(u32, u64),
     /// The data records naming this sampler in a domain that does not know
@@ -91,8 +93,12 @@ impl ExporterOptions {
             rates.insert_at(Scope::System, Rate::OneIn(rate), now);
         }
         let Some(sampler) = params.sampler() else {
+            let scope = match params.template() {
+                Some(template) => Scope::Template(domain, template),
+                None => Scope::Domain(domain),
+            };
             if extent != Extent::Partial {
-                rates.insert_at(Scope::Domain(domain), Rate::OneIn(rate), now);
+                rates.insert_at(scope, Rate::OneIn(rate), now);
             }
             return;
         };
@@ -112,6 +118,7 @@ impl ExporterOptions {
     pub(super) fn sampling_rate(
         &self,
         domain: u32,
+        template: u16,
         sampler: Option<u64>,
         now: Instant,
     ) -> Option<u32> {
@@ -124,6 +131,7 @@ impl ExporterOptions {
                 get(Scope::Sampler(domain, sampler))
                     .or_else(|| get(Scope::ExporterSampler(sampler)))
             })
+            .or_else(|| get(Scope::Template(domain, template)))
             .or_else(|| get(Scope::Domain(domain)))
             .or_else(|| get(Scope::AnySampler(domain)))
             .or_else(|| get(Scope::System))

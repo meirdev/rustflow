@@ -25,7 +25,7 @@ fn assert_same(first: &impl Debug, second: &impl Debug) {
 fuzz_target!(|data: &[u8]| {
     let mut original = NetflowProcessor::default();
     let mut rewritten = NetflowProcessor::default();
-    let from = [192, 0, 2, 1].into();
+    let from = ([192, 0, 2, 1], 2055).into();
     let now = Instant::now();
 
     let mut rest = data;

@@ -26,6 +26,7 @@ mod async_socket;
 #[cfg(feature = "pcap")]
 mod pcap;
 mod processor;
+mod sequence;
 mod source;
 
 use std::collections::VecDeque;
@@ -50,6 +51,7 @@ pub use self::pcap::PcapSource;
 pub use self::processor::{
     NetflowPacket, NetflowProcessor, Processor, SflowPacket, SflowProcessor, Summary,
 };
+pub use self::sequence::Sequence;
 pub use self::source::{Datagram, Recv, Source, StopHandle, UdpSource};
 use crate::ParseError;
 use crate::common_flow::{CommonFlow, FlowType};
@@ -307,7 +309,7 @@ fn next_item<T>(mut read: impl FnMut() -> io::Result<Option<Read<T>>>) -> Option
 
 fn read_packet<P: Processor>(processor: &mut P, datagram: Datagram<'_>) -> Read<Raw<P::Packet>> {
     let from = datagram.from;
-    match processor.parse(from.ip(), datagram.payload, datagram.now) {
+    match processor.parse(from, datagram.payload, datagram.now) {
         Ok(packet) => Read::Item(Raw {
             from,
             received: datagram.received,
@@ -329,7 +331,7 @@ fn read_batch<P: Processor>(processor: &mut P, datagram: Datagram<'_>) -> Read<B
         now,
     } = datagram;
     let mut flows = Vec::new();
-    match processor.process(from.ip(), payload, received, now, &mut flows) {
+    match processor.process(from, payload, received, now, &mut flows) {
         Ok(summary) => Read::Item(Batch {
             from,
             received,
@@ -357,7 +359,7 @@ fn queue_flows<P: Processor>(
         now,
     } = datagram;
     processor
-        .process(from.ip(), payload, received, now, pending)
+        .process(from, payload, received, now, pending)
         .err()
         .map(|error| Read::Malformed {
             from,

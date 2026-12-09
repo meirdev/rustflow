@@ -28,6 +28,13 @@ const EXTENDED_ROUTER: u32 = 1002;
 const EXTENDED_GATEWAY: u32 = 1003;
 const EXTENDED_USER: u32 = 1004;
 const EXTENDED_URL: u32 = 1005;
+const EXTENDED_MPLS: u32 = 1006;
+const EXTENDED_NAT: u32 = 1007;
+const EXTENDED_MPLS_TUNNEL: u32 = 1008;
+const EXTENDED_MPLS_VC: u32 = 1009;
+const EXTENDED_MPLS_FTN: u32 = 1010;
+const EXTENDED_MPLS_LDP_FEC: u32 = 1011;
+const EXTENDED_VLAN_TUNNEL: u32 = 1012;
 const EXTENDED_EGRESS_QUEUE: u32 = 1036;
 const EXTENDED_ACL: u32 = 1037;
 const EXTENDED_FUNCTION: u32 = 1038;
@@ -202,6 +209,14 @@ pub enum FlowRecord {
     ExtendedGateway(ExtendedGateway),
     ExtendedUser(ExtendedUser),
     ExtendedUrl(ExtendedUrl),
+    ExtendedMpls(ExtendedMpls),
+    ExtendedNat(ExtendedNat),
+    ExtendedMplsTunnel(ExtendedMplsTunnel),
+    ExtendedMplsVc(ExtendedMplsVc),
+    ExtendedMplsFtn(ExtendedMplsFtn),
+    ExtendedMplsLdpFec(ExtendedMplsLdpFec),
+    #[cfg_attr(feature = "serde", serde(rename = "extended_vlantunnel"))]
+    ExtendedVlanTunnel(ExtendedVlanTunnel),
     ExtendedEgressQueue(ExtendedEgressQueue),
     ExtendedAcl(ExtendedAcl),
     ExtendedFunction(ExtendedFunction),
@@ -396,6 +411,69 @@ pub struct ExtendedUrl {
     pub direction: UrlDirection,
     pub url: String,
     pub host: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct ExtendedMpls {
+    /// The IP address of the next hop; `None` when it is unknown.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub nexthop: Option<IpAddr>,
+    /// The label stack entries of the received packet (RFC 3032), outermost
+    /// first.
+    pub in_stack: Vec<u32>,
+    /// The label stack entries of the transmitted packet.
+    pub out_stack: Vec<u32>,
+}
+
+/// The addresses after translation; one not translated is the packet's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct ExtendedNat {
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub src_address: Option<IpAddr>,
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub dst_address: Option<IpAddr>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct ExtendedMplsTunnel {
+    pub tunnel_lsp_name: String,
+    pub tunnel_id: u32,
+    pub tunnel_cos: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct ExtendedMplsVc {
+    pub vc_instance_name: String,
+    pub vll_vc_id: u32,
+    pub vc_label_cos: u32,
+}
+
+/// From the MPLS-FTN-STD-MIB `mplsFTNTable`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct ExtendedMplsFtn {
+    pub mpls_ftn_descr: String,
+    pub mpls_ftn_mask: u32,
+}
+
+/// From the MPLS-LDP-STD-MIB `mplsFecTable`; the FEC's address is the
+/// packet's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct ExtendedMplsLdpFec {
+    pub mpls_fec_addr_prefix_length: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct ExtendedVlanTunnel {
+    /// The 802.1Q tags stripped from the packet, outermost first, each its
+    /// TPID and TCI in one word.
+    pub stack: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

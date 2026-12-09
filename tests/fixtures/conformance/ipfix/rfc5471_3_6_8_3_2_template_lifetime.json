@@ -1,0 +1,162 @@
+{
+  "reference": "RFC 5471 section 3.6.8.3.2; RFC 7011 section 8.4",
+  "description": "Over UDP a template lives until its lifetime passes without the exporter sending it again; the lifetime is the collector's to configure, and rustflow's is 600 seconds by default (`--template-timeout`). Data 599 seconds after the template is decoded. Data does not refresh the template, so a minute later its data is left undecoded. The template sent again and its data are read.",
+  "datagrams": 4,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.1",
+                "destinationIPv4Address": "198.51.100.1",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 100
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 36,
+        "export_time": 1700000000,
+        "sequence_number": 1,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.1",
+                "destinationIPv4Address": "198.51.100.1",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 100
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 36,
+        "export_time": 1700000000,
+        "sequence_number": 2,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "undecoded",
+            "set_id": 256,
+            "body": "c0000201c63364010000000100000064"
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 3,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.1",
+                "destinationIPv4Address": "198.51.100.1",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 100
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.1",
+      "dst_addr": "198.51.100.1",
+      "packets": 1,
+      "bytes": 100,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000599000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.1",
+      "dst_addr": "198.51.100.1",
+      "packets": 1,
+      "bytes": 100,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000661000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 3,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.1",
+      "dst_addr": "198.51.100.1",
+      "packets": 1,
+      "bytes": 100,
+      "etype": 2048
+    }
+  ]
+}

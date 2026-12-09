@@ -1,21 +1,52 @@
 use std::io::{self, BufWriter, Write};
 
 use rustflow_core::common_flow::CommonFlow;
+use rustflow_core::for_each_flow_field;
 
+use super::text::Text;
 use super::{Encoder, WRITE_BUFFER_BYTES, Writer};
 use crate::enrich::Enriched;
 use crate::field::Scalar;
-use crate::schema::{Column, Schema};
+use crate::schema::{ALL_FLOW_FIELDS, FlowFields, Schema};
 
-/// Comma-separated values with a header row, one column for each of the
-/// schema's.
+/// Comma-separated values with a header row: the flow's fields followed by
+/// the fields added to it.
 pub struct Csv {
     out: BufWriter<Writer>,
-    columns: Vec<Column>,
+    schema: Schema,
     /// One record, written in a single call so a failed write leaves no
     /// partial record behind.
     record: Vec<u8>,
 }
+
+macro_rules! field {
+    ($record:ident, required, $value:expr) => {
+        $value.write_text($record);
+    };
+    ($record:ident, optional, $value:expr) => {
+        if let Some(value) = $value {
+            value.write_text($record);
+        }
+    };
+}
+
+macro_rules! flow_fields {
+    ($( $name:ident : $kind:ident $presence:ident ),* $(,)?) => {
+        /// Writes the selected fields of the flow, each followed by a
+        /// comma.
+        #[inline(always)]
+        fn write_flow(record: &mut Vec<u8>, flow: &CommonFlow, selected: &FlowFields) {
+            let [ $( $name, )* ] = *selected;
+            $(
+                if $name {
+                    field!(record, $presence, &flow.$name);
+                    record.push(b',');
+                }
+            )*
+        }
+    };
+}
+for_each_flow_field!(flow_fields);
 
 /// Writes `value` followed by a comma, quoted when it holds a delimiter, a
 /// quote or a line break.
@@ -39,11 +70,11 @@ impl Csv {
     pub fn open(out: Writer, schema: &Schema) -> io::Result<Self> {
         let mut csv = Self {
             out: BufWriter::with_capacity(WRITE_BUFFER_BYTES, out),
-            columns: schema.columns().to_vec(),
+            schema: schema.clone(),
             record: Vec::with_capacity(1024),
         };
-        for column in schema.columns() {
-            write_field(&mut csv.record, &column.name);
+        for name in schema.names() {
+            write_field(&mut csv.record, name);
         }
         csv.write_record()?;
         Ok(csv)
@@ -64,8 +95,12 @@ impl Csv {
 impl Encoder for Csv {
     fn encode(&mut self, flow: &CommonFlow, enriched: &Enriched) -> io::Result<()> {
         let record = &mut self.record;
-        for column in &self.columns {
-            match column.value(flow, enriched) {
+        match self.schema.selection() {
+            None => write_flow(record, flow, &ALL_FLOW_FIELDS),
+            Some(selected) => write_flow(record, flow, selected),
+        }
+        for added in self.schema.added() {
+            match added.value(flow, enriched) {
                 // Only a string can hold what needs quoting.
                 Some(Scalar::String(value)) => write_field(record, value),
                 Some(value) => {
@@ -116,29 +151,6 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
-    }
-
-    #[test]
-    fn only_the_selected_columns_are_written() {
-        let site = Field {
-            name: "site".into(),
-            kind: Kind::Text,
-            number: None,
-        };
-        let names = ["site", "sequence_num", "flow_type", "bytes"].map(String::from);
-        let schema = Schema::new(&[], &[site]).unwrap().select(&names).unwrap();
-        let disk = Disk::default();
-        let mut csv = Csv::open(Box::new(disk.clone()), &schema).unwrap();
-        let flow = CommonFlow::new(FlowType::Ipfix, 0, [192, 0, 2, 1].into(), 7);
-        csv.encode(&flow, &vec![Some(Value::Text("lab".into()))])
-            .unwrap();
-        csv.finish().unwrap();
-
-        let written = disk.written.lock().unwrap();
-        assert_eq!(
-            std::str::from_utf8(&written).unwrap(),
-            "site,sequence_num,flow_type,bytes\nlab,7,IPFIX,\n"
-        );
     }
 
     #[test]

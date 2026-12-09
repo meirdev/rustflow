@@ -1,24 +1,20 @@
-//! The kinds of the output's columns and their values, and the fields
-//! that extra fields and enrichment add to a flow.
+//! The fields that extra fields and enrichment add to a flow: their
+//! kinds and their values.
 
 use std::io::Write;
 use std::net::IpAddr;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use rustflow_core::common_flow::FlowType;
 use rustflow_core::information_element::DataType;
 use rustflow_core::mac_address::MacAddress;
 use rustflow_core::value;
 
 use crate::sink::encoder::text::Text;
 
-/// The kind of a column's values, which is how they are written.
+/// The kind of an added field's values, which is how they are written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    U8,
-    U16,
-    U32,
     U64,
     I64,
     F64,
@@ -26,7 +22,6 @@ pub enum Kind {
     /// Unix time in nanoseconds.
     Timestamp,
     Text,
-    FlowType,
     /// An IP address: text in its usual notation, octets in protobuf.
     Address,
     /// A MAC address: text in its usual notation, octets in protobuf.
@@ -60,14 +55,12 @@ impl Kind {
     /// The type of a field of this kind in a `.proto` file.
     pub fn proto_type(self) -> &'static str {
         match self {
-            Self::U8 | Self::U16 | Self::U32 => "uint32",
             Self::U64 => "uint64",
             Self::I64 => "sint64",
             Self::F64 => "double",
             Self::Boolean => "bool",
             Self::Timestamp => "int64",
             Self::Text => "string",
-            Self::FlowType => "FlowType",
             Self::Address | Self::Mac | Self::Octets => "bytes",
         }
     }
@@ -124,7 +117,7 @@ pub enum Value {
     Text(Arc<str>),
 }
 
-/// A column's value for one flow, as an encoder is given it.
+/// An added field's value for one flow, as an encoder is given it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Scalar<'a> {
     Unsigned(u64),
@@ -133,7 +126,6 @@ pub enum Scalar<'a> {
     Boolean(bool),
     Timestamp(i64),
     String(&'a str),
-    FlowType(FlowType),
     Address(IpAddr),
     Mac(MacAddress),
     Octets(&'a [u8]),
@@ -184,7 +176,6 @@ impl<'a> Scalar<'a> {
             Self::Float(v) => write!(out, "{v}").expect("writing to a Vec cannot fail"),
             Self::Boolean(v) => out.extend_from_slice(if v { b"true" } else { b"false" }),
             Self::String(v) => out.extend_from_slice(v.as_bytes()),
-            Self::FlowType(v) => v.write_text(out),
             Self::Address(v) => v.write_text(out),
             Self::Mac(v) => v.write_text(out),
             Self::Octets(v) => {

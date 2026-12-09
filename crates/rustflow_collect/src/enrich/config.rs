@@ -4,11 +4,11 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use rustflow_core::common_flow::CommonFlow;
+use rustflow_core::for_each_flow_field;
 use serde::Deserialize;
 
 use crate::enrich::{Error, Key, KeyType, ReloadPolicy, Result};
-use crate::field;
-use crate::schema::Column;
+use crate::field::{self, Field, Scalar};
 
 /// The most lookup keys one group may combine.
 pub const MAX_KEYS: usize = 4;
@@ -162,37 +162,90 @@ impl FromStr for ReloadPolicy {
     }
 }
 
-/// A column that a lookup takes as a key: a field of the flow, or one of
-/// its extra fields.
+/// What a lookup takes as a key: a field of the flow, or one of its extra
+/// fields.
 #[derive(Debug, Clone)]
 pub struct LookupKey {
-    column: Column,
+    name: String,
     key_type: KeyType,
+    source: KeySource,
 }
 
-impl LookupKey {
-    /// The key that is the column called `name` of `columns`.
-    fn find(name: &str, columns: &[Column]) -> Result<Self> {
-        let key = |column: &Column| {
-            let key_type = KeyType::of(column.kind)?;
-            Some(Self {
-                column: column.clone(),
-                key_type,
-            })
-        };
-        let mut keys = columns.iter().filter_map(key);
-        keys.find(|key| key.name() == name).ok_or_else(|| {
-            let names: Vec<_> = columns.iter().filter_map(key).collect();
-            let names: Vec<_> = names.iter().map(Self::name).collect();
-            Error::Config(format!(
-                "Unknown lookup key '{name}'. Valid keys: {}",
-                names.join(", ")
-            ))
-        })
-    }
+#[derive(Debug, Clone, Copy)]
+enum KeySource {
+    Flow(fn(&CommonFlow) -> Option<Key>),
+    /// A value of `CommonFlow::extra`, by its position, read as this kind.
+    Extra(usize, field::Kind),
+}
 
-    pub fn name(&self) -> &str {
-        &self.column.name
+macro_rules! flow_keys {
+    ($( $name:ident : $kind:ident $presence:ident ),* $(,)?) => {
+        flow_keys!(@keys [] $( $name : $kind $presence, )*);
+    };
+    (@keys [$($acc:tt)*] $name:ident : Protocol $presence:ident, $($rest:tt)*) => {
+        flow_keys!(@keys [$($acc)*] $($rest)*);
+    };
+    (@keys [$($acc:tt)*] $name:ident : Timestamp $presence:ident, $($rest:tt)*) => {
+        flow_keys!(@keys [$($acc)*] $($rest)*);
+    };
+    (@keys [$($acc:tt)*] $name:ident : Mac $presence:ident, $($rest:tt)*) => {
+        flow_keys!(@keys [$($acc)*] $($rest)*);
+    };
+    (@keys [$($acc:tt)*] $name:ident : Ip required, $($rest:tt)*) => {
+        flow_keys!(@keys [$($acc)*
+            (stringify!($name), KeyType::Ip, |flow| Some(Key::Ip(flow.$name))),
+        ] $($rest)*);
+    };
+    (@keys [$($acc:tt)*] $name:ident : Ip optional, $($rest:tt)*) => {
+        flow_keys!(@keys [$($acc)*
+            (stringify!($name), KeyType::Ip, |flow| flow.$name.map(Key::Ip)),
+        ] $($rest)*);
+    };
+    (@keys [$($acc:tt)*] $name:ident : $kind:ident optional, $($rest:tt)*) => {
+        flow_keys!(@keys [$($acc)*
+            (stringify!($name), KeyType::Number, |flow| {
+                flow.$name.map(|value| Key::Number(value.into()))
+            }),
+        ] $($rest)*);
+    };
+    (@keys [$($acc:tt)*] $name:ident : $kind:ident required, $($rest:tt)*) => {
+        flow_keys!(@keys [$($acc)*
+            (stringify!($name), KeyType::Number, |flow| Some(Key::Number(flow.$name.into()))),
+        ] $($rest)*);
+    };
+    (@keys [$($acc:tt)*]) => {
+        /// The fields of the flow that can be keys: the addresses and the
+        /// numbers.
+        const FLOW_KEYS: &[(&str, KeyType, fn(&CommonFlow) -> Option<Key>)] = &[$($acc)*];
+    };
+}
+for_each_flow_field!(flow_keys);
+
+impl LookupKey {
+    /// The key called `name`: a field of the flow, or one of `extra`.
+    fn find(name: &str, extra: &[Field]) -> Result<Self> {
+        let flow = FLOW_KEYS.iter().map(|&(name, key_type, extract)| Self {
+            name: name.into(),
+            key_type,
+            source: KeySource::Flow(extract),
+        });
+        let extra = extra.iter().enumerate().filter_map(|(index, field)| {
+            Some(Self {
+                name: field.name.clone(),
+                key_type: KeyType::of(field.kind)?,
+                source: KeySource::Extra(index, field.kind),
+            })
+        });
+        let keys: Vec<Self> = flow.chain(extra).collect();
+        let names: Vec<_> = keys.iter().map(|key| key.name.clone()).collect();
+        keys.into_iter()
+            .find(|key| key.name == name)
+            .ok_or_else(|| {
+                Error::Config(format!(
+                    "Unknown lookup key '{name}'. Valid keys: {}",
+                    names.join(", ")
+                ))
+            })
     }
 
     pub fn key_type(&self) -> KeyType {
@@ -200,13 +253,18 @@ impl LookupKey {
     }
 
     pub fn extract(&self, flow: &CommonFlow) -> Option<Key> {
-        Key::of(self.column.value(flow, &[])?)
+        match self.source {
+            KeySource::Flow(extract) => extract(flow),
+            KeySource::Extra(index, kind) => {
+                Key::of(Scalar::of_record(flow.extra().get(index)?.as_ref()?, kind)?)
+            }
+        }
     }
 }
 
 impl PartialEq for LookupKey {
     fn eq(&self, other: &Self) -> bool {
-        self.name() == other.name()
+        self.name == other.name
     }
 }
 
@@ -310,13 +368,13 @@ impl FromStr for Format {
 }
 
 impl EnrichSpec {
-    fn mappings(&self, columns: &[Column]) -> Result<Vec<FieldMapping>> {
+    fn mappings(&self, extra: &[Field]) -> Result<Vec<FieldMapping>> {
         let mut mappings = Vec::new();
         for LookupSpec { keys, fields } in &self.lookups {
             let names = keys.join("+");
             let keys = keys
                 .iter()
-                .map(|key| LookupKey::find(key, columns))
+                .map(|key| LookupKey::find(key, extra))
                 .collect::<Result<Vec<LookupKey>>>()?;
             if keys.len() > MAX_KEYS {
                 return Err(Error::Config(format!(
@@ -369,9 +427,9 @@ impl EnrichSpec {
         Ok(mappings)
     }
 
-    /// The enrichment, with its lookup keys found among `columns`, the
-    /// flow's fields and the extra fields.
-    pub fn resolve(&self, columns: &[Column]) -> Result<EnrichmentConfig> {
+    /// The enrichment, with its lookup keys found among the flow's fields
+    /// and `extra`, the extra fields.
+    pub fn resolve(&self, extra: &[Field]) -> Result<EnrichmentConfig> {
         let forbid = |given: bool, name: &str, context: &str| match given {
             true => Err(Error::Config(format!(
                 "'{name}' is not valid for {context}"
@@ -420,7 +478,7 @@ impl EnrichSpec {
             (None, Origin::Command { .. }) => Format::Csv,
         };
 
-        let mappings = self.mappings(columns)?;
+        let mappings = self.mappings(extra)?;
 
         let key_types: Vec<KeyType> = mappings[0].keys.iter().map(|key| key.key_type()).collect();
         if mappings.iter().any(|m| {
@@ -500,16 +558,9 @@ impl EnrichSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::field::Field;
-    use crate::schema::Schema;
-
-    /// The flow's fields, as lookup keys are found among.
-    fn columns() -> Vec<Column> {
-        Schema::new(&[], &[]).unwrap().columns().to_vec()
-    }
 
     fn names(mapping: &FieldMapping) -> Vec<&str> {
-        mapping.keys.iter().map(|key| key.name()).collect()
+        mapping.keys.iter().map(|key| key.name.as_str()).collect()
     }
 
     fn field(column: &str, name: &str) -> FieldSpec {
@@ -542,7 +593,7 @@ mod tests {
     }
 
     fn error(spec: EnrichSpec) -> String {
-        spec.resolve(&columns()).unwrap_err().to_string()
+        spec.resolve(&[]).unwrap_err().to_string()
     }
 
     #[test]
@@ -552,7 +603,7 @@ mod tests {
             lookup("sampler_address+out_if", "out_if_name"),
         ];
         let config = spec("exact", "exporter+ifindex", lookups)
-            .resolve(&columns())
+            .resolve(&[])
             .unwrap();
 
         assert_eq!(
@@ -589,7 +640,7 @@ mod tests {
             typed("ok", "src_ok", Some("boolean"), Some(1003)),
         ];
         let config = spec("prefix_lookup", "net", vec![by("src_addr", fields)])
-            .resolve(&columns())
+            .resolve(&[])
             .unwrap();
         let outputs = config.mappings.iter();
         let outputs: Vec<_> = outputs
@@ -634,11 +685,9 @@ mod tests {
             extra("tunnel", field::Kind::Address),
             extra("label", field::Kind::Octets),
         ];
-        let schema = Schema::new(&fields, &[]).unwrap();
-        let columns = schema.columns();
         let lookups = vec![lookup("sampler_address+vrf", "vrf_name")];
         let config = spec("exact", "exporter+id", lookups)
-            .resolve(columns)
+            .resolve(&fields)
             .unwrap();
         assert_eq!(names(&config.mappings[0]), ["sampler_address", "vrf"]);
 
@@ -650,10 +699,10 @@ mod tests {
         );
         let key = &config.mappings[0].keys[1];
         assert_eq!(key.extract(&flow), None);
-        flow.extra = vec![Some(rustflow_core::value::Value::Unsigned32(7))].into();
+        flow.set_extra(vec![Some(rustflow_core::value::Value::Unsigned32(7))]);
         assert_eq!(key.extract(&flow), Some(Key::Number(7)));
 
-        let prefix = |key| spec("prefix_lookup", "net", vec![lookup(key, "n")]).resolve(columns);
+        let prefix = |key| spec("prefix_lookup", "net", vec![lookup(key, "n")]).resolve(&fields);
         assert!(prefix("tunnel").is_ok());
         assert!(prefix("vrf").is_err());
         assert!(prefix("other").is_err());
@@ -715,7 +764,7 @@ mod tests {
 
     #[test]
     fn command_is_a_csv_source_with_a_timeout() {
-        let config = command().resolve(&columns()).unwrap();
+        let config = command().resolve(&[]).unwrap();
         assert_eq!(
             config.source.origin(),
             &Origin::Command {
@@ -730,7 +779,7 @@ mod tests {
             reload: Some("5m".into()),
             ..command()
         };
-        let config = timed.resolve(&columns()).unwrap();
+        let config = timed.resolve(&[]).unwrap();
         assert_eq!(
             config.source.origin(),
             &Origin::Command {

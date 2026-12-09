@@ -16,9 +16,10 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 pub use args::CollectArgs;
-use args::{FlowType, Input};
+use args::{FlowType, Input, InputOptions};
 use enrich::EnrichmentEngine;
 use enrich::config::EnrichSpec;
+use field::Field;
 use ie_mapping::Element;
 use log::{error, info, warn};
 use rustflow_core::common_flow::ExtraFields;
@@ -26,7 +27,7 @@ use rustflow_core::information_element::Registry;
 use rustflow_core::reader::{
     NetflowProcessor, PcapSource, Processor, ReadError, Recv, SflowProcessor, Source, UdpSource,
 };
-use schema::{Column, Schema};
+use schema::Schema;
 use serde::Serialize;
 use sink::OutputFormat;
 use sink::pipeline::{CHUNK_FLUSH_TIMEOUT, EncoderGone, Pipeline, Producer};
@@ -50,6 +51,7 @@ impl Shutdown {
 /// One input's datagrams.
 struct Feed {
     flow_type: FlowType,
+    options: InputOptions,
     source: Box<dyn Source + Send>,
     /// A capture file cannot be read past an error; a socket can.
     ends_on_error: bool,
@@ -75,7 +77,8 @@ fn ingest(
         FlowType::Netflow => {
             let mut processor = NetflowProcessor::new(decoding.registry.clone())
                 .with_template_ttl(decoding.template_timeout)
-                .with_extra_fields(decoding.extra_fields.clone());
+                .with_extra_fields(decoding.extra_fields.clone())
+                .with_per_port(feed.options.per_port);
             collect(
                 feed,
                 &mut processor,
@@ -87,7 +90,7 @@ fn ingest(
         }
         FlowType::Sflow => collect(
             feed,
-            &mut SflowProcessor,
+            &mut SflowProcessor::default().with_per_port(feed.options.per_port),
             decoding.format,
             metrics,
             output,
@@ -130,22 +133,24 @@ where
                 continue;
             }
         };
-        let src = datagram.from.ip();
+        let from = datagram.from;
+        let src = from.ip();
         let payload = datagram.payload;
         let received_ns = i64::try_from(datagram.received.as_nanosecond()).unwrap_or(i64::MAX);
         exporters.heard_from(src, Some(received_ns));
 
         let processed = match format {
-            OutputFormat::Raw => match processor.parse(src, payload, datagram.now) {
+            OutputFormat::Raw => match processor.parse(from, payload, datagram.now) {
                 Ok(packet) => {
-                    let summary = P::summary(&packet);
+                    let sequence = processor.sequence(from, &packet, datagram.now);
+                    let summary = P::summary(&packet).with_sequence(sequence);
                     output.push_raw(&packet, summary.flows)?;
                     Ok(summary)
                 }
                 Err(error) => Err(error),
             },
             OutputFormat::Common => output.push(|flows| {
-                processor.process(src, payload, datagram.received, datagram.now, flows)
+                processor.process(from, payload, datagram.received, datagram.now, flows)
             })?,
         };
 
@@ -162,16 +167,25 @@ where
 
 fn open(input: &Input, recv_buffer: usize) -> Result<Feed> {
     match input {
-        Input::Pcap { flow_type, path } => {
+        Input::Pcap {
+            flow_type,
+            path,
+            options,
+        } => {
             let source = PcapSource::open(path)
                 .with_context(|| format!("Failed to open pcap file {}", path.display()))?;
             Ok(Feed {
                 flow_type: *flow_type,
+                options: *options,
                 source: Box::new(source),
                 ends_on_error: true,
             })
         }
-        Input::Listen { flow_type, addr } => {
+        Input::Listen {
+            flow_type,
+            addr,
+            options,
+        } => {
             let source = UdpSource::bind(addr)
                 .and_then(|source| source.with_read_timeout(Some(CHUNK_FLUSH_TIMEOUT)))
                 .and_then(|source| source.with_recv_buffer_size(recv_buffer))
@@ -190,6 +204,7 @@ fn open(input: &Input, recv_buffer: usize) -> Result<Feed> {
             );
             Ok(Feed {
                 flow_type: *flow_type,
+                options: *options,
                 source: Box::new(source),
                 ends_on_error: false,
             })
@@ -216,11 +231,11 @@ fn load_ie_registry(path: Option<&Path>, elements: &[Element]) -> Result<Registr
     Ok(registry)
 }
 
-/// Loads the tables of the enrichments. Their lookup keys are
-/// among `columns`, the flow's fields and the extra fields.
+/// Loads the tables of the enrichments. Their lookup keys are the flow's
+/// fields and `extra`, the extra fields.
 fn load_enrichment(
     specs: &[EnrichSpec],
-    columns: &[Column],
+    extra: &[Field],
     metrics: &metrics::Metrics,
 ) -> Result<EnrichmentEngine> {
     let mut engine = EnrichmentEngine::new(metrics.enrichment.clone());
@@ -230,7 +245,7 @@ fn load_enrichment(
             .map(|path| path.display().to_string())
             .unwrap_or_default();
         let config = spec
-            .resolve(columns)
+            .resolve(extra)
             .with_context(|| format!("Invalid enrichment from '{source}'"))?;
         let count = engine
             .add(config)
@@ -270,8 +285,7 @@ pub fn run(cli: CollectArgs) -> Result<()> {
         .iter()
         .map(|extra| extra.field.clone())
         .collect();
-    let keys = Schema::new(&fields, &[])?;
-    let enrichment = load_enrichment(&cli.enrich, keys.columns(), &metrics)?;
+    let enrichment = load_enrichment(&cli.enrich, &fields, &metrics)?;
     let mut schema = Schema::new(&fields, enrichment.output_fields())?;
     if !cli.fields.is_empty() {
         schema = schema.select(&cli.fields)?;

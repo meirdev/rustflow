@@ -1,12 +1,10 @@
-//! The columns of the output: the flow's fields, then the fields added to
-//! it. Every encoder writes the columns of one [`Schema`], each the same
-//! way, and an enrichment lookup takes its keys from them.
+//! What the output holds: the flow's own fields, then the fields added to
+//! it, by extra fields and by enrichment.
 
 use std::collections::HashSet;
 
 use anyhow::{Result, bail};
 use rustflow_core::common_flow::CommonFlow;
-use rustflow_core::for_each_flow_field;
 
 use crate::field::{Field, Kind, Scalar, Value};
 
@@ -17,12 +15,17 @@ const MAX_NUMBER: u32 = (1 << 29) - 1;
 /// Protobuf keeps these for its implementation.
 const RESERVED_NUMBERS: std::ops::RangeInclusive<u32> = 19_000..=19_999;
 
+/// Whether each of the flow's fields is written, in the order of
+/// `CommonFlow::FIELD_NAMES`.
+pub type FlowFields = [bool; CommonFlow::FIELD_NAMES.len()];
+
+pub const ALL_FLOW_FIELDS: FlowFields = [true; CommonFlow::FIELD_NAMES.len()];
+
+/// A field added to the flow.
 #[derive(Debug, Clone)]
-pub struct Column {
+pub struct Added {
     pub name: String,
     pub kind: Kind,
-    /// Every flow has a value for it.
-    pub required: bool,
     /// Its protobuf field number.
     pub number: u32,
     source: Source,
@@ -30,147 +33,48 @@ pub struct Column {
 
 #[derive(Debug, Clone, Copy)]
 enum Source {
-    /// A field of the flow.
-    Flow(for<'a> fn(&'a CommonFlow) -> Option<Scalar<'a>>),
     /// A value of `CommonFlow::extra`, by its position.
     Extra(usize),
     /// A value the enrichment looked up, by its position in the row.
     Lookup(usize),
 }
 
-impl Column {
-    /// The column's value for `flow`, if it has one; `enriched` is the
-    /// row the enrichment looked up for it.
+impl Added {
+    /// The field's value for `flow`, if it has one; `enriched` is the row
+    /// the enrichment looked up for it.
     pub fn value<'a>(
         &self,
         flow: &'a CommonFlow,
         enriched: &'a [Option<Value>],
     ) -> Option<Scalar<'a>> {
         match self.source {
-            Source::Flow(field) => field(flow),
-            Source::Extra(index) => Scalar::of_record(flow.extra.get(index)?, self.kind),
+            Source::Extra(index) => {
+                Scalar::of_record(flow.extra().get(index)?.as_ref()?, self.kind)
+            }
             Source::Lookup(index) => enriched.get(index)?.as_ref().map(Scalar::of_table),
         }
     }
-
-    /// The position in `CommonFlow::FIELD_NAMES` of the field of the flow
-    /// that the column is, if it is one.
-    pub fn flow_field(&self) -> Option<usize> {
-        // The flow's fields are numbered from 1 in that order.
-        (!self.is_added()).then(|| self.number as usize - 1)
-    }
-
-    /// A column an extra field or an enrichment added, not one of the
-    /// flow's own.
-    pub fn is_added(&self) -> bool {
-        !matches!(self.source, Source::Flow(_))
-    }
 }
 
-macro_rules! kind {
-    (Protocol) => {
-        Kind::FlowType
-    };
-    (Timestamp) => {
-        Kind::Timestamp
-    };
-    (U8) => {
-        Kind::U8
-    };
-    (U16) => {
-        Kind::U16
-    };
-    (U32) => {
-        Kind::U32
-    };
-    (U64) => {
-        Kind::U64
-    };
-    (Ip) => {
-        Kind::Address
-    };
-    (Mac) => {
-        Kind::Mac
-    };
-}
-
-macro_rules! scalar {
-    (Protocol, $value:expr) => {
-        Scalar::FlowType($value)
-    };
-    (Timestamp, $value:expr) => {
-        Scalar::Timestamp($value)
-    };
-    (Ip, $value:expr) => {
-        Scalar::Address($value)
-    };
-    (Mac, $value:expr) => {
-        Scalar::Mac($value)
-    };
-    ($unsigned:ident, $value:expr) => {
-        Scalar::Unsigned($value.into())
-    };
-}
-
-macro_rules! source {
-    ($name:ident, $kind:ident, required) => {
-        Source::Flow(|flow| Some(scalar!($kind, flow.$name)))
-    };
-    ($name:ident, $kind:ident, optional) => {
-        Source::Flow(|flow| flow.$name.map(|value| scalar!($kind, value)))
-    };
-}
-
-macro_rules! required {
-    (required) => {
-        true
-    };
-    (optional) => {
-        false
-    };
-}
-
-macro_rules! flow_columns {
-    ($( $name:ident : $kind:ident $presence:ident ),* $(,)?) => {
-        /// The flow's fields as columns, numbered from 1 in their order.
-        fn flow_columns() -> Vec<Column> {
-            let fields = [
-                $( (stringify!($name), kind!($kind), required!($presence), source!($name, $kind, $presence)), )*
-            ];
-            let numbered = (1..).zip(fields);
-            numbered
-                .map(|(number, (name, kind, required, source))| Column {
-                    name: name.into(),
-                    kind,
-                    required,
-                    number,
-                    source,
-                })
-                .collect()
-        }
-    };
-}
-for_each_flow_field!(flow_columns);
-
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Schema {
-    columns: Vec<Column>,
+    /// The fields of the flow that are written; `None` for all of them.
+    selection: Option<FlowFields>,
+    added: Vec<Added>,
 }
 
 impl Schema {
-    /// The flow's fields, then `extra`, the fields of `CommonFlow::extra`,
-    /// then `enriched`, the fields of the enrichment's row. A name or a
-    /// protobuf number may not be used twice; a field without a number is
-    /// given the next free one.
+    /// Every field of the flow, then `extra`, the fields of
+    /// `CommonFlow::extra`, then `enriched`, the fields of the enrichment's
+    /// row. A name or a protobuf number may not be used twice; a field
+    /// without a number is given the next free one.
     pub fn new(extra: &[Field], enriched: &[Field]) -> Result<Self> {
-        let mut columns = flow_columns();
-
         let extra = extra.iter().enumerate().map(|(i, f)| (Source::Extra(i), f));
         let enriched = (enriched.iter().enumerate()).map(|(i, f)| (Source::Lookup(i), f));
-        let added: Vec<_> = extra.chain(enriched).collect();
+        let fields: Vec<_> = extra.chain(enriched).collect();
 
         let mut taken = HashSet::new();
-        for (_, field) in &added {
+        for (_, field) in &fields {
             let Some(number) = field.number else { continue };
             if !(FIRST_ADDED_NUMBER..=MAX_NUMBER).contains(&number)
                 || RESERVED_NUMBERS.contains(&number)
@@ -187,9 +91,11 @@ impl Schema {
         }
 
         let mut free = (FIRST_ADDED_NUMBER..=MAX_NUMBER).filter(|n| !RESERVED_NUMBERS.contains(n));
-        for (source, field) in added {
-            if columns.iter().any(|column| column.name == field.name) {
-                bail!("Field '{}' is already the name of a column", field.name);
+        let mut added: Vec<Added> = Vec::new();
+        for (source, field) in fields {
+            let name = field.name.as_str();
+            if CommonFlow::FIELD_NAMES.contains(&name) || added.iter().any(|a| a.name == name) {
+                bail!("Field '{name}' is already the name of a field");
             }
             let number = match field.number {
                 Some(number) => number,
@@ -197,45 +103,73 @@ impl Schema {
                     .find(|number| !taken.contains(number))
                     .expect("there are more numbers than fields"),
             };
-            columns.push(Column {
+            added.push(Added {
                 name: field.name.clone(),
                 kind: field.kind,
-                required: false,
                 number,
                 source,
             });
         }
-        Ok(Self { columns })
+        Ok(Self {
+            selection: None,
+            added,
+        })
     }
 
-    /// The schema of the columns `names` list, in that order.
+    /// The schema of only the fields `names` list. They keep the order
+    /// they have here, whatever the order of the list.
     pub fn select(&self, names: &[String]) -> Result<Self> {
-        let mut columns: Vec<Column> = Vec::new();
+        let mut listed = HashSet::new();
         for name in names {
-            let Some(column) = self.column(name) else {
+            if !self.names().any(|known| known == name) {
                 bail!("Unknown field '{name}'");
-            };
-            if columns.iter().any(|selected| selected.name == *name) {
+            }
+            if !listed.insert(name.as_str()) {
                 bail!("Field '{name}' is selected twice");
             }
-            columns.push(column.clone());
         }
-        Ok(Self { columns })
+        let mut flow = *self.flow();
+        for (written, name) in flow.iter_mut().zip(CommonFlow::FIELD_NAMES) {
+            *written &= listed.contains(name);
+        }
+        let added = self.added.iter();
+        Ok(Self {
+            selection: Some(flow),
+            added: added
+                .filter(|added| listed.contains(added.name.as_str()))
+                .cloned()
+                .collect(),
+        })
     }
 
-    pub fn columns(&self) -> &[Column] {
-        &self.columns
+    /// Which of the flow's fields are written.
+    pub fn flow(&self) -> &FlowFields {
+        self.selection.as_ref().unwrap_or(&ALL_FLOW_FIELDS)
     }
 
-    pub fn column(&self, name: &str) -> Option<&Column> {
-        self.columns.iter().find(|column| column.name == name)
+    /// The same, as `None` when it is all of them. An encoder that then
+    /// gives the function writing its flow fields [`ALL_FLOW_FIELDS`], a
+    /// constant, has the function's test of each field compiled away;
+    /// the tests cost a text encoder a few percent.
+    pub fn selection(&self) -> Option<&FlowFields> {
+        self.selection.as_ref()
+    }
+
+    pub fn added(&self) -> &[Added] {
+        &self.added
+    }
+
+    /// The names of the fields, in the order they are written.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        let flow = (self.flow().iter().zip(CommonFlow::FIELD_NAMES))
+            .filter_map(|(written, name)| written.then_some(*name));
+        flow.chain(self.added.iter().map(|added| added.name.as_str()))
     }
 
     /// The lines that declare the added fields in `rustflow.proto`.
     pub fn proto_lines(&self) -> impl Iterator<Item = String> {
-        let added = self.columns.iter().filter(|column| column.is_added());
-        added.map(
-            |Column {
+        self.added.iter().map(
+            |Added {
                  name, kind, number, ..
              }| { format!("optional {} {name} = {number};", kind.proto_type()) },
         )
@@ -257,43 +191,36 @@ mod tests {
         }
     }
 
-    fn names(schema: &Schema) -> Vec<&str> {
-        let columns = schema.columns().iter();
-        columns.map(|column| column.name.as_str()).collect()
-    }
-
-    #[test]
-    fn columns_are_the_flow_then_the_added_fields() {
-        let schema = Schema::new(
+    fn vrf_and_site() -> Schema {
+        Schema::new(
             &[field("vrf", Kind::U64, None)],
             &[field("site", Kind::Text, None)],
         )
-        .unwrap();
+        .unwrap()
+    }
 
+    #[test]
+    fn the_fields_are_the_flow_then_the_added_ones() {
+        let schema = vrf_and_site();
+        let names: Vec<_> = schema.names().collect();
         let flow_fields = CommonFlow::FIELD_NAMES.len();
-        assert_eq!(names(&schema)[..flow_fields], *CommonFlow::FIELD_NAMES);
-        assert_eq!(names(&schema)[flow_fields..], ["vrf", "site"]);
-        let numbers = schema.columns().iter().map(|column| column.number);
-        assert!(numbers.take(flow_fields).eq(1..=flow_fields as u32));
-        let flow_type = schema.column("flow_type").unwrap();
-        assert!(flow_type.required && !flow_type.is_added());
-        assert!(schema.column("vrf").unwrap().is_added());
+        assert_eq!(names[..flow_fields], *CommonFlow::FIELD_NAMES);
+        assert_eq!(names[flow_fields..], ["vrf", "site"]);
     }
 
     #[test]
-    fn a_selection_is_the_listed_columns_in_their_order() {
-        let schema = Schema::new(
-            &[field("vrf", Kind::U64, None)],
-            &[field("site", Kind::Text, None)],
-        )
-        .unwrap();
+    fn a_selection_is_the_listed_fields_in_the_order_of_the_schema() {
+        let schema = vrf_and_site();
         let select = |names: &[&str]| {
             let names: Vec<_> = names.iter().map(|name| name.to_string()).collect();
             schema.select(&names)
         };
 
         let selected = select(&["site", "bytes", "flow_type"]).unwrap();
-        assert_eq!(names(&selected), ["site", "bytes", "flow_type"]);
+        assert_eq!(
+            selected.names().collect::<Vec<_>>(),
+            ["flow_type", "bytes", "site"]
+        );
         // The number of a field does not depend on the selection.
         assert_eq!(
             selected.proto_lines().collect::<Vec<_>>(),
@@ -353,23 +280,17 @@ mod tests {
     }
 
     #[test]
-    fn a_value_comes_from_the_flow_the_record_or_the_lookup() {
-        let schema = Schema::new(
-            &[field("vrf", Kind::U64, None)],
-            &[field("site", Kind::Text, None)],
-        )
-        .unwrap();
+    fn an_added_value_comes_from_the_record_or_the_lookup() {
+        let schema = vrf_and_site();
         let mut flow = CommonFlow::new(FlowType::Ipfix, 5, [192, 0, 2, 1].into(), 0);
-        flow.src_port = Some(443);
-        flow.extra = vec![Some(value::Value::Unsigned32(7))].into();
+        flow.set_extra(vec![Some(value::Value::Unsigned32(7))]);
         let enriched = vec![Some(Value::Text("lab".into()))];
 
-        let value = |name| schema.column(name).unwrap().value(&flow, &enriched);
-        assert_eq!(value("flow_type"), Some(Scalar::FlowType(FlowType::Ipfix)));
-        assert_eq!(value("time_received_ns"), Some(Scalar::Timestamp(5)));
-        assert_eq!(value("src_port"), Some(Scalar::Unsigned(443)));
-        assert_eq!(value("dst_port"), None);
-        assert_eq!(value("vrf"), Some(Scalar::Unsigned(7)));
-        assert_eq!(value("site"), Some(Scalar::String("lab")));
+        let [vrf, site] = schema.added() else {
+            panic!("two added fields");
+        };
+        assert_eq!(vrf.value(&flow, &enriched), Some(Scalar::Unsigned(7)));
+        assert_eq!(site.value(&flow, &enriched), Some(Scalar::String("lab")));
+        assert_eq!(site.value(&flow, &[None]), None);
     }
 }

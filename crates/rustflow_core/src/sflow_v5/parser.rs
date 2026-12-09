@@ -240,6 +240,23 @@ fn parse_flow_record(input: &mut &[u8]) -> Result<FlowRecord> {
         }
         (0, EXTENDED_USER) => parse_whole(data, parse_extended_user).map(FlowRecord::ExtendedUser),
         (0, EXTENDED_URL) => parse_whole(data, parse_extended_url).map(FlowRecord::ExtendedUrl),
+        (0, EXTENDED_MPLS) => parse_whole(data, parse_extended_mpls).map(FlowRecord::ExtendedMpls),
+        (0, EXTENDED_NAT) => parse_whole(data, parse_extended_nat).map(FlowRecord::ExtendedNat),
+        (0, EXTENDED_MPLS_TUNNEL) => {
+            parse_whole(data, parse_extended_mpls_tunnel).map(FlowRecord::ExtendedMplsTunnel)
+        }
+        (0, EXTENDED_MPLS_VC) => {
+            parse_whole(data, parse_extended_mpls_vc).map(FlowRecord::ExtendedMplsVc)
+        }
+        (0, EXTENDED_MPLS_FTN) => {
+            parse_whole(data, parse_extended_mpls_ftn).map(FlowRecord::ExtendedMplsFtn)
+        }
+        (0, EXTENDED_MPLS_LDP_FEC) => {
+            parse_whole(data, parse_extended_mpls_ldp_fec).map(FlowRecord::ExtendedMplsLdpFec)
+        }
+        (0, EXTENDED_VLAN_TUNNEL) => {
+            parse_whole(data, parse_extended_vlan_tunnel).map(FlowRecord::ExtendedVlanTunnel)
+        }
         (0, EXTENDED_EGRESS_QUEUE) => {
             parse_whole(data, parse_extended_egress_queue).map(FlowRecord::ExtendedEgressQueue)
         }
@@ -363,6 +380,60 @@ fn parse_extended_url(input: &mut &[u8]) -> Result<ExtendedUrl> {
         host: parse_string,
     })
     .parse_next(input)
+}
+
+fn parse_extended_mpls(input: &mut &[u8]) -> Result<ExtendedMpls> {
+    seq!(ExtendedMpls {
+        nexthop: parse_address,
+        in_stack: parse_u32s,
+        out_stack: parse_u32s,
+    })
+    .parse_next(input)
+}
+
+fn parse_extended_nat(input: &mut &[u8]) -> Result<ExtendedNat> {
+    seq!(ExtendedNat {
+        src_address: parse_address,
+        dst_address: parse_address,
+    })
+    .parse_next(input)
+}
+
+fn parse_extended_mpls_tunnel(input: &mut &[u8]) -> Result<ExtendedMplsTunnel> {
+    seq!(ExtendedMplsTunnel {
+        tunnel_lsp_name: parse_string,
+        tunnel_id: be_u32,
+        tunnel_cos: be_u32,
+    })
+    .parse_next(input)
+}
+
+fn parse_extended_mpls_vc(input: &mut &[u8]) -> Result<ExtendedMplsVc> {
+    seq!(ExtendedMplsVc {
+        vc_instance_name: parse_string,
+        vll_vc_id: be_u32,
+        vc_label_cos: be_u32,
+    })
+    .parse_next(input)
+}
+
+fn parse_extended_mpls_ftn(input: &mut &[u8]) -> Result<ExtendedMplsFtn> {
+    seq!(ExtendedMplsFtn {
+        mpls_ftn_descr: parse_string,
+        mpls_ftn_mask: be_u32,
+    })
+    .parse_next(input)
+}
+
+fn parse_extended_mpls_ldp_fec(input: &mut &[u8]) -> Result<ExtendedMplsLdpFec> {
+    seq!(ExtendedMplsLdpFec {
+        mpls_fec_addr_prefix_length: be_u32,
+    })
+    .parse_next(input)
+}
+
+fn parse_extended_vlan_tunnel(input: &mut &[u8]) -> Result<ExtendedVlanTunnel> {
+    seq!(ExtendedVlanTunnel { stack: parse_u32s }).parse_next(input)
 }
 
 fn parse_extended_egress_queue(input: &mut &[u8]) -> Result<ExtendedEgressQueue> {

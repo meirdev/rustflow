@@ -9,7 +9,7 @@ use rustflow_core::{ipfix, netflow_v5, netflow_v9};
 
 fuzz_target!(|data: &[u8]| {
     let mut processor = NetflowProcessor::default();
-    let from = [192, 0, 2, 1].into();
+    let from = ([192, 0, 2, 1], 2055).into();
     let now = Instant::now();
     let mut flows = Vec::new();
     let mut encoded = Vec::new();

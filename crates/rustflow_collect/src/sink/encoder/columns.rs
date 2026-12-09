@@ -13,7 +13,7 @@ use rustflow_core::for_each_flow_field;
 use super::text::Text;
 use crate::enrich::Enriched;
 use crate::field::{Kind, Scalar};
-use crate::schema::{Column, Schema};
+use crate::schema::{ALL_FLOW_FIELDS, Added, FlowFields, Schema};
 
 /// Rows per record batch when nothing flushes earlier.
 pub const BATCH_ROWS: usize = 32_768;
@@ -24,11 +24,8 @@ fn timestamp_type() -> DataType {
     DataType::Timestamp(TimeUnit::Nanosecond, Some(UTC.into()))
 }
 
-/// The values of one column, until taken as an array.
+/// The values of an added field, until taken as an array.
 enum Builder {
-    U8(PrimitiveBuilder<UInt8Type>),
-    U16(PrimitiveBuilder<UInt16Type>),
-    U32(PrimitiveBuilder<UInt32Type>),
     U64(PrimitiveBuilder<UInt64Type>),
     I64(PrimitiveBuilder<Int64Type>),
     F64(PrimitiveBuilder<Float64Type>),
@@ -40,9 +37,6 @@ enum Builder {
 impl Builder {
     fn new(kind: Kind) -> (DataType, Self) {
         match kind {
-            Kind::U8 => (DataType::UInt8, Self::U8(PrimitiveBuilder::new())),
-            Kind::U16 => (DataType::UInt16, Self::U16(PrimitiveBuilder::new())),
-            Kind::U32 => (DataType::UInt32, Self::U32(PrimitiveBuilder::new())),
             Kind::U64 => (DataType::UInt64, Self::U64(PrimitiveBuilder::new())),
             Kind::I64 => (DataType::Int64, Self::I64(PrimitiveBuilder::new())),
             Kind::F64 => (DataType::Float64, Self::F64(PrimitiveBuilder::new())),
@@ -51,20 +45,16 @@ impl Builder {
                 timestamp_type(),
                 Self::Timestamp(TimestampNanosecondBuilder::new().with_timezone(UTC)),
             ),
-            Kind::Text | Kind::FlowType | Kind::Address | Kind::Mac | Kind::Octets => {
+            Kind::Text | Kind::Address | Kind::Mac | Kind::Octets => {
                 (DataType::Utf8, Self::Utf8(StringBuilder::new()))
             }
         }
     }
 
     /// `value` as its column holds it; null when there is none, or it is
-    /// not of the column's kind.
+    /// not of the field's kind.
     fn append(&mut self, text: &mut Vec<u8>, value: Option<Scalar<'_>>) {
         match (self, value) {
-            // A column narrower than 64 bits is of a flow field that wide.
-            (Self::U8(b), Some(Scalar::Unsigned(v))) => b.append_value(v as u8),
-            (Self::U16(b), Some(Scalar::Unsigned(v))) => b.append_value(v as u16),
-            (Self::U32(b), Some(Scalar::Unsigned(v))) => b.append_value(v as u32),
             (Self::U64(b), Some(Scalar::Unsigned(v))) => b.append_value(v),
             (Self::I64(b), Some(Scalar::Signed(v))) => b.append_value(v),
             (Self::F64(b), Some(Scalar::Float(v))) => b.append_value(v),
@@ -76,9 +66,6 @@ impl Builder {
                 value.write_text(text);
                 b.append_value(std::str::from_utf8(text).expect("text is ASCII"));
             }
-            (Self::U8(b), _) => b.append_null(),
-            (Self::U16(b), _) => b.append_null(),
-            (Self::U32(b), _) => b.append_null(),
             (Self::U64(b), _) => b.append_null(),
             (Self::I64(b), _) => b.append_null(),
             (Self::F64(b), _) => b.append_null(),
@@ -90,9 +77,6 @@ impl Builder {
 
     fn finish(&mut self) -> ArrayRef {
         match self {
-            Self::U8(b) => Arc::new(b.finish()),
-            Self::U16(b) => Arc::new(b.finish()),
-            Self::U32(b) => Arc::new(b.finish()),
             Self::U64(b) => Arc::new(b.finish()),
             Self::I64(b) => Arc::new(b.finish()),
             Self::F64(b) => Arc::new(b.finish()),
@@ -157,16 +141,45 @@ fn append_text_option(b: &mut StringBuilder, text: &mut Vec<u8>, v: Option<impl 
     }
 }
 
-/// Whether each of the flow's fields is a column, in the order of
-/// `CommonFlow::FIELD_NAMES`.
-type FlowFields = [bool; CommonFlow::FIELD_NAMES.len()];
+macro_rules! data_type {
+    (Protocol) => {
+        DataType::Utf8
+    };
+    (Timestamp) => {
+        timestamp_type()
+    };
+    (U8) => {
+        DataType::UInt8
+    };
+    (U16) => {
+        DataType::UInt16
+    };
+    (U32) => {
+        DataType::UInt32
+    };
+    (U64) => {
+        DataType::UInt64
+    };
+    (Ip) => {
+        DataType::Utf8
+    };
+    (Mac) => {
+        DataType::Utf8
+    };
+}
+
+macro_rules! nullable {
+    (required) => {
+        false
+    };
+    (optional) => {
+        true
+    };
+}
 
 macro_rules! flow_columns {
     ($( $name:ident : $kind:ident $presence:ident ),* $(,)?) => {
-        /// A builder of its own type for each of the flow's fields. Taking
-        /// the flow's values through [`Column::value`] like the others
-        /// made the Parquet encoder, which limits the collector, a
-        /// quarter slower.
+        /// A builder of its own type for each of the flow's fields.
         struct FlowColumns {
             $( $name: builder!($kind), )*
         }
@@ -178,8 +191,19 @@ macro_rules! flow_columns {
                 }
             }
 
+            fn fields(selected: &FlowFields) -> Vec<Field> {
+                let [ $( $name, )* ] = *selected;
+                let fields = [ $(
+                    $name.then(|| {
+                        Field::new(stringify!($name), data_type!($kind), nullable!($presence))
+                    }),
+                )* ];
+                fields.into_iter().flatten().collect()
+            }
+
             /// Appends to the builders of the selected fields; the others
             /// stay empty.
+            #[inline(always)]
             fn append(&mut self, text: &mut Vec<u8>, flow: &CommonFlow, selected: &FlowFields) {
                 let [ $( $name, )* ] = *selected;
                 $(
@@ -190,60 +214,40 @@ macro_rules! flow_columns {
             }
 
             /// The array of each selected field, in the fields' order.
-            fn finish(&mut self, selected: &FlowFields) -> Vec<Option<ArrayRef>> {
+            fn finish(&mut self, selected: &FlowFields) -> Vec<ArrayRef> {
                 let [ $( $name, )* ] = *selected;
-                vec![ $( $name.then(|| Arc::new(self.$name.finish()) as ArrayRef), )* ]
+                let arrays = [ $( $name.then(|| Arc::new(self.$name.finish()) as ArrayRef), )* ];
+                arrays.into_iter().flatten().collect()
             }
         }
     };
 }
 for_each_flow_field!(flow_columns);
 
-/// Where a column's values accumulate.
-enum Slot {
-    /// A field of the flow, by its position among them.
-    Flow(usize),
-    /// A column added to the flow, by its position in `Columns::added`.
-    Added(usize),
-}
-
 /// Rows accumulating in per-column builders until taken as a batch.
 pub struct Columns {
     schema: Arc<ArrowSchema>,
-    /// The schema's columns, in its order.
-    slots: Vec<Slot>,
     flow: FlowColumns,
-    selected: FlowFields,
-    added: Vec<(Column, Builder)>,
+    /// The fields of the flow that are columns.
+    selection: Schema,
+    added: Vec<(Added, Builder)>,
     text: Vec<u8>,
     rows: usize,
 }
 
 impl Columns {
     pub fn new(schema: &Schema) -> Self {
-        let mut fields = Vec::new();
-        let mut slots = Vec::new();
-        let mut selected = [false; CommonFlow::FIELD_NAMES.len()];
+        let mut fields = FlowColumns::fields(schema.flow());
         let mut added = Vec::new();
-        for column in schema.columns() {
-            let (data_type, builder) = Builder::new(column.kind);
-            fields.push(Field::new(&column.name, data_type, !column.required));
-            match column.flow_field() {
-                Some(index) => {
-                    selected[index] = true;
-                    slots.push(Slot::Flow(index));
-                }
-                None => {
-                    slots.push(Slot::Added(added.len()));
-                    added.push((column.clone(), builder));
-                }
-            }
+        for field in schema.added() {
+            let (data_type, builder) = Builder::new(field.kind);
+            fields.push(Field::new(&field.name, data_type, true));
+            added.push((field.clone(), builder));
         }
         Self {
             schema: Arc::new(ArrowSchema::new(fields)),
-            slots,
             flow: FlowColumns::new(),
-            selected,
+            selection: schema.clone(),
             added,
             text: Vec::new(),
             rows: 0,
@@ -259,9 +263,12 @@ impl Columns {
     }
 
     pub fn append(&mut self, flow: &CommonFlow, enriched: &Enriched) {
-        self.flow.append(&mut self.text, flow, &self.selected);
-        for (column, builder) in &mut self.added {
-            builder.append(&mut self.text, column.value(flow, enriched));
+        match self.selection.selection() {
+            None => self.flow.append(&mut self.text, flow, &ALL_FLOW_FIELDS),
+            Some(selected) => self.flow.append(&mut self.text, flow, selected),
+        }
+        for (added, builder) in &mut self.added {
+            builder.append(&mut self.text, added.value(flow, enriched));
         }
         self.rows += 1;
     }
@@ -273,13 +280,8 @@ impl Columns {
             return Ok(None);
         }
         self.rows = 0;
-        let mut flow = self.flow.finish(&self.selected);
-        let columns = (self.slots.iter())
-            .map(|slot| match *slot {
-                Slot::Flow(index) => flow[index].take().expect("a selected field, once"),
-                Slot::Added(index) => self.added[index].1.finish(),
-            })
-            .collect();
+        let mut columns = self.flow.finish(self.selection.flow());
+        columns.extend(self.added.iter_mut().map(|(_, builder)| builder.finish()));
         RecordBatch::try_new(Arc::clone(&self.schema), columns)
             .map(Some)
             .map_err(io::Error::other)
@@ -314,12 +316,11 @@ mod tests {
         .unwrap();
         let mut columns = Columns::new(&schema);
         let mut flow = CommonFlow::new(FlowType::Ipfix, 0, [192, 0, 2, 1].into(), 0);
-        flow.extra = vec![
+        flow.set_extra(vec![
             Some(Value::Unsigned32(7)),
             Some(Value::DateTimeSeconds(2)),
             None,
-        ]
-        .into();
+        ]);
         let enriched = vec![
             Some(field::Value::Text("a".into())),
             Some(field::Value::Unsigned(64512)),
@@ -351,7 +352,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_columns_keep_the_order_of_the_schema() {
+    fn selected_columns_keep_the_order_of_the_schema_not_of_the_list() {
         let site = field::Field {
             name: "site".into(),
             kind: Kind::Text,
@@ -368,12 +369,12 @@ mod tests {
 
             let schema = batch.schema();
             let names: Vec<_> = schema.fields().iter().map(|field| field.name()).collect();
-            assert_eq!(names, ["src_port", "site", "flow_type", "bytes"]);
+            assert_eq!(names, ["flow_type", "bytes", "src_port", "site"]);
             assert_eq!(batch.num_rows(), 1);
-            assert_eq!(batch.column(0).as_primitive::<UInt16Type>().value(0), 443);
-            assert_eq!(batch.column(1).as_string::<i32>().value(0), "lab");
-            assert_eq!(batch.column(2).as_string::<i32>().value(0), "IPFIX");
-            assert!(batch.column(3).is_null(0));
+            assert_eq!(batch.column(0).as_string::<i32>().value(0), "IPFIX");
+            assert!(batch.column(1).is_null(0));
+            assert_eq!(batch.column(2).as_primitive::<UInt16Type>().value(0), 443);
+            assert_eq!(batch.column(3).as_string::<i32>().value(0), "lab");
         }
     }
 }
