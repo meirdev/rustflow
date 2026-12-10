@@ -123,7 +123,7 @@ observation domain or an sFlow sub-agent.
 | `Unknown` | Nothing to compare with: the first datagram of the stream, or one after an IPFIX message with an undecoded set. |
 | `InOrder` | The number is the one that was due. |
 | `Gap { missing }` | The numbers skipped ahead. |
-| `Late { recovered }` | A datagram from before the latest one: delivered out of order, or twice. |
+| `Late { recovered }` | A datagram from before the latest one: delivered out of order, or twice. It recovers no more than is still missing, so one delivered twice with nothing missing recovers 0. |
 | `Restarted` | The numbers started over, as after a restart of the exporter. |
 
 UDP may deliver datagrams out of order, so a `Gap` is not yet a loss: the datagram may still

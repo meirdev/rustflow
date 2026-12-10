@@ -65,6 +65,10 @@ the collector.
 `test_expire.py` seeds an output tree and checks that `--expire` removes only
 the collector's own old files.
 
+`test_per_port.py` checks `?per_port=true` on an input: templates, sampling
+rates and sFlow sequence numbers of two source ports of one address are kept
+apart with it, and shared without it.
+
 ## Protocol conformance
 
 `test_conformance.py` replays the captures under `fixtures/conformance/`,
