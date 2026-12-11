@@ -35,7 +35,9 @@ pub enum Sequence {
     },
     /// A datagram from before the latest one: UDP delivered it out of
     /// order, or twice. It carries `recovered` of what an earlier
-    /// [`Gap`](Self::Gap) reported missing.
+    /// [`Gap`](Self::Gap) reported missing, never more than is still
+    /// missing: a datagram delivered twice with nothing missing recovers
+    /// nothing.
     Late {
         recovered: u32,
     },
@@ -43,16 +45,24 @@ pub enum Sequence {
     Restarted,
 }
 
-/// The sequence number each stream is due to send next, where known.
+/// Where each stream stands.
 #[derive(Debug)]
 pub(super) struct Sequences<K> {
-    expected: BoundedTimedMap<K, Option<u32>>,
+    streams: BoundedTimedMap<K, Stream>,
+}
+
+#[derive(Debug, Default)]
+struct Stream {
+    /// The sequence number due next, where known.
+    expected: Option<u32>,
+    /// What gaps reported missing and no late datagram has brought yet.
+    missing: u32,
 }
 
 impl<K: Hash + Eq + Clone> Default for Sequences<K> {
     fn default() -> Self {
         Self {
-            expected: BoundedTimedMap::new(MAX_STREAMS, STREAM_TTL),
+            streams: BoundedTimedMap::new(MAX_STREAMS, STREAM_TTL),
         }
     }
 }
@@ -67,24 +77,32 @@ impl<K: Hash + Eq + Clone> Sequences<K> {
         step: Option<u32>,
         now: Instant,
     ) -> Sequence {
-        let Some(expected) = self.expected.get_or_insert_with_at(stream, now, || None) else {
+        let Some(stream) = (self.streams).get_or_insert_with_at(stream, now, Stream::default)
+        else {
             return Sequence::Unknown;
         };
-        let sequence = match *expected {
+        let sequence = match stream.expected {
             None => Sequence::Unknown,
-            Some(expected) => compare(number, expected, step),
+            Some(expected) => compare(number, expected, step.unwrap_or(0).min(stream.missing)),
         };
+        match sequence {
+            Sequence::Gap { missing } => stream.missing = stream.missing.saturating_add(missing),
+            Sequence::Late { recovered } => stream.missing -= recovered,
+            Sequence::Restarted => stream.missing = 0,
+            Sequence::Unknown | Sequence::InOrder => {}
+        }
         // A late datagram says nothing new about what comes next.
         if !matches!(sequence, Sequence::Late { .. }) {
-            *expected = step.map(|step| number.wrapping_add(step));
+            stream.expected = step.map(|step| number.wrapping_add(step));
         }
         sequence
     }
 }
 
 /// The numbers wrap at 2^32, so a number is ahead of the expected one when
-/// it is less than half the range past it.
-fn compare(number: u32, expected: u32, step: Option<u32>) -> Sequence {
+/// it is less than half the range past it. `recovered` is what the
+/// datagram brings if it is a late one.
+fn compare(number: u32, expected: u32, recovered: u32) -> Sequence {
     let ahead = number.wrapping_sub(expected);
     let behind = expected.wrapping_sub(number);
     if ahead == 0 {
@@ -92,9 +110,7 @@ fn compare(number: u32, expected: u32, step: Option<u32>) -> Sequence {
     } else if ahead <= u32::MAX / 2 {
         Sequence::Gap { missing: ahead }
     } else if behind <= LATE_WINDOW {
-        Sequence::Late {
-            recovered: step.unwrap_or(0),
-        }
+        Sequence::Late { recovered }
     } else {
         Sequence::Restarted
     }
@@ -145,6 +161,28 @@ mod tests {
                 Sequence::Gap { missing: 10 },
                 Sequence::Late { recovered: 10 },
                 Sequence::InOrder
+            ]
+        );
+    }
+
+    #[test]
+    fn a_late_datagram_recovers_no_more_than_is_missing() {
+        assert_eq!(
+            observe(&[
+                (0, Some(10)),
+                (10, Some(10)),
+                (10, Some(10)),
+                (30, Some(10)),
+                (20, Some(10)),
+                (20, Some(10)),
+            ]),
+            [
+                Sequence::Unknown,
+                Sequence::InOrder,
+                Sequence::Late { recovered: 0 },
+                Sequence::Gap { missing: 10 },
+                Sequence::Late { recovered: 10 },
+                Sequence::Late { recovered: 0 },
             ]
         );
     }

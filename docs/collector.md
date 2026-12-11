@@ -183,8 +183,9 @@ To follow the RFC, add `per_port=true` to the input:
 rustflow collect --input "netflow://:4739?per_port=true"
 ```
 
-It is set for each input on its own, and applies to NetFlow v9 as well as IPFIX. Use it when
-several exporting processes share one address and the same observation domain or source ID.
+It is set for each input on its own, and on a `netflow` input applies to NetFlow v9 as well as
+IPFIX. Use it when several exporting processes share one address and the same observation
+domain or source ID.
 
 On an `sflow` input, which has no templates, it keeps the sequence numbers of each source
 port apart, so that two agents behind one address are not taken for one whose datagrams go
