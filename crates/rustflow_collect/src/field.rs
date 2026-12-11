@@ -1,4 +1,4 @@
-//! The fields that extra fields and enrichment add to a flow: their
+//! The fields that `--extra-field` and `--enrich` add to a flow: their
 //! kinds and their values.
 
 use std::io::Write;
@@ -98,7 +98,7 @@ impl FromStr for Kind {
     }
 }
 
-/// A field added to the flow, as an extra field or by enrichment.
+/// A field added to the flow, by `--extra-field` or `--enrich`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
     pub name: String,

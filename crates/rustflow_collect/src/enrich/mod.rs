@@ -4,7 +4,7 @@ pub mod key;
 pub mod source;
 pub mod table;
 
-pub use config::SourceConfig;
+pub use config::{SourceConfig, parse_enrich_arg};
 pub use engine::{Enriched, EnrichmentEngine};
 pub use key::{Key, KeyType};
 pub use source::Source;

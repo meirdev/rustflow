@@ -1,5 +1,4 @@
 mod args;
-mod config;
 mod enrich;
 mod extra_field;
 mod field;
@@ -17,10 +16,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 pub use args::CollectArgs;
 use args::{FlowType, Input, InputOptions};
-use enrich::EnrichmentEngine;
-use enrich::config::EnrichSpec;
+use enrich::{EnrichmentEngine, parse_enrich_arg};
 use field::Field;
-use ie_mapping::Element;
 use log::{error, info, warn};
 use rustflow_core::common_flow::ExtraFields;
 use rustflow_core::information_element::Registry;
@@ -212,9 +209,7 @@ fn open(input: &Input, recv_buffer: usize) -> Result<Feed> {
     }
 }
 
-/// The IANA elements, with those of the `--ie-mapping` file and then the
-/// configuration file's own over them.
-fn load_ie_registry(path: Option<&Path>, elements: &[Element]) -> Result<Registry> {
+fn load_ie_registry(path: Option<&Path>) -> Result<Registry> {
     let mut registry = Registry::iana();
     if let Some(path) = path {
         let count = ie_mapping::load(&mut registry, path)
@@ -225,28 +220,21 @@ fn load_ie_registry(path: Option<&Path>, elements: &[Element]) -> Result<Registr
             path.display()
         );
     }
-    for element in elements {
-        element.insert(&mut registry)?;
-    }
     Ok(registry)
 }
 
-/// Loads the tables of the enrichments. Their lookup keys are the flow's
-/// fields and `extra`, the extra fields.
+/// Loads the tables of the `--enrich` arguments. Their lookup keys are the
+/// flow's fields and `extra`, the extra fields.
 fn load_enrichment(
-    specs: &[EnrichSpec],
+    args: &[String],
     extra: &[Field],
     metrics: &metrics::Metrics,
 ) -> Result<EnrichmentEngine> {
     let mut engine = EnrichmentEngine::new(metrics.enrichment.clone());
-    for spec in specs {
-        let origin = spec.source.as_ref().or(spec.command.as_ref());
-        let source = origin
-            .map(|path| path.display().to_string())
-            .unwrap_or_default();
-        let config = spec
-            .resolve(extra)
-            .with_context(|| format!("Invalid enrichment from '{source}'"))?;
+    for arg in args {
+        let config =
+            parse_enrich_arg(arg, extra).with_context(|| format!("Invalid --enrich '{arg}'"))?;
+        let source = config.source.source().display().to_string();
         let count = engine
             .add(config)
             .with_context(|| format!("Failed to load enrichment from {source}"))?;
@@ -270,12 +258,11 @@ fn install_shutdown_handler(shutdown: Shutdown) {
 }
 
 pub fn run(cli: CollectArgs) -> Result<()> {
-    let cli = cli.settings()?;
     let sink_config = cli.sink_config()?;
     let metrics = Arc::new(metrics::Metrics::new());
     let shutdown = Shutdown::default();
 
-    let registry = load_ie_registry(cli.ie_mapping.as_deref(), &cli.elements)?;
+    let registry = load_ie_registry(cli.ie_mapping.as_deref())?;
     let extra_fields = cli
         .extra_fields
         .iter()
@@ -299,12 +286,12 @@ pub fn run(cli: CollectArgs) -> Result<()> {
     // Everything that can fail opens before the sink, which creates its
     // first output file right away.
     let feeds = cli
-        .inputs
+        .input
         .iter()
         .map(|input| open(input, cli.recv_buffer))
         .collect::<Result<Vec<_>>>()?;
     if cli
-        .inputs
+        .input
         .iter()
         .any(|input| matches!(input, Input::Listen { .. }))
     {

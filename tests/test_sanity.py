@@ -60,7 +60,7 @@ def parquet_as_text(path: Path) -> bytes:
 @pytest.mark.parametrize("name", PCAPS)
 def test_snapshot(
     collect,
-    enrich_config,
+    enrich_args,
     pcap_dir,
     snapshot_dir,
     tmp_path,
@@ -72,7 +72,7 @@ def test_snapshot(
     pcap = pcap_dir / f"{name}_sanity.pcap"
     args = ["--format", fmt, "--serialization", serialization]
     if variant == "enriched":
-        args += ["--config", str(enrich_config)]
+        args += enrich_args
 
     if serialization == "parquet":
         output = tmp_path / "out.parquet"
