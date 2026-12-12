@@ -6,9 +6,8 @@ use rustflow_core::common_flow::CommonFlow;
 use crate::enrich::config::{EnrichmentConfig, LookupKey, MAX_KEYS};
 use crate::enrich::table::Table;
 use crate::enrich::table::metrics::TableMetrics;
-use crate::enrich::{Key, Result, Source};
-
-pub type Enriched = Vec<Option<Arc<str>>>;
+use crate::enrich::{Error, Key, Result, Source};
+use crate::field::{Field, Value};
 
 struct Lookup {
     table: Table,
@@ -23,7 +22,7 @@ struct Group {
 
 pub struct EnrichmentEngine {
     lookups: Vec<Lookup>,
-    output_fields: Vec<String>,
+    output_fields: Vec<Field>,
     metrics: TableMetrics,
 }
 
@@ -40,20 +39,24 @@ impl EnrichmentEngine {
         let columns = config.source.columns();
         let mut groups: Vec<Group> = Vec::new();
         for mapping in &config.mappings {
-            let output = match self
-                .output_fields
-                .iter()
-                .position(|f| *f == mapping.output_field)
-            {
-                Some(index) => index,
+            let field = mapping.output.clone();
+            let output = match self.output_fields.iter().position(|f| f.name == field.name) {
+                // Several lookups may fill one field, when they agree on it.
+                Some(index) if self.output_fields[index] == field => index,
+                Some(_) => {
+                    return Err(Error::Config(format!(
+                        "Output field '{}' is given two types or numbers",
+                        field.name
+                    )));
+                }
                 None => {
-                    self.output_fields.push(mapping.output_field.clone());
+                    self.output_fields.push(field);
                     self.output_fields.len() - 1
                 }
             };
             let column = columns
                 .iter()
-                .position(|c| *c == mapping.source_column)
+                .position(|(c, _)| *c == mapping.source_column)
                 .expect("mapping columns are the source columns");
             let field = (column, output);
             match groups.iter_mut().find(|g| g.keys == mapping.keys) {
@@ -70,7 +73,7 @@ impl EnrichmentEngine {
         Ok(loaded)
     }
 
-    pub fn output_fields(&self) -> &[String] {
+    pub fn output_fields(&self) -> &[Field] {
         &self.output_fields
     }
 
@@ -92,20 +95,22 @@ pub struct Snapshot<'a> {
 }
 
 impl Snapshot<'_> {
-    pub fn enrich(&self, flow: &CommonFlow, out: &mut Enriched) {
+    /// Sets `out` to what the tables hold for `flow`, a value for each
+    /// output field; `extra` are the values of the flow's extra fields.
+    pub fn enrich<'a>(
+        &'a self,
+        flow: &CommonFlow,
+        extra: &[Option<Value<'_>>],
+        out: &mut [Option<Value<'a>>],
+    ) {
         out.fill(None);
         for (lookup, source) in self.engine.lookups.iter().zip(&self.sources) {
             for group in &lookup.groups {
                 // Every key field must be present for the group to match.
                 let keys: Option<ArrayVec<Key, MAX_KEYS>> =
-                    group.keys.iter().map(|key| key.extract(flow)).collect();
-                let Some(row) = keys.and_then(|keys| source.lookup(&keys)) else {
-                    continue;
-                };
-                for &(column, output) in &group.fields {
-                    if let Some(value) = &row.values()[column] {
-                        out[output] = Some(Arc::clone(value));
-                    }
+                    (group.keys.iter().map(|key| key.extract(flow, extra))).collect();
+                if let Some(keys) = keys {
+                    source.lookup(&keys, &group.fields, out);
                 }
             }
         }

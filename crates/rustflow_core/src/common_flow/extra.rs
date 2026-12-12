@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::CommonFlow;
 use crate::information_element::ElementId;
 use crate::set::Set;
@@ -22,38 +24,39 @@ impl ExtraFields {
     }
 }
 
-/// The values of a flow's [`ExtraFields`], in their order: `None` where
-/// the record has no such element.
-#[derive(Debug, Clone, Default, PartialEq)]
-// One pointer, not a `Vec`: every flow carries it, and moving a larger
-// flow slows the collector down even when no extra fields are set.
-pub struct ExtraValues(Option<Box<Box<[Option<Value>]>>>);
+/// The extra values of every data record of a datagram, row after row.
+// The flows of a datagram share one allocation, each with its row of it.
+// One for each flow, made by the thread that reads and freed by the one
+// that writes, slowed a collector with extra fields down by half.
+#[derive(Debug)]
+pub(super) struct ExtraRows {
+    /// The values in a row: one for each of the extra fields.
+    width: usize,
+    values: Vec<Option<Value>>,
+}
 
-impl ExtraValues {
-    pub fn as_slice(&self) -> &[Option<Value>] {
-        self.0.as_deref().map_or(&[], |values| values)
-    }
-
-    /// The value of the extra field at `index`, if the record had it.
-    pub fn get(&self, index: usize) -> Option<&Value> {
-        self.as_slice().get(index)?.as_ref()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.as_slice().is_empty()
+impl ExtraRows {
+    pub(super) fn row(&self, row: u32) -> &[Option<Value>] {
+        let start = row as usize * self.width;
+        (self.values.get(start..start + self.width)).unwrap_or(&[])
     }
 }
 
-impl From<Vec<Option<Value>>> for ExtraValues {
-    fn from(values: Vec<Option<Value>>) -> Self {
-        Self((!values.is_empty()).then(|| Box::new(values.into_boxed_slice())))
+impl CommonFlow {
+    /// The values of the processor's [`ExtraFields`], in their order:
+    /// `None` where the record has no such element. Empty unless extra
+    /// fields are set.
+    pub fn extra(&self) -> &[Option<Value>] {
+        match &self.extra_rows {
+            Some(rows) => rows.row(self.extra_row),
+            None => &[],
+        }
     }
-}
 
-#[cfg(feature = "serde")]
-impl serde::Serialize for ExtraValues {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.as_slice().serialize(serializer)
+    pub fn set_extra(&mut self, values: Vec<Option<Value>>) {
+        let width = values.len();
+        self.extra_rows = (width != 0).then(|| Arc::new(ExtraRows { width, values }));
+        self.extra_row = 0;
     }
 }
 
@@ -70,30 +73,31 @@ pub(crate) fn extend_with_extra<S>(
         return;
     }
     // The conversions give one flow for each data record, in order.
-    let values = extra_values(sets, extra);
-    flows.extend(converted.zip(values).map(|(mut flow, values)| {
-        flow.extra = values.into();
+    let rows = Arc::new(ExtraRows {
+        width: extra.ids().len(),
+        values: extra_values(sets, extra),
+    });
+    flows.extend((0..).zip(converted).map(|(row, mut flow)| {
+        flow.extra_rows = Some(Arc::clone(&rows));
+        flow.extra_row = row;
         flow
     }));
 }
 
-fn extra_values<'a, S>(
-    sets: &'a [Set<S>],
-    extra: &'a ExtraFields,
-) -> impl Iterator<Item = Vec<Option<Value>>> + 'a {
-    sets.iter().filter_map(Set::as_data).flat_map(|data_set| {
+fn extra_values<S>(sets: &[Set<S>], extra: &ExtraFields) -> Vec<Option<Value>> {
+    let mut values = Vec::new();
+    for data_set in sets.iter().filter_map(Set::as_data) {
         // An element the template repeats gives its first value.
         let fields = &data_set.template.fields;
-        let positions: Vec<_> = extra
-            .ids()
-            .iter()
+        let positions: Vec<_> = (extra.ids().iter())
             .map(|&id| fields.iter().position(|field| field.element_id() == id))
             .collect();
-        data_set.records.iter().map(move |record| {
-            positions
-                .iter()
-                .map(|position| position.and_then(|index| record.get(index).cloned()))
-                .collect()
-        })
-    })
+        for record in &data_set.records {
+            values.extend(
+                (positions.iter())
+                    .map(|position| position.and_then(|index| record.get(index).cloned())),
+            );
+        }
+    }
+    values
 }

@@ -5,9 +5,10 @@ use rustflow_core::common_flow::CommonFlow;
 
 use super::columns::{BATCH_ROWS, Columns};
 use super::{Encoder, Writer};
-use crate::enrich::Enriched;
+use crate::field::Value;
+use crate::schema::Schema;
 
-/// Apache ArrowIpc IPC streaming format. A record batch goes out on every
+/// Apache Arrow IPC streaming format. A record batch goes out on every
 /// pipeline flush and whenever `BATCH_ROWS` accumulate, so a reader on
 /// stdout sees flows as they arrive; the end-of-stream marker is written by
 /// `finish`.
@@ -18,8 +19,8 @@ pub struct ArrowIpc {
 }
 
 impl ArrowIpc {
-    pub fn open(out: Writer, enriched_fields: &[String]) -> io::Result<Self> {
-        let columns = Columns::new(enriched_fields);
+    pub fn open(out: Writer, schema: &Schema) -> io::Result<Self> {
+        let columns = Columns::new(schema);
         let writer = StreamWriter::try_new(out, columns.schema()).map_err(io::Error::other)?;
 
         Ok(Self {
@@ -58,8 +59,8 @@ impl Drop for ArrowIpc {
 }
 
 impl Encoder for ArrowIpc {
-    fn encode(&mut self, flow: &CommonFlow, enriched: &Enriched) -> io::Result<()> {
-        self.columns.append(flow, enriched);
+    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()> {
+        self.columns.append(flow, added);
 
         if self.columns.rows() >= BATCH_ROWS {
             self.write_batch()?;

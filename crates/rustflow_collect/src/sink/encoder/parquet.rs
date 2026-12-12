@@ -1,7 +1,7 @@
 use std::io;
 use std::sync::Arc;
 
-use arrow_schema::{DataType, Schema};
+use arrow_schema::{DataType, Schema as ArrowSchema};
 use parquet::arrow::ArrowWriter;
 use parquet::basic::{Compression, Encoding};
 use parquet::file::properties::{EnabledStatistics, WriterProperties, WriterVersion};
@@ -10,7 +10,8 @@ use rustflow_core::common_flow::CommonFlow;
 
 use super::columns::{BATCH_ROWS, Columns};
 use super::{Encoder, Writer};
-use crate::enrich::Enriched;
+use crate::field::Value;
+use crate::schema::Schema;
 
 /// Nearly every value is unique here, so a dictionary only costs time and
 /// delta encoding compresses far better.
@@ -38,7 +39,7 @@ pub struct Parquet {
 
 /// Statistics only on the timestamp columns: readers prune row groups of
 /// a time-ordered file by time range, never by port or counter.
-fn writer_properties(schema: &Schema) -> WriterProperties {
+fn writer_properties(schema: &ArrowSchema) -> WriterProperties {
     let mut props = WriterProperties::builder()
         .set_compression(Compression::SNAPPY)
         .set_writer_version(WriterVersion::PARQUET_2_0);
@@ -59,14 +60,18 @@ fn writer_properties(schema: &Schema) -> WriterProperties {
 }
 
 impl Parquet {
+    pub fn open(out: Writer, schema: &Schema) -> io::Result<Self> {
+        Self::open_with_batch_rows(out, schema, BATCH_ROWS)
+    }
+
     /// `open` with `BATCH_ROWS`; smaller batches make row-group behaviour
     /// testable.
     pub fn open_with_batch_rows(
         out: Writer,
-        enriched_fields: &[String],
+        schema: &Schema,
         batch_rows: usize,
     ) -> io::Result<Self> {
-        let columns = Columns::new(enriched_fields);
+        let columns = Columns::new(schema);
         let props = writer_properties(columns.schema());
         let writer = ArrowWriter::try_new(out, Arc::clone(columns.schema()), Some(props))
             .map_err(io::Error::other)?;
@@ -117,15 +122,9 @@ impl Drop for Parquet {
     }
 }
 
-impl Parquet {
-    pub fn open(out: Writer, enriched_fields: &[String]) -> io::Result<Self> {
-        Self::open_with_batch_rows(out, enriched_fields, BATCH_ROWS)
-    }
-}
-
 impl Encoder for Parquet {
-    fn encode(&mut self, flow: &CommonFlow, enriched: &Enriched) -> io::Result<()> {
-        self.columns.append(flow, enriched);
+    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()> {
+        self.columns.append(flow, added);
         if self.columns.rows() >= self.batch_rows {
             self.flush_batch()?;
         }

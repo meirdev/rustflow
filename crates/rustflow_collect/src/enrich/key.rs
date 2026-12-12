@@ -3,6 +3,7 @@ use std::net::IpAddr;
 use ipnet::IpNet;
 
 use crate::enrich::{Error, Result};
+use crate::field::{Kind, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Key {
@@ -10,24 +11,30 @@ pub enum Key {
     Number(u64),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyType {
-    Ip,
-    Number,
-}
+impl Key {
+    /// Whether the values of a column of `kind` can be keys: addresses
+    /// and unsigned numbers can.
+    pub fn accepts(kind: Kind) -> bool {
+        matches!(kind, Kind::Address | Kind::Unsigned)
+    }
 
-impl KeyType {
-    pub fn parse(self, raw: &str) -> Result<Key> {
-        match self {
-            Self::Ip => raw
-                .parse()
-                .map(Key::Ip)
-                .map_err(|_| Error::Data(format!("Invalid IP key '{raw}'"))),
-            Self::Number => raw
-                .parse()
-                .map(Key::Number)
-                .map_err(|_| Error::Data(format!("Invalid unsigned numeric key '{raw}'"))),
+    /// A column's value as a key.
+    pub fn of(value: &Value<'_>) -> Option<Self> {
+        match *value {
+            Value::Address(address) => Some(Self::Ip(address)),
+            Value::Unsigned(number) => Some(Self::Number(number)),
+            _ => None,
         }
+    }
+
+    /// The key that `raw` is in a key column of `kind`.
+    pub fn parse(kind: Kind, raw: &str) -> Result<Self> {
+        let (key, what) = match kind {
+            Kind::Address => (raw.parse().ok().map(Self::Ip), "IP"),
+            Kind::Unsigned => (raw.parse().ok().map(Self::Number), "unsigned numeric"),
+            _ => (None, "lookup"),
+        };
+        key.ok_or_else(|| Error::Data(format!("Invalid {what} key '{raw}'")))
     }
 }
 

@@ -3,9 +3,9 @@ use std::net::IpAddr;
 use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 use prefix_trie::PrefixMap;
 
-use super::Source;
+use super::{Row, Source, copy};
 use crate::enrich::key::Key;
-use crate::enrich::row::Row;
+use crate::field::Value;
 
 #[derive(Default)]
 pub struct PrefixTable {
@@ -27,13 +27,15 @@ impl PrefixTable {
 }
 
 impl Source for PrefixTable {
-    fn lookup(&self, key: &[Key]) -> Option<Row> {
+    fn lookup<'a>(&'a self, key: &[Key], fields: &[(usize, usize)], out: &mut [Option<Value<'a>>]) {
         let row = match key {
             [Key::Ip(IpAddr::V4(ip))] => self.ipv4.get_lpm(&Ipv4Net::from(*ip)).map(|(_, row)| row),
             [Key::Ip(IpAddr::V6(ip))] => self.ipv6.get_lpm(&Ipv6Net::from(*ip)).map(|(_, row)| row),
             _ => None,
         };
-        row.cloned()
+        if let Some(row) = row {
+            copy(row, fields, out);
+        }
     }
 
     fn len(&self) -> usize {

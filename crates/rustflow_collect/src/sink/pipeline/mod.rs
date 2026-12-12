@@ -14,7 +14,9 @@ use rustflow_core::common_flow::CommonFlow;
 use serde::Serialize;
 pub use timer::FlushTimer;
 
-use crate::enrich::{Enriched, EnrichmentEngine};
+use crate::enrich::EnrichmentEngine;
+use crate::extra_field;
+use crate::field::Kind;
 use crate::sink::{OutputMetrics, RotatingSink, Serialization};
 
 /// How often buffered output is pushed out when flows trickle in too slowly
@@ -62,13 +64,19 @@ pub struct Pipeline {
 
 impl Pipeline {
     /// Spawn the encoder thread: it owns enrichment + serialization + writing,
-    /// so the ingest threads only decode.
-    pub fn spawn(sink: RotatingSink, enrichment: EnrichmentEngine, metrics: OutputMetrics) -> Self {
+    /// so the ingest threads only decode. `extra` are the kinds of the
+    /// extra fields.
+    pub fn spawn(
+        sink: RotatingSink,
+        extra: Vec<Kind>,
+        enrichment: EnrichmentEngine,
+        metrics: OutputMetrics,
+    ) -> Self {
         let discard = sink.serialization() == Serialization::Discard;
         let (tx, rx) = mpsc::sync_channel::<Chunk>(PIPELINE_DEPTH);
         // Returns once the channel is closed (ingest ended) and the output
         // is finished; for parquet that includes the footer.
-        let handle = thread::spawn(move || encoder_loop(rx, sink, &enrichment, &metrics));
+        let handle = thread::spawn(move || encoder_loop(rx, sink, &extra, &enrichment, &metrics));
         Self {
             tx,
             handle,
@@ -191,13 +199,17 @@ impl Drop for Producer {
 /// The encoder thread's body: drains chunks until every sender is gone,
 /// then finishes the output. Rotation is checked per chunk and on the
 /// flush deadline, so an idle pipeline still closes its window on time.
+///
+/// A flow is written with the values of its added fields: those of the
+/// extra fields, which are of the kinds `extra`, then the enrichment's.
 pub fn encoder_loop(
     rx: Receiver<Chunk>,
     mut sink: RotatingSink,
+    extra: &[Kind],
     enrichment: &EnrichmentEngine,
     metrics: &OutputMetrics,
 ) -> io::Result<()> {
-    let mut enriched: Enriched = vec![None; enrichment.output_fields().len()];
+    let added_fields = extra.len() + enrichment.output_fields().len();
     let mut errors = SinkErrors::new(metrics);
     let mut timer = FlushTimer::new(FLUSH_INTERVAL);
 
@@ -208,9 +220,14 @@ pub fn encoder_loop(
                 match chunk {
                     Chunk::Flows(flows) => {
                         let tables = enrichment.snapshot();
+                        // Made for each chunk: its values borrow from the
+                        // chunk's flows and from the tables.
+                        let mut added = vec![None; added_fields];
                         for flow in &flows {
-                            tables.enrich(flow, &mut enriched);
-                            errors.write(sink.write(flow, &enriched));
+                            let (extra_values, enriched) = added.split_at_mut(extra.len());
+                            extra_field::read(flow, extra, extra_values);
+                            tables.enrich(flow, extra_values, enriched);
+                            errors.write(sink.write(flow, &added));
                         }
                         metrics.flows.inc_by(flows.len() as u64);
                     }

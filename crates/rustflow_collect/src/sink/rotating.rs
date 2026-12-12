@@ -9,13 +9,14 @@ use super::encoder::Encoder;
 use super::expire::Expirer;
 use super::hook::{FileHook, Job};
 use super::metrics::{CountingWriter, OutputMetrics};
-use crate::enrich::Enriched;
+use crate::field::Value;
+use crate::schema::Schema;
 
 /// A [`Destination`] plus the encoder for its current window.
 pub struct RotatingSink {
     serialization: Serialization,
     destination: Destination,
-    enriched_fields: Vec<String>,
+    schema: Schema,
     metrics: OutputMetrics,
     /// `None` after a rotation until the next write, so an idle interval
     /// leaves no empty file behind.
@@ -55,30 +56,24 @@ impl RotatingSink {
     pub fn open(
         serialization: Serialization,
         destination: Destination,
-        enriched_fields: Vec<String>,
+        schema: Schema,
         metrics: OutputMetrics,
     ) -> io::Result<Self> {
-        Self::open_at(
-            serialization,
-            destination,
-            enriched_fields,
-            metrics,
-            Utc::now(),
-        )
+        Self::open_at(serialization, destination, schema, metrics, Utc::now())
     }
 
     /// The first window is opened right away, so a bad path fails at startup.
     pub fn open_at(
         serialization: Serialization,
         destination: Destination,
-        enriched_fields: Vec<String>,
+        schema: Schema,
         metrics: OutputMetrics,
         now: DateTime<Utc>,
     ) -> io::Result<Self> {
         let mut sink = Self {
             serialization,
             destination,
-            enriched_fields,
+            schema,
             metrics,
             current: None,
             hook: None,
@@ -107,7 +102,7 @@ impl RotatingSink {
             rotate_at,
         } = self.destination.open_for(now)?;
         let writer = Box::new(CountingWriter::new(writer, self.metrics.bytes.clone()));
-        let encoder = self.serialization.open(writer, &self.enriched_fields)?;
+        let encoder = self.serialization.open(writer, &self.schema)?;
         if pending.is_some() {
             self.metrics.files.inc();
         }
@@ -126,8 +121,8 @@ impl RotatingSink {
         Ok(self.current.as_mut().expect("opened above"))
     }
 
-    pub fn write(&mut self, flow: &CommonFlow, enriched: &Enriched) -> io::Result<()> {
-        self.window()?.encoder.encode(flow, enriched)
+    pub fn write(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()> {
+        self.window()?.encoder.encode(flow, added)
     }
 
     pub fn write_raw(&mut self, lines: &[u8]) -> io::Result<()> {

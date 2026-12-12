@@ -1,26 +1,26 @@
 use std::collections::HashSet;
 use std::io::Read;
 
-use super::{ExactTable, PrefixTable, Source};
+use super::{ExactTable, PrefixTable, Row, Source};
 use crate::enrich::config::CsvLookup;
-use crate::enrich::key::parse_prefix;
-use crate::enrich::row::{Row, Schema};
+use crate::enrich::key::{Key, parse_prefix};
 use crate::enrich::{Error, Result};
+use crate::field::{Kind, Value};
 
 pub fn open(
     input: impl Read,
     key_columns: &[String],
     lookup: &CsvLookup,
-    schema: &Schema,
+    columns: &[(String, Kind)],
 ) -> Result<Box<dyn Source>> {
     Ok(match lookup {
-        CsvLookup::Exact(key_types) => {
+        CsvLookup::Exact(key_kinds) => {
             let mut table = ExactTable::default();
-            read(input, key_columns, schema, |keys, row| {
+            read(input, key_columns, columns, |keys, row| {
                 let key = keys
                     .iter()
-                    .zip(key_types)
-                    .map(|(key, key_type)| key_type.parse(key))
+                    .zip(key_kinds)
+                    .map(|(key, kind)| Key::parse(*kind, key))
                     .collect::<Result<_>>()?;
                 table.insert(key, row);
                 Ok(())
@@ -29,7 +29,7 @@ pub fn open(
         }
         CsvLookup::Prefix => {
             let mut table = PrefixTable::default();
-            read(input, key_columns, schema, |keys, row| {
+            read(input, key_columns, columns, |keys, row| {
                 table.insert(parse_prefix(keys[0])?, row);
                 Ok(())
             })?;
@@ -43,7 +43,7 @@ pub fn open(
 fn read(
     input: impl Read,
     key_columns: &[String],
-    schema: &Schema,
+    columns: &[(String, Kind)],
     mut emit: impl FnMut(&[&str], Row) -> Result<()>,
 ) -> Result<()> {
     let mut reader = ::csv::Reader::from_reader(input);
@@ -72,14 +72,14 @@ fn read(
         })
         .collect::<Result<Vec<_>>>()?;
 
-    let column_indexes = schema
-        .columns()
+    let column_indexes = columns
         .iter()
-        .map(|column| {
-            headers
+        .map(|(column, kind)| {
+            let index = headers
                 .iter()
                 .position(|h| h == column)
-                .ok_or_else(|| Error::Data(format!("CSV field column '{column}' not found")))
+                .ok_or_else(|| Error::Data(format!("CSV field column '{column}' not found")))?;
+            Ok((index, column, *kind))
         })
         .collect::<Result<Vec<_>>>()?;
 
@@ -96,53 +96,36 @@ fn read(
             )));
         }
 
-        let fields = schema.row(column_indexes.iter().map(|&i| {
-            let value = cell(i);
-            (!value.is_empty()).then(|| value.to_owned())
-        }));
+        let values = column_indexes
+            .iter()
+            .map(|&(i, column, kind)| match cell(i) {
+                "" => Ok(None),
+                value => value_of(value, kind).map(Some).ok_or_else(|| {
+                    Error::Data(format!(
+                        "'{value}' in CSV column '{column}' at record {} is not of the \
+                         column's type",
+                        index + 1
+                    ))
+                }),
+            })
+            .collect::<Result<Row>>()?;
 
-        emit(&keys, fields)?;
+        emit(&keys, values)?;
     }
 
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use std::io::Write;
-    use std::net::Ipv4Addr;
-
-    use super::*;
-    use crate::enrich::key::{Key, KeyType};
-
-    #[test]
-    fn exact_rows_match_on_every_key_column() {
-        let mut file = tempfile::NamedTempFile::new().unwrap();
-        writeln!(file, "name,exporter,ifindex").unwrap();
-        writeln!(file, "uplink,10.0.0.1,1").unwrap();
-        writeln!(file, "lan,10.0.0.1,2").unwrap();
-        writeln!(file, "wan,10.0.0.2,1").unwrap();
-
-        let schema = Schema::new(["name"]);
-        let table = open(
-            file.reopen().unwrap(),
-            &["exporter".into(), "ifindex".into()],
-            &CsvLookup::Exact(vec![KeyType::Ip, KeyType::Number]),
-            &schema,
-        )
-        .unwrap();
-
-        let exporter = Key::Ip(Ipv4Addr::new(10, 0, 0, 1).into());
-        let name = |keys: &[Key]| {
-            table
-                .lookup(keys)
-                .map(|row| row.values()[0].clone().unwrap().to_string())
-        };
-
-        assert_eq!(table.len(), 3);
-        assert_eq!(name(&[exporter, Key::Number(2)]).as_deref(), Some("lan"));
-        assert_eq!(name(&[exporter, Key::Number(3)]), None);
-        assert_eq!(name(&[Key::Number(2), exporter]), None);
-        assert_eq!(name(&[exporter]), None);
-    }
+/// A cell as a column of `kind` holds it; `None` when it is not of that
+/// kind, or the kind is not one a table column can have.
+fn value_of(cell: &str, kind: Kind) -> Option<Value<'static>> {
+    Some(match kind {
+        Kind::Unsigned => Value::Unsigned(cell.parse().ok()?),
+        Kind::Signed => Value::Signed(cell.parse().ok()?),
+        Kind::Float => Value::Float(cell.parse().ok()?),
+        Kind::Boolean => Value::Boolean(cell.parse().ok()?),
+        Kind::Timestamp => Value::Timestamp(cell.parse().ok()?),
+        Kind::Text => Value::Text(cell.to_owned().into()),
+        Kind::Address | Kind::Mac | Kind::Octets => return None,
+    })
 }

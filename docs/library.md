@@ -221,7 +221,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Extra Fields
 
 `CommonFlow` has a fixed set of fields. To keep other elements of NetFlow v9 and IPFIX data
-records, list them on the processor. Each flow's `extra` then holds their values, in the
+records, list them on the processor. Each flow's `extra()` then gives their values, in the
 same order, with `None` where a record has no such element:
 
 ```rust
@@ -239,7 +239,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for flow in reader.flows() {
         let flow = flow?;
-        if let Some(interface) = flow.extra.get(0) {
+        if let Some(Some(interface)) = flow.extra().first() {
             println!("{} came in on physical interface {interface:?}", flow.sampler_address);
         }
     }
@@ -251,7 +251,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 The values are decoded by each element's data type, so an enterprise element must be in
 the registry, as above, to have a type. An element a template lists twice gives its first
 value. NetFlow v5 and sFlow flows have no extra values, and when no extra fields are set
-`extra` is empty and costs nothing.
+`extra()` is empty and costs nothing.
 
 ## Template Cache
 

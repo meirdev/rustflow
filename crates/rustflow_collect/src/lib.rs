@@ -1,7 +1,10 @@
 mod args;
 mod enrich;
+mod extra_field;
+mod field;
 mod ie_mapping;
 mod metrics;
+mod schema;
 mod sink;
 
 use std::path::Path;
@@ -13,12 +16,15 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 pub use args::CollectArgs;
 use args::{FlowType, Input, InputOptions};
-use enrich::{EnrichmentConfig, EnrichmentEngine};
+use enrich::{EnrichmentEngine, parse_enrich_arg};
+use field::Field;
 use log::{error, info, warn};
+use rustflow_core::common_flow::ExtraFields;
 use rustflow_core::information_element::Registry;
 use rustflow_core::reader::{
     NetflowProcessor, PcapSource, Processor, ReadError, Recv, SflowProcessor, Source, UdpSource,
 };
+use schema::Schema;
 use serde::Serialize;
 use sink::OutputFormat;
 use sink::pipeline::{CHUNK_FLUSH_TIMEOUT, EncoderGone, Pipeline, Producer};
@@ -54,6 +60,7 @@ struct Decoding {
     format: OutputFormat,
     registry: Registry,
     template_timeout: Duration,
+    extra_fields: ExtraFields,
 }
 
 fn ingest(
@@ -67,6 +74,7 @@ fn ingest(
         FlowType::Netflow => {
             let mut processor = NetflowProcessor::new(decoding.registry.clone())
                 .with_template_ttl(decoding.template_timeout)
+                .with_extra_fields(decoding.extra_fields.clone())
                 .with_per_port(feed.options.per_port);
             collect(
                 feed,
@@ -126,7 +134,7 @@ where
         let src = from.ip();
         let payload = datagram.payload;
         let received_ns = i64::try_from(datagram.received.as_nanosecond()).unwrap_or(i64::MAX);
-        exporters.heard_from(src, Some(received_ns));
+        exporters.heard_from(src, received_ns);
 
         let processed = match format {
             OutputFormat::Raw => match processor.parse(from, payload, datagram.now) {
@@ -155,17 +163,17 @@ where
 }
 
 fn open(input: &Input, recv_buffer: usize) -> Result<Feed> {
-    match input {
+    match *input {
         Input::Pcap {
             flow_type,
-            path,
+            ref path,
             options,
         } => {
             let source = PcapSource::open(path)
                 .with_context(|| format!("Failed to open pcap file {}", path.display()))?;
             Ok(Feed {
-                flow_type: *flow_type,
-                options: *options,
+                flow_type,
+                options,
                 source: Box::new(source),
                 ends_on_error: true,
             })
@@ -192,8 +200,8 @@ fn open(input: &Input, recv_buffer: usize) -> Result<Feed> {
                 granted
             );
             Ok(Feed {
-                flow_type: *flow_type,
-                options: *options,
+                flow_type,
+                options,
                 source: Box::new(source),
                 ends_on_error: false,
             })
@@ -215,15 +223,20 @@ fn load_ie_registry(path: Option<&Path>) -> Result<Registry> {
     Ok(registry)
 }
 
+/// Loads the tables of the `--enrich` arguments. Their lookup keys are the
+/// flow's fields and `extra`, the extra fields.
 fn load_enrichment(
-    configs: &[EnrichmentConfig],
+    args: &[String],
+    extra: &[Field],
     metrics: &metrics::Metrics,
 ) -> Result<EnrichmentEngine> {
     let mut engine = EnrichmentEngine::new(metrics.enrichment.clone());
-    for config in configs {
+    for arg in args {
+        let config =
+            parse_enrich_arg(arg, extra).with_context(|| format!("Invalid --enrich '{arg}'"))?;
         let source = config.source.source().display().to_string();
         let count = engine
-            .add(config.clone())
+            .add(config)
             .with_context(|| format!("Failed to load enrichment from {source}"))?;
         info!("Loaded {count} rows from {source}");
     }
@@ -250,7 +263,28 @@ pub fn run(cli: CollectArgs) -> Result<()> {
     let shutdown = Shutdown::default();
 
     let registry = load_ie_registry(cli.ie_mapping.as_deref())?;
-    let enrichment = load_enrichment(&cli.enrich, &metrics)?;
+    let extra_fields = cli
+        .extra_fields
+        .iter()
+        .map(|arg| arg.resolve(&registry))
+        .collect::<Result<Vec<_>>>()?;
+    let mut fields: Vec<_> = extra_fields
+        .iter()
+        .map(|extra| extra.field.clone())
+        .collect();
+    let extra_kinds: Vec<_> = fields.iter().map(|field| field.kind).collect();
+    let enrichment = load_enrichment(&cli.enrich, &fields, &metrics)?;
+    // The order of a flow's added values: see `encoder_loop`.
+    fields.extend_from_slice(enrichment.output_fields());
+    let mut schema = Schema::new(&fields)?;
+    if !cli.fields.is_empty() {
+        schema = schema.select(&cli.fields)?;
+    }
+    if sink_config.serialization == sink::Serialization::Protobuf {
+        for line in schema.proto_lines() {
+            info!("Add to CommonFlow in rustflow.proto: {line}");
+        }
+    }
 
     // Everything that can fail opens before the sink, which creates its
     // first output file right away.
@@ -269,16 +303,13 @@ pub fn run(cli: CollectArgs) -> Result<()> {
             .context("Failed to start the metrics server")?;
     }
 
-    let sink = sink::build(
-        &sink_config,
-        enrichment.output_fields().to_vec(),
-        &metrics.output,
-    )?;
-    let output = Pipeline::spawn(sink, enrichment, metrics.output.clone());
+    let sink = sink::build(&sink_config, schema, &metrics.output)?;
+    let output = Pipeline::spawn(sink, extra_kinds, enrichment, metrics.output.clone());
     let decoding = Decoding {
         format: cli.format,
         registry,
         template_timeout: cli.template_timeout,
+        extra_fields: ExtraFields::new(extra_fields.iter().map(|field| field.id)),
     };
 
     install_shutdown_handler(shutdown.clone());
