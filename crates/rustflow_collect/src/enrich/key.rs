@@ -12,7 +12,13 @@ pub enum Key {
 }
 
 impl Key {
-    /// A column's value as a key: an address, or an unsigned number.
+    /// Whether the values of a column of `kind` can be keys: addresses
+    /// and unsigned numbers can.
+    pub fn accepts(kind: Kind) -> bool {
+        matches!(kind, Kind::Address | Kind::Unsigned)
+    }
+
+    /// A column's value as a key.
     pub fn of(value: Scalar<'_>) -> Option<Self> {
         match value {
             Scalar::Address(address) => Some(Self::Ip(address)),
@@ -20,36 +26,15 @@ impl Key {
             _ => None,
         }
     }
-}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyType {
-    Ip,
-    Number,
-}
-
-impl KeyType {
-    /// The type of the keys that the values of a column of `kind` make;
-    /// `None` when they cannot be keys.
-    pub fn of(kind: Kind) -> Option<Self> {
-        match kind {
-            Kind::Address => Some(Self::Ip),
-            Kind::U64 => Some(Self::Number),
-            _ => None,
-        }
-    }
-
-    pub fn parse(self, raw: &str) -> Result<Key> {
-        match self {
-            Self::Ip => raw
-                .parse()
-                .map(Key::Ip)
-                .map_err(|_| Error::Data(format!("Invalid IP key '{raw}'"))),
-            Self::Number => raw
-                .parse()
-                .map(Key::Number)
-                .map_err(|_| Error::Data(format!("Invalid unsigned numeric key '{raw}'"))),
-        }
+    /// The key that `raw` is in a key column of `kind`.
+    pub fn parse(kind: Kind, raw: &str) -> Result<Self> {
+        let (key, what) = match kind {
+            Kind::Address => (raw.parse().ok().map(Self::Ip), "IP"),
+            Kind::Unsigned => (raw.parse().ok().map(Self::Number), "unsigned numeric"),
+            _ => (None, "lookup"),
+        };
+        key.ok_or_else(|| Error::Data(format!("Invalid {what} key '{raw}'")))
     }
 }
 

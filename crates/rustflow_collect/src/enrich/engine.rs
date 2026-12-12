@@ -42,11 +42,7 @@ impl EnrichmentEngine {
         let columns = config.source.columns();
         let mut groups: Vec<Group> = Vec::new();
         for mapping in &config.mappings {
-            let field = Field {
-                name: mapping.output_field.clone(),
-                kind: mapping.kind,
-                number: mapping.number,
-            };
+            let field = mapping.output.clone();
             let output = match self.output_fields.iter().position(|f| f.name == field.name) {
                 // Several lookups may fill one field, when they agree on it.
                 Some(index) if self.output_fields[index] == field => index,

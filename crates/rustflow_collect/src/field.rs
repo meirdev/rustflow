@@ -16,9 +16,9 @@ use crate::sink::encoder::text::Text;
 /// The kind of an added field's values, which is how they are written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    U64,
-    I64,
-    F64,
+    Unsigned,
+    Signed,
+    Float,
     Boolean,
     /// Unix time in nanoseconds.
     Timestamp,
@@ -37,9 +37,9 @@ impl Kind {
     pub fn of(data_type: DataType) -> Option<Self> {
         use DataType as D;
         Some(match data_type {
-            D::Unsigned8 | D::Unsigned16 | D::Unsigned32 | D::Unsigned64 => Self::U64,
-            D::Signed8 | D::Signed16 | D::Signed32 | D::Signed64 => Self::I64,
-            D::Float32 | D::Float64 => Self::F64,
+            D::Unsigned8 | D::Unsigned16 | D::Unsigned32 | D::Unsigned64 => Self::Unsigned,
+            D::Signed8 | D::Signed16 | D::Signed32 | D::Signed64 => Self::Signed,
+            D::Float32 | D::Float64 => Self::Float,
             D::Boolean => Self::Boolean,
             D::DateTimeSeconds
             | D::DateTimeMilliseconds
@@ -56,9 +56,9 @@ impl Kind {
     /// The type of a field of this kind in a `.proto` file.
     pub fn proto_type(self) -> &'static str {
         match self {
-            Self::U64 => "uint64",
-            Self::I64 => "sint64",
-            Self::F64 => "double",
+            Self::Unsigned => "uint64",
+            Self::Signed => "sint64",
+            Self::Float => "double",
             Self::Boolean => "bool",
             Self::Timestamp => "int64",
             Self::Text => "string",
@@ -70,9 +70,9 @@ impl Kind {
     /// kind, or the kind is not one a table column can have.
     pub fn parse(self, text: &str) -> Option<Value> {
         Some(match self {
-            Self::U64 => Value::Unsigned(text.parse().ok()?),
-            Self::I64 => Value::Signed(text.parse().ok()?),
-            Self::F64 => Value::Float(text.parse().ok()?),
+            Self::Unsigned => Value::Unsigned(text.parse().ok()?),
+            Self::Signed => Value::Signed(text.parse().ok()?),
+            Self::Float => Value::Float(text.parse().ok()?),
             Self::Boolean => Value::Boolean(text.parse().ok()?),
             Self::Timestamp => Value::Timestamp(text.parse().ok()?),
             Self::Text => Value::Text(text.into()),
@@ -88,9 +88,9 @@ impl FromStr for Kind {
     fn from_str(name: &str) -> Result<Self, ()> {
         Ok(match name {
             "string" => Self::Text,
-            "unsigned" => Self::U64,
-            "signed" => Self::I64,
-            "float" => Self::F64,
+            "unsigned" => Self::Unsigned,
+            "signed" => Self::Signed,
+            "float" => Self::Float,
             "boolean" => Self::Boolean,
             "timestamp" => Self::Timestamp,
             _ => return Err(()),
@@ -126,7 +126,7 @@ pub enum Scalar<'a> {
     Float(f64),
     Boolean(bool),
     Timestamp(i64),
-    String(&'a str),
+    Text(&'a str),
     Address(IpAddr),
     Mac(MacAddress),
     Octets(&'a [u8]),
@@ -138,19 +138,19 @@ impl<'a> Scalar<'a> {
     pub fn of_record(value: &'a value::Value, kind: Kind) -> Option<Self> {
         use value::Value as V;
         Some(match (kind, value) {
-            (Kind::U64, value) => Self::Unsigned(value.as_u64()?),
-            (Kind::I64, V::Signed8(v)) => Self::Signed((*v).into()),
-            (Kind::I64, V::Signed16(v)) => Self::Signed((*v).into()),
-            (Kind::I64, V::Signed32(v)) => Self::Signed((*v).into()),
-            (Kind::I64, V::Signed64(v)) => Self::Signed(*v),
-            (Kind::F64, V::Float32(v)) => Self::Float((*v).into()),
-            (Kind::F64, V::Float64(v)) => Self::Float(*v),
+            (Kind::Unsigned, value) => Self::Unsigned(value.as_u64()?),
+            (Kind::Signed, V::Signed8(v)) => Self::Signed((*v).into()),
+            (Kind::Signed, V::Signed16(v)) => Self::Signed((*v).into()),
+            (Kind::Signed, V::Signed32(v)) => Self::Signed((*v).into()),
+            (Kind::Signed, V::Signed64(v)) => Self::Signed(*v),
+            (Kind::Float, V::Float32(v)) => Self::Float((*v).into()),
+            (Kind::Float, V::Float64(v)) => Self::Float(*v),
             (Kind::Boolean, V::Boolean(v)) => Self::Boolean(*v),
             (Kind::Timestamp, value) => {
                 let nanos = value.to_timestamp()?.as_nanosecond();
                 Self::Timestamp(i64::try_from(nanos).ok()?)
             }
-            (Kind::Text, V::String(v)) => Self::String(v),
+            (Kind::Text, V::String(v)) => Self::Text(v),
             (Kind::Address, V::Ipv4Address(v)) => Self::Address((*v).into()),
             (Kind::Address, V::Ipv6Address(v)) => Self::Address((*v).into()),
             (Kind::Mac, V::MacAddress(v)) => Self::Mac(*v),
@@ -172,7 +172,7 @@ impl<'a> Scalar<'a> {
             Value::Float(v) => Self::Float(*v),
             Value::Boolean(v) => Self::Boolean(*v),
             Value::Timestamp(v) => Self::Timestamp(*v),
-            Value::Text(v) => Self::String(v),
+            Value::Text(v) => Self::Text(v),
         }
     }
 
@@ -182,7 +182,7 @@ impl<'a> Scalar<'a> {
             Self::Signed(v) | Self::Timestamp(v) => v.write_text(out),
             Self::Float(v) => write!(out, "{v}").expect("writing to a Vec cannot fail"),
             Self::Boolean(v) => out.extend_from_slice(if v { b"true" } else { b"false" }),
-            Self::String(v) => out.extend_from_slice(v.as_bytes()),
+            Self::Text(v) => out.extend_from_slice(v.as_bytes()),
             Self::Address(v) => v.write_text(out),
             Self::Mac(v) => v.write_text(out),
             Self::Octets(v) => {
@@ -209,7 +209,10 @@ mod tests {
         use value::Value as V;
 
         let record = |value: &V, kind| text(Scalar::of_record(value, kind));
-        assert_eq!(record(&V::Unsigned16(7), Kind::U64).as_deref(), Some("7"));
+        assert_eq!(
+            record(&V::Unsigned16(7), Kind::Unsigned).as_deref(),
+            Some("7")
+        );
         assert_eq!(
             record(&V::OctetArray(vec![0xab, 0x01]), Kind::Octets).as_deref(),
             Some("ab01")
@@ -219,16 +222,16 @@ mod tests {
             Some("1000000000")
         );
         // A value not of its field's kind is left out.
-        assert_eq!(record(&V::String("x".into()), Kind::U64), None);
+        assert_eq!(record(&V::String("x".into()), Kind::Unsigned), None);
     }
 
     #[test]
     fn a_table_cell_parses_as_the_kind_of_its_column() {
-        assert_eq!(Kind::U64.parse("64512"), Some(Value::Unsigned(64512)));
-        assert_eq!(Kind::I64.parse("-3"), Some(Value::Signed(-3)));
+        assert_eq!(Kind::Unsigned.parse("64512"), Some(Value::Unsigned(64512)));
+        assert_eq!(Kind::Signed.parse("-3"), Some(Value::Signed(-3)));
         assert_eq!(Kind::Boolean.parse("true"), Some(Value::Boolean(true)));
         assert_eq!(Kind::Text.parse("a b"), Some(Value::Text("a b".into())));
-        assert_eq!(Kind::U64.parse("-3"), None);
-        assert_eq!(Kind::F64.parse("x"), None);
+        assert_eq!(Kind::Unsigned.parse("-3"), None);
+        assert_eq!(Kind::Float.parse("x"), None);
     }
 }

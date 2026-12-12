@@ -102,7 +102,7 @@ impl Encoder for Csv {
         for added in self.schema.added() {
             match added.value(flow, enriched) {
                 // Only a string can hold what needs quoting.
-                Some(Scalar::String(value)) => write_field(record, value),
+                Some(Scalar::Text(value)) => write_field(record, value),
                 Some(value) => {
                     value.write_text(record);
                     record.push(b',');

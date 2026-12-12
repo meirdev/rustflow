@@ -3,7 +3,7 @@ use std::io::Read;
 
 use super::{ExactTable, PrefixTable, Row, Source};
 use crate::enrich::config::CsvLookup;
-use crate::enrich::key::parse_prefix;
+use crate::enrich::key::{Key, parse_prefix};
 use crate::enrich::{Error, Result};
 use crate::field::Kind;
 
@@ -14,13 +14,13 @@ pub fn open(
     columns: &[(String, Kind)],
 ) -> Result<Box<dyn Source>> {
     Ok(match lookup {
-        CsvLookup::Exact(key_types) => {
+        CsvLookup::Exact(key_kinds) => {
             let mut table = ExactTable::default();
             read(input, key_columns, columns, |keys, row| {
                 let key = keys
                     .iter()
-                    .zip(key_types)
-                    .map(|(key, key_type)| key_type.parse(key))
+                    .zip(key_kinds)
+                    .map(|(key, kind)| Key::parse(*kind, key))
                     .collect::<Result<_>>()?;
                 table.insert(key, row);
                 Ok(())
@@ -122,7 +122,6 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use super::*;
-    use crate::enrich::key::{Key, KeyType};
     use crate::field::Value;
 
     #[test]
@@ -137,7 +136,7 @@ mod tests {
         let table = open(
             file.reopen().unwrap(),
             &["exporter".into(), "ifindex".into()],
-            &CsvLookup::Exact(vec![KeyType::Ip, KeyType::Number]),
+            &CsvLookup::Exact(vec![Kind::Address, Kind::Unsigned]),
             &columns,
         )
         .unwrap();
@@ -155,8 +154,11 @@ mod tests {
 
     #[test]
     fn cells_are_values_of_the_kind_of_their_column() {
-        let lookup = CsvLookup::Exact(vec![KeyType::Number]);
-        let columns = [("speed".into(), Kind::U64), ("name".into(), Kind::Text)];
+        let lookup = CsvLookup::Exact(vec![Kind::Unsigned]);
+        let columns = [
+            ("speed".into(), Kind::Unsigned),
+            ("name".into(), Kind::Text),
+        ];
         let open = |rows: &str| {
             let csv = format!("ifindex,speed,name\n{rows}");
             open(csv.as_bytes(), &["ifindex".into()], &lookup, &columns)

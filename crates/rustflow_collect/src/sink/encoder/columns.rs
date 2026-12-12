@@ -26,27 +26,27 @@ fn timestamp_type() -> DataType {
 
 /// The values of an added field, until taken as an array.
 enum Builder {
-    U64(PrimitiveBuilder<UInt64Type>),
-    I64(PrimitiveBuilder<Int64Type>),
-    F64(PrimitiveBuilder<Float64Type>),
+    Unsigned(PrimitiveBuilder<UInt64Type>),
+    Signed(PrimitiveBuilder<Int64Type>),
+    Float(PrimitiveBuilder<Float64Type>),
     Boolean(BooleanBuilder),
     Timestamp(TimestampNanosecondBuilder),
-    Utf8(StringBuilder),
+    Text(StringBuilder),
 }
 
 impl Builder {
     fn new(kind: Kind) -> (DataType, Self) {
         match kind {
-            Kind::U64 => (DataType::UInt64, Self::U64(PrimitiveBuilder::new())),
-            Kind::I64 => (DataType::Int64, Self::I64(PrimitiveBuilder::new())),
-            Kind::F64 => (DataType::Float64, Self::F64(PrimitiveBuilder::new())),
+            Kind::Unsigned => (DataType::UInt64, Self::Unsigned(PrimitiveBuilder::new())),
+            Kind::Signed => (DataType::Int64, Self::Signed(PrimitiveBuilder::new())),
+            Kind::Float => (DataType::Float64, Self::Float(PrimitiveBuilder::new())),
             Kind::Boolean => (DataType::Boolean, Self::Boolean(BooleanBuilder::new())),
             Kind::Timestamp => (
                 timestamp_type(),
                 Self::Timestamp(TimestampNanosecondBuilder::new().with_timezone(UTC)),
             ),
             Kind::Text | Kind::Address | Kind::Mac | Kind::Octets => {
-                (DataType::Utf8, Self::Utf8(StringBuilder::new()))
+                (DataType::Utf8, Self::Text(StringBuilder::new()))
             }
         }
     }
@@ -55,34 +55,34 @@ impl Builder {
     /// not of the field's kind.
     fn append(&mut self, text: &mut Vec<u8>, value: Option<Scalar<'_>>) {
         match (self, value) {
-            (Self::U64(b), Some(Scalar::Unsigned(v))) => b.append_value(v),
-            (Self::I64(b), Some(Scalar::Signed(v))) => b.append_value(v),
-            (Self::F64(b), Some(Scalar::Float(v))) => b.append_value(v),
+            (Self::Unsigned(b), Some(Scalar::Unsigned(v))) => b.append_value(v),
+            (Self::Signed(b), Some(Scalar::Signed(v))) => b.append_value(v),
+            (Self::Float(b), Some(Scalar::Float(v))) => b.append_value(v),
             (Self::Boolean(b), Some(Scalar::Boolean(v))) => b.append_value(v),
             (Self::Timestamp(b), Some(Scalar::Timestamp(v))) => b.append_value(v),
-            (Self::Utf8(b), Some(Scalar::String(v))) => b.append_value(v),
-            (Self::Utf8(b), Some(value)) => {
+            (Self::Text(b), Some(Scalar::Text(v))) => b.append_value(v),
+            (Self::Text(b), Some(value)) => {
                 text.clear();
                 value.write_text(text);
                 b.append_value(std::str::from_utf8(text).expect("text is ASCII"));
             }
-            (Self::U64(b), _) => b.append_null(),
-            (Self::I64(b), _) => b.append_null(),
-            (Self::F64(b), _) => b.append_null(),
+            (Self::Unsigned(b), _) => b.append_null(),
+            (Self::Signed(b), _) => b.append_null(),
+            (Self::Float(b), _) => b.append_null(),
             (Self::Boolean(b), _) => b.append_null(),
             (Self::Timestamp(b), _) => b.append_null(),
-            (Self::Utf8(b), None) => b.append_null(),
+            (Self::Text(b), None) => b.append_null(),
         }
     }
 
     fn finish(&mut self) -> ArrayRef {
         match self {
-            Self::U64(b) => Arc::new(b.finish()),
-            Self::I64(b) => Arc::new(b.finish()),
-            Self::F64(b) => Arc::new(b.finish()),
+            Self::Unsigned(b) => Arc::new(b.finish()),
+            Self::Signed(b) => Arc::new(b.finish()),
+            Self::Float(b) => Arc::new(b.finish()),
             Self::Boolean(b) => Arc::new(b.finish()),
             Self::Timestamp(b) => Arc::new(b.finish()),
-            Self::Utf8(b) => Arc::new(b.finish()),
+            Self::Text(b) => Arc::new(b.finish()),
         }
     }
 }
@@ -307,11 +307,11 @@ mod tests {
         };
         let schema = Schema::new(
             &[
-                field("count", Kind::U64),
+                field("count", Kind::Unsigned),
                 field("start", Kind::Timestamp),
                 field("host", Kind::Text),
             ],
-            &[field("site", Kind::Text), field("asn", Kind::U64)],
+            &[field("site", Kind::Text), field("asn", Kind::Unsigned)],
         )
         .unwrap();
         let mut columns = Columns::new(&schema);

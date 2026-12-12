@@ -131,7 +131,7 @@ mod tests {
         let by_name = resolve("phys=ingressPhysicalInterface").unwrap();
         assert_eq!(by_name.id, ElementId::INGRESS_PHYSICAL_INTERFACE);
         assert_eq!(by_name.field.name, "phys");
-        assert_eq!(by_name.field.kind, Kind::U64);
+        assert_eq!(by_name.field.kind, Kind::Unsigned);
         assert_eq!(by_name.field.number, None);
 
         assert_eq!(resolve("phys = 252").unwrap(), by_name);

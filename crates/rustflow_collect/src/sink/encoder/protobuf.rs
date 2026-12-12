@@ -125,7 +125,7 @@ fn encode_added(buf: &mut Vec<u8>, number: u32, value: Scalar<'_>) {
             encode_key(number, WireType::SixtyFourBit, buf);
             buf.extend_from_slice(&v.to_le_bytes());
         }
-        Scalar::String(v) => encode_bytes(buf, number, v.as_bytes()),
+        Scalar::Text(v) => encode_bytes(buf, number, v.as_bytes()),
         Scalar::Octets(v) => encode_bytes(buf, number, v),
         Scalar::Address(v) => v.encode(buf, number),
         Scalar::Mac(v) => v.encode(buf, number),
@@ -246,9 +246,9 @@ mod tests {
         };
         let schema = Schema::new(
             &[
-                field("count", Kind::U64, None),
-                field("delta", Kind::I64, None),
-                field("ratio", Kind::F64, None),
+                field("count", Kind::Unsigned, None),
+                field("delta", Kind::Signed, None),
+                field("ratio", Kind::Float, None),
                 field("ok", Kind::Boolean, None),
                 field("start", Kind::Timestamp, Some(2000)),
                 field("host", Kind::Address, None),

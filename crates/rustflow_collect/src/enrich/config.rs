@@ -6,8 +6,8 @@ use std::time::Duration;
 use rustflow_core::common_flow::CommonFlow;
 use rustflow_core::for_each_flow_field;
 
-use crate::enrich::{Error, Key, KeyType, ReloadPolicy, Result};
-use crate::field::{self, Field, Scalar};
+use crate::enrich::{Error, Key, ReloadPolicy, Result};
+use crate::field::{Field, Kind, Scalar};
 
 /// The most lookup keys one group may combine.
 pub const MAX_KEYS: usize = 4;
@@ -15,8 +15,8 @@ pub const MAX_KEYS: usize = 4;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CsvLookup {
     Prefix,
-    /// One key type per key column.
-    Exact(Vec<KeyType>),
+    /// The kind of each key column's keys.
+    Exact(Vec<Kind>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,14 +48,14 @@ pub struct SourceConfig {
     format: SourceFormat,
     reload: ReloadPolicy,
     /// The columns read from the source, and the kind of their values.
-    columns: Vec<(String, field::Kind)>,
+    columns: Vec<(String, Kind)>,
 }
 
 impl SourceConfig {
     pub fn new(
         origin: Origin,
         format: SourceFormat,
-        columns: Vec<(String, field::Kind)>,
+        columns: Vec<(String, Kind)>,
         reload: ReloadPolicy,
     ) -> Result<Self> {
         if origin.path().as_os_str().is_empty() {
@@ -123,7 +123,7 @@ impl SourceConfig {
     pub fn format(&self) -> &SourceFormat {
         &self.format
     }
-    pub fn columns(&self) -> &[(String, field::Kind)] {
+    pub fn columns(&self) -> &[(String, Kind)] {
         &self.columns
     }
     pub fn reload(&self) -> ReloadPolicy {
@@ -166,15 +166,15 @@ impl FromStr for ReloadPolicy {
 #[derive(Debug, Clone)]
 pub struct LookupKey {
     name: String,
-    key_type: KeyType,
+    kind: Kind,
     source: KeySource,
 }
 
 #[derive(Debug, Clone, Copy)]
 enum KeySource {
     Flow(fn(&CommonFlow) -> Option<Key>),
-    /// A value of `CommonFlow::extra`, by its position, read as this kind.
-    Extra(usize, field::Kind),
+    /// A value of `CommonFlow::extra`, by its position.
+    Extra(usize),
 }
 
 macro_rules! flow_keys {
@@ -192,30 +192,30 @@ macro_rules! flow_keys {
     };
     (@keys [$($acc:tt)*] $name:ident : Ip required, $($rest:tt)*) => {
         flow_keys!(@keys [$($acc)*
-            (stringify!($name), KeyType::Ip, |flow| Some(Key::Ip(flow.$name))),
+            (stringify!($name), Kind::Address, |flow| Some(Key::Ip(flow.$name))),
         ] $($rest)*);
     };
     (@keys [$($acc:tt)*] $name:ident : Ip optional, $($rest:tt)*) => {
         flow_keys!(@keys [$($acc)*
-            (stringify!($name), KeyType::Ip, |flow| flow.$name.map(Key::Ip)),
+            (stringify!($name), Kind::Address, |flow| flow.$name.map(Key::Ip)),
         ] $($rest)*);
     };
     (@keys [$($acc:tt)*] $name:ident : $kind:ident optional, $($rest:tt)*) => {
         flow_keys!(@keys [$($acc)*
-            (stringify!($name), KeyType::Number, |flow| {
+            (stringify!($name), Kind::Unsigned, |flow| {
                 flow.$name.map(|value| Key::Number(value.into()))
             }),
         ] $($rest)*);
     };
     (@keys [$($acc:tt)*] $name:ident : $kind:ident required, $($rest:tt)*) => {
         flow_keys!(@keys [$($acc)*
-            (stringify!($name), KeyType::Number, |flow| Some(Key::Number(flow.$name.into()))),
+            (stringify!($name), Kind::Unsigned, |flow| Some(Key::Number(flow.$name.into()))),
         ] $($rest)*);
     };
     (@keys [$($acc:tt)*]) => {
         /// The fields of the flow that can be keys: the addresses and the
         /// numbers.
-        const FLOW_KEYS: &[(&str, KeyType, fn(&CommonFlow) -> Option<Key>)] = &[$($acc)*];
+        const FLOW_KEYS: &[(&str, Kind, fn(&CommonFlow) -> Option<Key>)] = &[$($acc)*];
     };
 }
 for_each_flow_field!(flow_keys);
@@ -223,18 +223,18 @@ for_each_flow_field!(flow_keys);
 impl LookupKey {
     /// The key called `name`: a field of the flow, or one of `extra`.
     fn find(name: &str, extra: &[Field]) -> Result<Self> {
-        let flow = FLOW_KEYS.iter().map(|&(name, key_type, extract)| Self {
+        let flow = FLOW_KEYS.iter().map(|&(name, kind, extract)| Self {
             name: name.into(),
-            key_type,
+            kind,
             source: KeySource::Flow(extract),
         });
-        let extra = extra.iter().enumerate().filter_map(|(index, field)| {
-            Some(Self {
+        let extra = (extra.iter().enumerate())
+            .filter(|(_, field)| Key::accepts(field.kind))
+            .map(|(index, field)| Self {
                 name: field.name.clone(),
-                key_type: KeyType::of(field.kind)?,
-                source: KeySource::Extra(index, field.kind),
-            })
-        });
+                kind: field.kind,
+                source: KeySource::Extra(index),
+            });
         let keys: Vec<Self> = flow.chain(extra).collect();
         let names: Vec<_> = keys.iter().map(|key| key.name.clone()).collect();
         keys.into_iter()
@@ -247,14 +247,14 @@ impl LookupKey {
             })
     }
 
-    pub fn key_type(&self) -> KeyType {
-        self.key_type
+    pub fn kind(&self) -> Kind {
+        self.kind
     }
 
     pub fn extract(&self, flow: &CommonFlow) -> Option<Key> {
         match self.source {
             KeySource::Flow(extract) => extract(flow),
-            KeySource::Extra(index, kind) => Key::of(Scalar::of_extra(flow, index, kind)?),
+            KeySource::Extra(index) => Key::of(Scalar::of_extra(flow, index, self.kind)?),
         }
     }
 }
@@ -272,11 +272,8 @@ pub struct FieldMapping {
     /// The fields that together form the lookup key.
     pub keys: Vec<LookupKey>,
     pub source_column: String,
-    pub output_field: String,
-    /// The kind of the column's values, and so of the field's.
-    pub kind: field::Kind,
-    /// The field's protobuf number, when given one.
-    pub number: Option<u32>,
+    /// The field the column's values go to, which is of their kind.
+    pub output: Field,
 }
 
 #[derive(Debug, Clone)]
@@ -297,12 +294,12 @@ const PARAMETERS: &[&str] = &[
 ];
 
 #[derive(Clone, Copy)]
-enum Kind {
+enum Lookup {
     Prefix,
     Exact,
 }
 
-impl FromStr for Kind {
+impl FromStr for Lookup {
     type Err = Error;
 
     fn from_str(value: &str) -> Result<Self> {
@@ -368,7 +365,7 @@ fn parse_field_mappings(value: &str, extra: &[Field]) -> Result<Vec<FieldMapping
             };
             let (mut kind, mut number) = (None, None);
             for part in parts {
-                let repeated = match (part.parse::<u32>(), part.parse::<field::Kind>()) {
+                let repeated = match (part.parse::<u32>(), part.parse::<Kind>()) {
                     (Ok(value), _) => number.replace(value).is_some(),
                     (_, Ok(value)) => kind.replace(value).is_some(),
                     _ => {
@@ -393,9 +390,11 @@ fn parse_field_mappings(value: &str, extra: &[Field]) -> Result<Vec<FieldMapping
             mappings.push(FieldMapping {
                 keys: keys.clone(),
                 source_column: source_column.to_owned(),
-                output_field: output_field.to_owned(),
-                kind: kind.unwrap_or(field::Kind::Text),
-                number,
+                output: Field {
+                    name: output_field.to_owned(),
+                    kind: kind.unwrap_or(Kind::Text),
+                    number,
+                },
             });
             any = true;
         }
@@ -447,7 +446,7 @@ pub fn parse_enrich_arg(arg: &str, extra: &[Field]) -> Result<EnrichmentConfig> 
             None => Ok(()),
         };
 
-    let kind: Kind = required("type")?.parse()?;
+    let lookup: Lookup = required("type")?.parse()?;
     let origin = match (params.get("source"), params.get("command")) {
         (Some(path), None) => {
             forbid(&["timeout"], "a file source")?;
@@ -490,50 +489,50 @@ pub fn parse_enrich_arg(arg: &str, extra: &[Field]) -> Result<EnrichmentConfig> 
 
     let mappings = parse_field_mappings(required("fields")?, extra)?;
 
-    let key_types: Vec<KeyType> = mappings[0].keys.iter().map(|key| key.key_type()).collect();
-    if mappings.iter().any(|m| {
+    let key_kinds: Vec<Kind> = mappings[0].keys.iter().map(LookupKey::kind).collect();
+    if (mappings.iter()).any(|m| {
         !m.keys
             .iter()
-            .map(|key| key.key_type())
-            .eq(key_types.iter().copied())
+            .map(LookupKey::kind)
+            .eq(key_kinds.iter().copied())
     }) {
         return Err(Error::Config(
             "All lookup groups of one source must use the same key types in the same order".into(),
         ));
     }
 
-    if matches!(kind, Kind::Prefix) && key_types != [KeyType::Ip] {
+    if matches!(lookup, Lookup::Prefix) && key_kinds != [Kind::Address] {
         return Err(Error::Config(
             "prefix_lookup takes a single address field as key".into(),
         ));
     }
 
-    let format = match (format, kind) {
-        (Format::Csv, kind) => {
+    let format = match (format, lookup) {
+        (Format::Csv, lookup) => {
             let key_columns: Vec<String> = required("key_column")?
                 .split('+')
                 .map(|column| column.trim().to_owned())
                 .collect();
-            if key_columns.len() != key_types.len() {
+            if key_columns.len() != key_kinds.len() {
                 return Err(Error::Config(format!(
                     "'key_column' lists {} columns for {} lookup keys",
                     key_columns.len(),
-                    key_types.len()
+                    key_kinds.len()
                 )));
             }
             SourceFormat::Csv {
                 key_columns,
-                lookup: match kind {
-                    Kind::Prefix => CsvLookup::Prefix,
-                    Kind::Exact => CsvLookup::Exact(key_types),
+                lookup: match lookup {
+                    Lookup::Prefix => CsvLookup::Prefix,
+                    Lookup::Exact => CsvLookup::Exact(key_kinds),
                 },
             }
         }
-        (Format::Mmdb, Kind::Prefix) => {
+        (Format::Mmdb, Lookup::Prefix) => {
             forbid(&["key_column"], "MMDB")?;
             SourceFormat::Mmdb
         }
-        (Format::Mmdb, Kind::Exact) => {
+        (Format::Mmdb, Lookup::Exact) => {
             return Err(Error::Config("MMDB supports only prefix_lookup".into()));
         }
     };
@@ -544,17 +543,17 @@ pub fn parse_enrich_arg(arg: &str, extra: &[Field]) -> Result<EnrichmentConfig> 
         .transpose()?
         .unwrap_or_default();
 
-    let mut columns: Vec<(String, field::Kind)> = Vec::new();
+    let mut columns: Vec<(String, Kind)> = Vec::new();
     for mapping in &mappings {
         let column = &mapping.source_column;
         match columns.iter().find(|(name, _)| name == column) {
-            Some((_, kind)) if *kind != mapping.kind => {
+            Some((_, kind)) if *kind != mapping.output.kind => {
                 return Err(Error::Config(format!(
                     "Source column '{column}' is given two types"
                 )));
             }
             Some(_) => {}
-            None => columns.push((column.clone(), mapping.kind)),
+            None => columns.push((column.clone(), mapping.output.kind)),
         }
     }
 
@@ -567,6 +566,14 @@ pub fn parse_enrich_arg(arg: &str, extra: &[Field]) -> Result<EnrichmentConfig> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn field(name: &str, kind: Kind, number: Option<u32>) -> Field {
+        Field {
+            name: name.into(),
+            kind,
+            number,
+        }
+    }
+
     fn names(mapping: &FieldMapping) -> Vec<&str> {
         mapping.keys.iter().map(|key| key.name.as_str()).collect()
     }
@@ -584,7 +591,7 @@ mod tests {
             config.source.format(),
             &SourceFormat::Csv {
                 key_columns: vec!["exporter".into(), "ifindex".into()],
-                lookup: CsvLookup::Exact(vec![KeyType::Ip, KeyType::Number]),
+                lookup: CsvLookup::Exact(vec![Kind::Address, Kind::Unsigned]),
             }
         );
         assert_eq!(names(&config.mappings[0]), ["sampler_address", "in_if"]);
@@ -597,7 +604,7 @@ mod tests {
             let arg = format!("type=prefix_lookup,source=a.csv,key_column=net,fields={fields}");
             parse_enrich_arg(&arg, &[]).map(|config| {
                 let outputs = config.mappings.iter();
-                let outputs = outputs.map(|m| (m.output_field.clone(), m.kind, m.number));
+                let outputs = outputs.map(|m| m.output.clone());
                 (
                     config.source.columns().to_vec(),
                     outputs.collect::<Vec<_>>(),
@@ -611,12 +618,12 @@ mod tests {
         assert_eq!(
             outputs,
             [
-                ("src_asn".to_string(), field::Kind::U64, Some(1001)),
-                ("src_name".to_string(), field::Kind::Text, None),
-                ("src_ok".to_string(), field::Kind::Boolean, Some(1003)),
+                field("src_asn", Kind::Unsigned, Some(1001)),
+                field("src_name", Kind::Text, None),
+                field("src_ok", Kind::Boolean, Some(1003)),
             ]
         );
-        assert_eq!(columns[0], ("asn".to_string(), field::Kind::U64));
+        assert_eq!(columns[0], ("asn".to_string(), Kind::Unsigned));
 
         for invalid in [
             "src_addr@asn:src_asn:number",
@@ -631,15 +638,10 @@ mod tests {
 
     #[test]
     fn an_extra_field_can_be_a_lookup_key() {
-        let field = |name: &str, kind| Field {
-            name: name.into(),
-            kind,
-            number: None,
-        };
         let fields = [
-            field("vrf", field::Kind::U64),
-            field("tunnel", field::Kind::Address),
-            field("label", field::Kind::Octets),
+            field("vrf", Kind::Unsigned, None),
+            field("tunnel", Kind::Address, None),
+            field("label", Kind::Octets, None),
         ];
         let extra = &fields;
         let config = parse_enrich_arg(

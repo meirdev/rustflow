@@ -66,7 +66,7 @@ fn write_added(line: &mut Vec<u8>, key: &[u8], value: Scalar<'_>) -> io::Result<
     match value {
         // JSON has no NaN or infinity.
         Scalar::Float(v) if !v.is_finite() => return Ok(()),
-        Scalar::String(v) => {
+        Scalar::Text(v) => {
             line.extend_from_slice(key);
             serde_json::to_writer(&mut *line, v)?;
         }
@@ -177,11 +177,11 @@ mod tests {
         let schema = Schema::new(
             &[
                 field("name", Kind::Text),
-                field("ratio", Kind::F64),
-                field("missing", Kind::U64),
+                field("ratio", Kind::Float),
+                field("missing", Kind::Unsigned),
                 field("host", Kind::Address),
             ],
-            &[field("asn", Kind::U64), field("site", Kind::Text)],
+            &[field("asn", Kind::Unsigned), field("site", Kind::Text)],
         )
         .unwrap();
         let memory = Memory::default();

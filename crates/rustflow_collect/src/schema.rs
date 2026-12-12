@@ -191,7 +191,7 @@ mod tests {
 
     fn vrf_and_site() -> Schema {
         Schema::new(
-            &[field("vrf", Kind::U64, None)],
+            &[field("vrf", Kind::Unsigned, None)],
             &[field("site", Kind::Text, None)],
         )
         .unwrap()
@@ -241,10 +241,10 @@ mod tests {
     fn numbers_are_the_given_ones_then_the_next_free() {
         let schema = Schema::new(
             &[
-                field("a", Kind::U64, None),
+                field("a", Kind::Unsigned, None),
                 field("b", Kind::Text, Some(1000)),
             ],
-            &[field("c", Kind::F64, None)],
+            &[field("c", Kind::Float, None)],
         )
         .unwrap();
 
@@ -288,7 +288,7 @@ mod tests {
             panic!("two added fields");
         };
         assert_eq!(vrf.value(&flow, &enriched), Some(Scalar::Unsigned(7)));
-        assert_eq!(site.value(&flow, &enriched), Some(Scalar::String("lab")));
+        assert_eq!(site.value(&flow, &enriched), Some(Scalar::Text("lab")));
         assert_eq!(site.value(&flow, &[None]), None);
     }
 }
