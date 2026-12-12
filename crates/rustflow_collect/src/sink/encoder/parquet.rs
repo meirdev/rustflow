@@ -10,7 +10,7 @@ use rustflow_core::common_flow::CommonFlow;
 
 use super::columns::{BATCH_ROWS, Columns};
 use super::{Encoder, Writer};
-use crate::enrich::Enriched;
+use crate::field::Value;
 use crate::schema::Schema;
 
 /// Nearly every value is unique here, so a dictionary only costs time and
@@ -123,8 +123,8 @@ impl Drop for Parquet {
 }
 
 impl Encoder for Parquet {
-    fn encode(&mut self, flow: &CommonFlow, enriched: &Enriched) -> io::Result<()> {
-        self.columns.append(flow, enriched);
+    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()> {
+        self.columns.append(flow, added);
         if self.columns.rows() >= self.batch_rows {
             self.flush_batch()?;
         }

@@ -3,7 +3,7 @@ use std::net::IpAddr;
 use ipnet::IpNet;
 
 use crate::enrich::{Error, Result};
-use crate::field::{Kind, Scalar};
+use crate::field::{Kind, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Key {
@@ -19,10 +19,10 @@ impl Key {
     }
 
     /// A column's value as a key.
-    pub fn of(value: Scalar<'_>) -> Option<Self> {
-        match value {
-            Scalar::Address(address) => Some(Self::Ip(address)),
-            Scalar::Unsigned(number) => Some(Self::Number(number)),
+    pub fn of(value: &Value<'_>) -> Option<Self> {
+        match *value {
+            Value::Address(address) => Some(Self::Ip(address)),
+            Value::Unsigned(number) => Some(Self::Number(number)),
             _ => None,
         }
     }

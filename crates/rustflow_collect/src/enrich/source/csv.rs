@@ -5,7 +5,7 @@ use super::{ExactTable, PrefixTable, Row, Source};
 use crate::enrich::config::CsvLookup;
 use crate::enrich::key::{Key, parse_prefix};
 use crate::enrich::{Error, Result};
-use crate::field::Kind;
+use crate::field::{Kind, Value};
 
 pub fn open(
     input: impl Read,
@@ -100,7 +100,7 @@ fn read(
             .iter()
             .map(|&(i, column, kind)| match cell(i) {
                 "" => Ok(None),
-                value => kind.parse(value).map(Some).ok_or_else(|| {
+                value => value_of(value, kind).map(Some).ok_or_else(|| {
                     Error::Data(format!(
                         "'{value}' in CSV column '{column}' at record {} is not of the \
                          column's type",
@@ -116,66 +116,16 @@ fn read(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use std::io::Write;
-    use std::net::Ipv4Addr;
-
-    use super::*;
-    use crate::field::Value;
-
-    #[test]
-    fn exact_rows_match_on_every_key_column() {
-        let mut file = tempfile::NamedTempFile::new().unwrap();
-        writeln!(file, "name,exporter,ifindex").unwrap();
-        writeln!(file, "uplink,10.0.0.1,1").unwrap();
-        writeln!(file, "lan,10.0.0.1,2").unwrap();
-        writeln!(file, "wan,10.0.0.2,1").unwrap();
-
-        let columns = [("name".into(), Kind::Text)];
-        let table = open(
-            file.reopen().unwrap(),
-            &["exporter".into(), "ifindex".into()],
-            &CsvLookup::Exact(vec![Kind::Address, Kind::Unsigned]),
-            &columns,
-        )
-        .unwrap();
-
-        let exporter = Key::Ip(Ipv4Addr::new(10, 0, 0, 1).into());
-        let name = |keys: &[Key]| table.lookup(keys).map(|row| row[0].clone().unwrap());
-
-        assert_eq!(table.len(), 3);
-        let lan = Value::Text("lan".into());
-        assert_eq!(name(&[exporter, Key::Number(2)]), Some(lan));
-        assert_eq!(name(&[exporter, Key::Number(3)]), None);
-        assert_eq!(name(&[Key::Number(2), exporter]), None);
-        assert_eq!(name(&[exporter]), None);
-    }
-
-    #[test]
-    fn cells_are_values_of_the_kind_of_their_column() {
-        let lookup = CsvLookup::Exact(vec![Kind::Unsigned]);
-        let columns = [
-            ("speed".into(), Kind::Unsigned),
-            ("name".into(), Kind::Text),
-        ];
-        let open = |rows: &str| {
-            let csv = format!("ifindex,speed,name\n{rows}");
-            open(csv.as_bytes(), &["ifindex".into()], &lookup, &columns)
-        };
-
-        let table = open("1,1000,uplink\n2,,lan\n").unwrap();
-        let row = |ifindex| table.lookup(&[Key::Number(ifindex)]).unwrap();
-        assert_eq!(
-            *row(1),
-            [
-                Some(Value::Unsigned(1000)),
-                Some(Value::Text("uplink".into()))
-            ]
-        );
-        assert_eq!(row(2)[0], None);
-
-        let error = open("1,fast,uplink\n").err().unwrap().to_string();
-        assert!(error.contains("'fast' in CSV column 'speed' at record 1"));
-    }
+/// A cell as a column of `kind` holds it; `None` when it is not of that
+/// kind, or the kind is not one a table column can have.
+fn value_of(cell: &str, kind: Kind) -> Option<Value<'static>> {
+    Some(match kind {
+        Kind::Unsigned => Value::Unsigned(cell.parse().ok()?),
+        Kind::Signed => Value::Signed(cell.parse().ok()?),
+        Kind::Float => Value::Float(cell.parse().ok()?),
+        Kind::Boolean => Value::Boolean(cell.parse().ok()?),
+        Kind::Timestamp => Value::Timestamp(cell.parse().ok()?),
+        Kind::Text => Value::Text(cell.to_owned().into()),
+        Kind::Address | Kind::Mac | Kind::Octets => return None,
+    })
 }

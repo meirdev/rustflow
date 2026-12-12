@@ -5,7 +5,7 @@ use rustflow_core::common_flow::CommonFlow;
 
 use super::columns::{BATCH_ROWS, Columns};
 use super::{Encoder, Writer};
-use crate::enrich::Enriched;
+use crate::field::Value;
 use crate::schema::Schema;
 
 /// Apache Arrow IPC streaming format. A record batch goes out on every
@@ -59,8 +59,8 @@ impl Drop for ArrowIpc {
 }
 
 impl Encoder for ArrowIpc {
-    fn encode(&mut self, flow: &CommonFlow, enriched: &Enriched) -> io::Result<()> {
-        self.columns.append(flow, enriched);
+    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()> {
+        self.columns.append(flow, added);
 
         if self.columns.rows() >= BATCH_ROWS {
             self.write_batch()?;

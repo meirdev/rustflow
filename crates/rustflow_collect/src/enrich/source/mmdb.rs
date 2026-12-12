@@ -1,12 +1,12 @@
 use std::path::Path;
 
 use maxminddb::{PathElement, Reader};
-use serde_json::Value;
+use serde_json::Value as Json;
 
-use super::{Row, Source};
+use super::Source;
 use crate::enrich::Result;
 use crate::enrich::key::Key;
-use crate::field::{self, Kind};
+use crate::field::{Kind, Value};
 
 pub struct MmdbSource {
     reader: Reader<Vec<u8>>,
@@ -38,27 +38,25 @@ impl MmdbSource {
 }
 
 impl Source for MmdbSource {
-    fn lookup(&self, key: &[Key]) -> Option<Row> {
+    fn lookup<'a>(&'a self, key: &[Key], fields: &[(usize, usize)], out: &mut [Option<Value<'a>>]) {
         let [Key::Ip(ip)] = key else {
-            return None;
+            return;
         };
-
-        let result = self.reader.lookup(*ip).ok()?;
+        let Ok(result) = self.reader.lookup(*ip) else {
+            return;
+        };
         if !result.has_data() {
-            return None;
+            return;
         }
 
-        let values: Row = self
-            .columns
-            .iter()
-            .map(|(path, kind)| {
-                let path: Vec<_> = path.iter().map(|k| PathElement::Key(k)).collect();
-                let value = result.decode_path::<Value>(&path).ok().flatten()?;
-                value_of(value, *kind)
-            })
-            .collect();
-
-        values.iter().any(Option::is_some).then_some(values)
+        for &(column, output) in fields {
+            let (path, kind) = &self.columns[column];
+            let path: Vec<_> = path.iter().map(|k| PathElement::Key(k)).collect();
+            let value = result.decode_path::<Json>(&path).ok().flatten();
+            if let Some(value) = value.and_then(|value| value_of(value, *kind)) {
+                out[output] = Some(value);
+            }
+        }
     }
 
     fn len(&self) -> usize {
@@ -68,17 +66,17 @@ impl Source for MmdbSource {
 
 /// A database value as a column of `kind` holds it; `None` when it is not
 /// of that kind. Any value has a text form.
-fn value_of(value: Value, kind: Kind) -> Option<field::Value> {
+fn value_of(value: Json, kind: Kind) -> Option<Value<'static>> {
     Some(match (kind, value) {
-        (Kind::Unsigned, value) => field::Value::Unsigned(value.as_u64()?),
-        (Kind::Signed, value) => field::Value::Signed(value.as_i64()?),
-        (Kind::Timestamp, value) => field::Value::Timestamp(value.as_i64()?),
-        (Kind::Float, value) => field::Value::Float(value.as_f64()?),
-        (Kind::Boolean, value) => field::Value::Boolean(value.as_bool()?),
-        (Kind::Text, Value::Null) => return None,
-        (Kind::Text, Value::String(text)) if text.is_empty() => return None,
-        (Kind::Text, Value::String(text)) => field::Value::Text(text.into()),
-        (Kind::Text, value) => field::Value::Text(value.to_string().into()),
+        (Kind::Unsigned, value) => Value::Unsigned(value.as_u64()?),
+        (Kind::Signed, value) => Value::Signed(value.as_i64()?),
+        (Kind::Timestamp, value) => Value::Timestamp(value.as_i64()?),
+        (Kind::Float, value) => Value::Float(value.as_f64()?),
+        (Kind::Boolean, value) => Value::Boolean(value.as_bool()?),
+        (Kind::Text, Json::Null) => return None,
+        (Kind::Text, Json::String(text)) if text.is_empty() => return None,
+        (Kind::Text, Json::String(text)) => Value::Text(text.into()),
+        (Kind::Text, value) => Value::Text(value.to_string().into()),
         // Not the kinds a table column can have.
         _ => return None,
     })

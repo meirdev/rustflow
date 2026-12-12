@@ -268,12 +268,15 @@ pub fn run(cli: CollectArgs) -> Result<()> {
         .iter()
         .map(|arg| arg.resolve(&registry))
         .collect::<Result<Vec<_>>>()?;
-    let fields: Vec<_> = extra_fields
+    let mut fields: Vec<_> = extra_fields
         .iter()
         .map(|extra| extra.field.clone())
         .collect();
+    let extra_kinds: Vec<_> = fields.iter().map(|field| field.kind).collect();
     let enrichment = load_enrichment(&cli.enrich, &fields, &metrics)?;
-    let mut schema = Schema::new(&fields, enrichment.output_fields())?;
+    // The order of a flow's added values: see `encoder_loop`.
+    fields.extend_from_slice(enrichment.output_fields());
+    let mut schema = Schema::new(&fields)?;
     if !cli.fields.is_empty() {
         schema = schema.select(&cli.fields)?;
     }
@@ -301,7 +304,7 @@ pub fn run(cli: CollectArgs) -> Result<()> {
     }
 
     let sink = sink::build(&sink_config, schema, &metrics.output)?;
-    let output = Pipeline::spawn(sink, enrichment, metrics.output.clone());
+    let output = Pipeline::spawn(sink, extra_kinds, enrichment, metrics.output.clone());
     let decoding = Decoding {
         format: cli.format,
         registry,

@@ -9,9 +9,6 @@ use crate::enrich::table::metrics::TableMetrics;
 use crate::enrich::{Error, Key, Result, Source};
 use crate::field::{Field, Value};
 
-/// The values looked up for one flow, one for each output field.
-pub type Enriched = Vec<Option<Value>>;
-
 struct Lookup {
     table: Table,
     groups: Vec<Group>,
@@ -98,20 +95,22 @@ pub struct Snapshot<'a> {
 }
 
 impl Snapshot<'_> {
-    pub fn enrich(&self, flow: &CommonFlow, out: &mut Enriched) {
+    /// Sets `out` to what the tables hold for `flow`, a value for each
+    /// output field; `extra` are the values of the flow's extra fields.
+    pub fn enrich<'a>(
+        &'a self,
+        flow: &CommonFlow,
+        extra: &[Option<Value<'_>>],
+        out: &mut [Option<Value<'a>>],
+    ) {
         out.fill(None);
         for (lookup, source) in self.engine.lookups.iter().zip(&self.sources) {
             for group in &lookup.groups {
                 // Every key field must be present for the group to match.
                 let keys: Option<ArrayVec<Key, MAX_KEYS>> =
-                    group.keys.iter().map(|key| key.extract(flow)).collect();
-                let Some(row) = keys.and_then(|keys| source.lookup(&keys)) else {
-                    continue;
-                };
-                for &(column, output) in &group.fields {
-                    if let Some(value) = &row[column] {
-                        out[output] = Some(value.clone());
-                    }
+                    (group.keys.iter().map(|key| key.extract(flow, extra))).collect();
+                if let Some(keys) = keys {
+                    source.lookup(&keys, &group.fields, out);
                 }
             }
         }

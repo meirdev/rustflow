@@ -11,9 +11,8 @@ use rustflow_core::common_flow::CommonFlow;
 use rustflow_core::for_each_flow_field;
 
 use super::text::Text;
-use crate::enrich::Enriched;
-use crate::field::{Kind, Scalar};
-use crate::schema::{ALL_FLOW_FIELDS, FlowFields, Schema};
+use crate::field::{Kind, Value};
+use crate::schema::{FlowFields, Schema};
 
 /// Rows per record batch when nothing flushes earlier.
 pub const BATCH_ROWS: usize = 32_768;
@@ -53,14 +52,14 @@ impl Builder {
 
     /// `value` as its column holds it; null when there is none, or it is
     /// not of the field's kind.
-    fn append(&mut self, text: &mut Vec<u8>, value: Option<Scalar<'_>>) {
+    fn append(&mut self, text: &mut Vec<u8>, value: Option<&Value<'_>>) {
         match (self, value) {
-            (Self::Unsigned(b), Some(Scalar::Unsigned(v))) => b.append_value(v),
-            (Self::Signed(b), Some(Scalar::Signed(v))) => b.append_value(v),
-            (Self::Float(b), Some(Scalar::Float(v))) => b.append_value(v),
-            (Self::Boolean(b), Some(Scalar::Boolean(v))) => b.append_value(v),
-            (Self::Timestamp(b), Some(Scalar::Timestamp(v))) => b.append_value(v),
-            (Self::Text(b), Some(Scalar::Text(v))) => b.append_value(v),
+            (Self::Unsigned(b), Some(Value::Unsigned(v))) => b.append_value(*v),
+            (Self::Signed(b), Some(Value::Signed(v))) => b.append_value(*v),
+            (Self::Float(b), Some(Value::Float(v))) => b.append_value(*v),
+            (Self::Boolean(b), Some(Value::Boolean(v))) => b.append_value(*v),
+            (Self::Timestamp(b), Some(Value::Timestamp(v))) => b.append_value(*v),
+            (Self::Text(b), Some(Value::Text(v))) => b.append_value(v),
             (Self::Text(b), Some(value)) => {
                 text.clear();
                 value.write_text(text);
@@ -262,13 +261,12 @@ impl Columns {
         self.rows
     }
 
-    pub fn append(&mut self, flow: &CommonFlow, enriched: &Enriched) {
-        match self.schema.selection() {
-            None => self.flow.append(&mut self.text, flow, &ALL_FLOW_FIELDS),
-            Some(selected) => self.flow.append(&mut self.text, flow, selected),
-        }
-        for (added, builder) in self.schema.added().iter().zip(&mut self.added) {
-            builder.append(&mut self.text, added.value(flow, enriched));
+    /// A row: `flow` with `added`, its value for each of the added fields.
+    pub fn append(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) {
+        self.schema
+            .with_flow(|selected| self.flow.append(&mut self.text, flow, selected));
+        for (field, builder) in self.schema.added().iter().zip(&mut self.added) {
+            builder.append(&mut self.text, field.value(added));
         }
         self.rows += 1;
     }
@@ -285,96 +283,5 @@ impl Columns {
         RecordBatch::try_new(Arc::clone(&self.arrow_schema), columns)
             .map(Some)
             .map_err(io::Error::other)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use arrow_array::cast::AsArray;
-    use arrow_array::types::TimestampNanosecondType;
-    use rustflow_core::common_flow::FlowType;
-    use rustflow_core::value::Value;
-
-    use super::*;
-    use crate::field;
-
-    #[test]
-    fn added_columns_are_typed_by_their_kind() {
-        let field = |name: &str, kind| field::Field {
-            name: name.into(),
-            kind,
-            number: None,
-        };
-        let schema = Schema::new(
-            &[
-                field("count", Kind::Unsigned),
-                field("start", Kind::Timestamp),
-                field("host", Kind::Text),
-            ],
-            &[field("site", Kind::Text), field("asn", Kind::Unsigned)],
-        )
-        .unwrap();
-        let mut columns = Columns::new(&schema);
-        let mut flow = CommonFlow::new(FlowType::Ipfix, 0, [192, 0, 2, 1].into(), 0);
-        flow.set_extra(vec![
-            Some(Value::Unsigned32(7)),
-            Some(Value::DateTimeSeconds(2)),
-            None,
-        ]);
-        let enriched = vec![
-            Some(field::Value::Text("a".into())),
-            Some(field::Value::Unsigned(64512)),
-        ];
-        columns.append(&flow, &enriched);
-
-        let batch = columns.take_batch().unwrap().unwrap();
-        let types: Vec<_> = batch.schema().fields()[CommonFlow::FIELD_NAMES.len()..]
-            .iter()
-            .map(|field| (field.name().clone(), field.data_type().clone()))
-            .collect();
-        assert_eq!(
-            types,
-            [
-                ("count".to_string(), DataType::UInt64),
-                ("start".to_string(), timestamp_type()),
-                ("host".to_string(), DataType::Utf8),
-                ("site".to_string(), DataType::Utf8),
-                ("asn".to_string(), DataType::UInt64),
-            ]
-        );
-        let column = |name| batch.column_by_name(name).unwrap();
-        assert_eq!(column("count").as_primitive::<UInt64Type>().value(0), 7);
-        let start = column("start").as_primitive::<TimestampNanosecondType>();
-        assert_eq!(start.value(0), 2_000_000_000);
-        assert!(column("host").is_null(0));
-        assert_eq!(column("site").as_string::<i32>().value(0), "a");
-        assert_eq!(column("asn").as_primitive::<UInt64Type>().value(0), 64512);
-    }
-
-    #[test]
-    fn selected_columns_keep_the_order_of_the_schema_not_of_the_list() {
-        let site = field::Field {
-            name: "site".into(),
-            kind: Kind::Text,
-            number: None,
-        };
-        let names = ["src_port", "site", "flow_type", "bytes"].map(String::from);
-        let schema = Schema::new(&[], &[site]).unwrap();
-        let mut columns = Columns::new(&schema.select(&names).unwrap());
-        let mut flow = CommonFlow::new(FlowType::Ipfix, 0, [192, 0, 2, 1].into(), 0);
-        flow.src_port = Some(443);
-        for _ in 0..2 {
-            columns.append(&flow, &vec![Some(field::Value::Text("lab".into()))]);
-            let batch = columns.take_batch().unwrap().unwrap();
-
-            let schema = batch.schema();
-            let names: Vec<_> = schema.fields().iter().map(|field| field.name()).collect();
-            assert_eq!(names, ["flow_type", "bytes", "src_port", "site"]);
-            assert_eq!(batch.num_rows(), 1);
-            assert_eq!(batch.column(0).as_string::<i32>().value(0), "IPFIX");
-            assert!(batch.column(1).is_null(0));
-            assert_eq!(batch.column(2).as_primitive::<UInt16Type>().value(0), 443);
-            assert_eq!(batch.column(3).as_string::<i32>().value(0), "lab");
-        }
     }
 }

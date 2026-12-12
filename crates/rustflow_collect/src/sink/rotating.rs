@@ -9,7 +9,7 @@ use super::encoder::Encoder;
 use super::expire::Expirer;
 use super::hook::{FileHook, Job};
 use super::metrics::{CountingWriter, OutputMetrics};
-use crate::enrich::Enriched;
+use crate::field::Value;
 use crate::schema::Schema;
 
 /// A [`Destination`] plus the encoder for its current window.
@@ -121,8 +121,8 @@ impl RotatingSink {
         Ok(self.current.as_mut().expect("opened above"))
     }
 
-    pub fn write(&mut self, flow: &CommonFlow, enriched: &Enriched) -> io::Result<()> {
-        self.window()?.encoder.encode(flow, enriched)
+    pub fn write(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()> {
+        self.window()?.encoder.encode(flow, added)
     }
 
     pub fn write_raw(&mut self, lines: &[u8]) -> io::Result<()> {

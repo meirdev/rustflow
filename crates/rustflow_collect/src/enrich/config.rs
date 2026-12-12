@@ -7,7 +7,7 @@ use rustflow_core::common_flow::CommonFlow;
 use rustflow_core::for_each_flow_field;
 
 use crate::enrich::{Error, Key, ReloadPolicy, Result};
-use crate::field::{Field, Kind, Scalar};
+use crate::field::{Field, Kind, Value};
 
 /// The most lookup keys one group may combine.
 pub const MAX_KEYS: usize = 4;
@@ -173,7 +173,7 @@ pub struct LookupKey {
 #[derive(Debug, Clone, Copy)]
 enum KeySource {
     Flow(fn(&CommonFlow) -> Option<Key>),
-    /// A value of `CommonFlow::extra`, by its position.
+    /// An extra field, by its position.
     Extra(usize),
 }
 
@@ -251,10 +251,11 @@ impl LookupKey {
         self.kind
     }
 
-    pub fn extract(&self, flow: &CommonFlow) -> Option<Key> {
+    /// The key of `flow`, whose extra fields have the values `extra`.
+    pub fn extract(&self, flow: &CommonFlow, extra: &[Option<Value<'_>>]) -> Option<Key> {
         match self.source {
             KeySource::Flow(extract) => extract(flow),
-            KeySource::Extra(index) => Key::of(Scalar::of_extra(flow, index, self.kind)?),
+            KeySource::Extra(index) => Key::of(extra.get(index)?.as_ref()?),
         }
     }
 }
@@ -331,6 +332,19 @@ impl FromStr for Format {
     }
 }
 
+/// The kind a source column is given by `name`.
+fn column_kind(name: &str) -> Option<Kind> {
+    Some(match name {
+        "string" => Kind::Text,
+        "unsigned" => Kind::Unsigned,
+        "signed" => Kind::Signed,
+        "float" => Kind::Float,
+        "boolean" => Kind::Boolean,
+        "timestamp" => Kind::Timestamp,
+        _ => return None,
+    })
+}
+
 fn parse_field_mappings(value: &str, extra: &[Field]) -> Result<Vec<FieldMapping>> {
     let mut mappings = Vec::new();
 
@@ -365,9 +379,9 @@ fn parse_field_mappings(value: &str, extra: &[Field]) -> Result<Vec<FieldMapping
             };
             let (mut kind, mut number) = (None, None);
             for part in parts {
-                let repeated = match (part.parse::<u32>(), part.parse::<Kind>()) {
+                let repeated = match (part.parse::<u32>(), column_kind(part)) {
                     (Ok(value), _) => number.replace(value).is_some(),
-                    (_, Ok(value)) => kind.replace(value).is_some(),
+                    (_, Some(value)) => kind.replace(value).is_some(),
                     _ => {
                         return Err(Error::Config(format!(
                             "'{part}' in '{spec}' is neither a field number nor a type: \
@@ -652,16 +666,18 @@ mod tests {
         .unwrap();
         assert_eq!(names(&config.mappings[0]), ["sampler_address", "vrf"]);
 
-        let mut flow = CommonFlow::new(
+        let flow = CommonFlow::new(
             rustflow_core::common_flow::FlowType::Ipfix,
             0,
             [192, 0, 2, 1].into(),
             0,
         );
         let key = &config.mappings[0].keys[1];
-        assert_eq!(key.extract(&flow), None);
-        flow.set_extra(vec![Some(rustflow_core::value::Value::Unsigned32(7))]);
-        assert_eq!(key.extract(&flow), Some(Key::Number(7)));
+        assert_eq!(key.extract(&flow, &[None]), None);
+        assert_eq!(
+            key.extract(&flow, &[Some(Value::Unsigned(7))]),
+            Some(Key::Number(7))
+        );
 
         let prefix = "type=prefix_lookup,source=a.csv,key_column=net,fields=";
         assert!(parse_enrich_arg(&format!("{prefix}tunnel@name:n"), extra).is_ok());

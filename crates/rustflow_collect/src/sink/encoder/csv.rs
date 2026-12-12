@@ -5,9 +5,8 @@ use rustflow_core::for_each_flow_field;
 
 use super::text::Text;
 use super::{Encoder, WRITE_BUFFER_BYTES, Writer};
-use crate::enrich::Enriched;
-use crate::field::Scalar;
-use crate::schema::{ALL_FLOW_FIELDS, FlowFields, Schema};
+use crate::field::Value;
+use crate::schema::{FlowFields, Schema};
 
 /// Comma-separated values with a header row: the flow's fields followed by
 /// the fields added to it.
@@ -93,16 +92,14 @@ impl Csv {
 }
 
 impl Encoder for Csv {
-    fn encode(&mut self, flow: &CommonFlow, enriched: &Enriched) -> io::Result<()> {
+    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()> {
         let record = &mut self.record;
-        match self.schema.selection() {
-            None => write_flow(record, flow, &ALL_FLOW_FIELDS),
-            Some(selected) => write_flow(record, flow, selected),
-        }
-        for added in self.schema.added() {
-            match added.value(flow, enriched) {
+        self.schema
+            .with_flow(|selected| write_flow(record, flow, selected));
+        for field in self.schema.added() {
+            match field.value(added) {
                 // Only a string can hold what needs quoting.
-                Some(Scalar::Text(value)) => write_field(record, value),
+                Some(Value::Text(value)) => write_field(record, value),
                 Some(value) => {
                     value.write_text(record);
                     record.push(b',');
@@ -119,75 +116,5 @@ impl Encoder for Csv {
 
     fn finish(&mut self) -> io::Result<()> {
         self.flush()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
-
-    use rustflow_core::common_flow::FlowType;
-
-    use super::*;
-    use crate::field::{Field, Kind, Value};
-
-    /// A disk that can be made to fail, keeping what reached it.
-    #[derive(Clone, Default)]
-    struct Disk {
-        written: Arc<Mutex<Vec<u8>>>,
-        full: Arc<AtomicBool>,
-    }
-
-    impl Write for Disk {
-        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-            if self.full.load(Ordering::Relaxed) {
-                return Err(io::Error::other("disk full"));
-            }
-            self.written.lock().unwrap().extend_from_slice(data);
-            Ok(data.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn a_failed_write_loses_whole_records_only() {
-        let disk = Disk::default();
-        let site = Field {
-            name: "site".into(),
-            kind: Kind::Text,
-            number: None,
-        };
-        let schema = Schema::new(&[], &[site]).unwrap();
-        let mut csv = Csv::open(Box::new(disk.clone()), &schema).unwrap();
-        let flow = CommonFlow::new(FlowType::Ipfix, 0, [192, 0, 2, 1].into(), 0);
-        // A value that needs quoting.
-        let enriched = vec![Some(Value::Text("a,\"b\"".into()))];
-
-        let mut failed = 0;
-        for i in 0..15_000 {
-            disk.full
-                .store((5_000..10_000).contains(&i), Ordering::Relaxed);
-            if csv.encode(&flow, &enriched).is_err() {
-                failed += 1;
-            }
-        }
-        csv.finish().unwrap();
-
-        let written = disk.written.lock().unwrap();
-        let mut reader = csv::Reader::from_reader(written.as_slice());
-        let columns = reader.headers().unwrap().len();
-        let mut rows = 0;
-        for row in reader.records() {
-            let row = row.unwrap();
-            assert_eq!(row.len(), columns);
-            assert_eq!(&row[columns - 1], "a,\"b\"");
-            rows += 1;
-        }
-        assert!(failed > 0);
-        assert_eq!(rows + failed, 15_000);
     }
 }

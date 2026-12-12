@@ -5,7 +5,7 @@ pub mod source;
 pub mod table;
 
 pub use config::{SourceConfig, parse_enrich_arg};
-pub use engine::{Enriched, EnrichmentEngine};
+pub use engine::EnrichmentEngine;
 pub use key::Key;
 pub use source::Source;
 pub use table::ReloadPolicy;

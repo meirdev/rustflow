@@ -17,7 +17,7 @@ use rustflow_core::common_flow::CommonFlow;
 
 pub use self::csv::Csv;
 pub use self::parquet::Parquet;
-use crate::enrich::Enriched;
+use crate::field::Value;
 
 /// Records are not flushed individually; this bounds how often the
 /// encoder calls into the kernel.
@@ -29,7 +29,8 @@ pub type Writer = Box<dyn Write + Send>;
 /// rotation, or threads. Every encoder's `open` writes its header right
 /// away, so a rotated file is well-formed even when empty.
 pub trait Encoder: Send {
-    fn encode(&mut self, flow: &CommonFlow, enriched: &Enriched) -> io::Result<()>;
+    /// Writes `flow` with `added`, its value for each of the added fields.
+    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()>;
 
     /// Records the ingest thread already serialized as JSON lines
     /// (`--format raw`); only NDJSON and discard take them.

@@ -3,7 +3,7 @@ use std::io;
 use rustflow_core::common_flow::CommonFlow;
 
 use super::{Encoder, Writer};
-use crate::enrich::Enriched;
+use crate::field::Value;
 use crate::schema::Schema;
 
 /// Writes nothing; the load-testing baseline.
@@ -16,7 +16,7 @@ impl Discard {
 }
 
 impl Encoder for Discard {
-    fn encode(&mut self, _: &CommonFlow, _: &Enriched) -> io::Result<()> {
+    fn encode(&mut self, _: &CommonFlow, _: &[Option<Value<'_>>]) -> io::Result<()> {
         Ok(())
     }
 

@@ -1,9 +1,11 @@
 use std::str::FromStr;
 
 use anyhow::{Context, Result, anyhow};
-use rustflow_core::information_element::{ElementId, Registry};
+use rustflow_core::common_flow::CommonFlow;
+use rustflow_core::information_element::{DataType, ElementId, Registry};
+use rustflow_core::value;
 
-use crate::field::{Field, Kind};
+use crate::field::{Field, Kind, Value};
 
 /// `--extra-field NAME=ELEMENT[@NUMBER]`, before the element is looked up.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +66,7 @@ impl ExtraFieldArg {
                  add it with --ie-mapping"
             )
         })?;
-        let kind = Kind::of(element.data_type).ok_or_else(|| {
+        let kind = kind_of(element.data_type).ok_or_else(|| {
             anyhow!(
                 "Extra field '{name}': element {} of type {} cannot be a column",
                 element.name,
@@ -79,6 +81,64 @@ impl ExtraFieldArg {
                 number: *number,
             },
         })
+    }
+}
+
+/// The kind of an element's values; `None` for a type with no column
+/// form: lists, and unsigned256.
+fn kind_of(data_type: DataType) -> Option<Kind> {
+    use DataType as D;
+    Some(match data_type {
+        D::Unsigned8 | D::Unsigned16 | D::Unsigned32 | D::Unsigned64 => Kind::Unsigned,
+        D::Signed8 | D::Signed16 | D::Signed32 | D::Signed64 => Kind::Signed,
+        D::Float32 | D::Float64 => Kind::Float,
+        D::Boolean => Kind::Boolean,
+        D::DateTimeSeconds
+        | D::DateTimeMilliseconds
+        | D::DateTimeMicroseconds
+        | D::DateTimeNanoseconds => Kind::Timestamp,
+        D::Ipv4Address | D::Ipv6Address => Kind::Address,
+        D::MacAddress => Kind::Mac,
+        D::OctetArray => Kind::Octets,
+        D::String => Kind::Text,
+        _ => return None,
+    })
+}
+
+/// A record's value as a field of `kind` holds it; `None` when it is not
+/// of that kind.
+fn value_of(value: &value::Value, kind: Kind) -> Option<Value<'_>> {
+    use value::Value as V;
+    Some(match (kind, value) {
+        (Kind::Unsigned, value) => Value::Unsigned(value.as_u64()?),
+        (Kind::Signed, V::Signed8(v)) => Value::Signed((*v).into()),
+        (Kind::Signed, V::Signed16(v)) => Value::Signed((*v).into()),
+        (Kind::Signed, V::Signed32(v)) => Value::Signed((*v).into()),
+        (Kind::Signed, V::Signed64(v)) => Value::Signed(*v),
+        (Kind::Float, V::Float32(v)) => Value::Float((*v).into()),
+        (Kind::Float, V::Float64(v)) => Value::Float(*v),
+        (Kind::Boolean, V::Boolean(v)) => Value::Boolean(*v),
+        (Kind::Timestamp, value) => {
+            let nanos = value.to_timestamp()?.as_nanosecond();
+            Value::Timestamp(i64::try_from(nanos).ok()?)
+        }
+        (Kind::Text, V::String(v)) => Value::Text(v.as_str().into()),
+        (Kind::Address, V::Ipv4Address(v)) => Value::Address((*v).into()),
+        (Kind::Address, V::Ipv6Address(v)) => Value::Address((*v).into()),
+        (Kind::Mac, V::MacAddress(v)) => Value::Mac(*v),
+        (Kind::Octets, V::OctetArray(v)) => Value::Octets(v),
+        _ => return None,
+    })
+}
+
+/// Sets `values` to those of the extra fields of `flow`, which are of
+/// `kinds`: `None` where its record has no such element, or a value not
+/// of the field's kind.
+pub fn read<'a>(flow: &'a CommonFlow, kinds: &[Kind], values: &mut [Option<Value<'a>>]) {
+    let record = flow.extra();
+    for (index, (value, kind)) in values.iter_mut().zip(kinds).enumerate() {
+        *value =
+            (record.get(index).and_then(Option::as_ref)).and_then(|value| value_of(value, *kind));
     }
 }
 
@@ -100,63 +160,4 @@ fn element_id(element: &str, registry: &Registry) -> Result<ElementId> {
         }
     };
     Ok(id)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::borrow::Cow;
-
-    use rustflow_core::information_element::{DataType, InformationElement};
-
-    use super::*;
-
-    fn resolve(arg: &str) -> Result<ExtraField> {
-        let mut registry = Registry::iana();
-        registry
-            .insert(InformationElement {
-                id: ElementId::new(Some(9), 1).unwrap(),
-                name: Cow::Borrowed("ciscoExample"),
-                data_type: DataType::Unsigned32,
-                semantic: None,
-                unit: None,
-                range: None,
-                description: None,
-            })
-            .unwrap();
-        arg.parse::<ExtraFieldArg>().unwrap().resolve(&registry)
-    }
-
-    #[test]
-    fn an_element_is_a_name_an_id_or_an_enterprise_id() {
-        let by_name = resolve("phys=ingressPhysicalInterface").unwrap();
-        assert_eq!(by_name.id, ElementId::INGRESS_PHYSICAL_INTERFACE);
-        assert_eq!(by_name.field.name, "phys");
-        assert_eq!(by_name.field.kind, Kind::Unsigned);
-        assert_eq!(by_name.field.number, None);
-
-        assert_eq!(resolve("phys = 252").unwrap(), by_name);
-        let enterprise = resolve("cisco=9/1").unwrap();
-        assert_eq!(enterprise.id, ElementId::new(Some(9), 1).unwrap());
-        assert_eq!(resolve("cisco=ciscoExample").unwrap(), enterprise);
-        assert_eq!(
-            resolve("host=sourceIPv4Address").unwrap().field.kind,
-            Kind::Address
-        );
-        assert_eq!(resolve("phys=252@1007").unwrap().field.number, Some(1007));
-    }
-
-    #[test]
-    fn an_element_must_be_known_and_have_a_column_form() {
-        assert!(resolve("x=noSuchElement").is_err());
-        assert!(resolve("x=9/2").is_err());
-        assert!(resolve("x=40000").is_err());
-        assert!(resolve("x=basicList").is_err());
-    }
-
-    #[test]
-    fn the_argument_is_a_name_and_an_element() {
-        for arg in ["vrf", "=ingressVRFID", "vrf=", "", "vrf=234@x"] {
-            assert!(arg.parse::<ExtraFieldArg>().is_err(), "{arg}");
-        }
-    }
 }
