@@ -42,7 +42,12 @@ class Fixture:
 
 
 FIXTURES = [
-    Fixture(path.parent.name, path.stem, path.with_suffix(".pcap"), json.loads(path.read_text()))
+    Fixture(
+        path.parent.name,
+        path.stem,
+        path.with_suffix(".pcap"),
+        json.loads(path.read_text()),
+    )
     for path in sorted(CASES_DIR.glob("*/*.json"))
 ]
 
@@ -118,8 +123,12 @@ def params():
 
 @pytest.mark.parametrize("fixture", list(params()))
 def test_rustflow_reads_what_the_specification_says(rustflow_bin, fixture):
-    problems = differences(fixture.document["expected"], collected(rustflow_bin, fixture, "raw"))
-    problems += differences(fixture.document["flows"], collected(rustflow_bin, fixture, "common"), "flows")
+    problems = differences(
+        fixture.document["expected"], collected(rustflow_bin, fixture, "raw")
+    )
+    problems += differences(
+        fixture.document["flows"], collected(rustflow_bin, fixture, "common"), "flows"
+    )
     assert not problems, "\n".join(problems)
 
 
@@ -128,7 +137,9 @@ def test_rustflow_reads_what_the_specification_says(rustflow_bin, fixture):
 def test_wireshark_reads_the_capture_the_same_way(fixture):
     problems = []
     if expected := fixture.document.get("tshark", {}):
-        problems += differences(expected, tshark_fields(fixture.pcap, list(expected)), "tshark")
+        problems += differences(
+            expected, tshark_fields(fixture.pcap, list(expected)), "tshark"
+        )
     if fixture.document.get("clean", True) and (found := tshark_problems(fixture.pcap)):
         problems.append(f"tshark finds malformed frames:\n{found}")
     assert not problems, "\n".join(problems)

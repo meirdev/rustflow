@@ -117,9 +117,7 @@ def common(collect, pcap_dir, tmp_path):
 
 @pytest.mark.parametrize("serialization", SERIALIZATIONS)
 @pytest.mark.parametrize("name", PCAPS)
-def test_fields_writes_only_the_listed_columns(
-    common, tmp_path, name, serialization
-):
+def test_fields_writes_only_the_listed_columns(common, tmp_path, name, serialization):
     full = common(name, serialization)
     selected = common(name, serialization, "--fields", ",".join(SELECTED))
 
@@ -208,9 +206,7 @@ def test_extra_fields_are_columns_after_the_flow_fields(common):
     ]
 
 
-def test_extra_fields_have_protobuf_numbers_from_1000(
-    rustflow_bin, pcap_dir, tmp_path
-):
+def test_extra_fields_have_protobuf_numbers_from_1000(rustflow_bin, pcap_dir, tmp_path):
     result = subprocess.run(
         [
             rustflow_bin, "collect",
@@ -295,7 +291,10 @@ def test_a_protocol_without_elements_leaves_extra_fields_empty(common, name):
     "args,message",
     [
         (["--format", "common", "--fields", "bytes,nope"], "Unknown field 'nope'"),
-        (["--format", "common", "--fields", "bytes,bytes"], "Field 'bytes' is selected twice"),
+        (
+            ["--format", "common", "--fields", "bytes,bytes"],
+            "Field 'bytes' is selected twice",
+        ),
         (
             ["--format", "common", "--extra-field", "x=noSuchElement"],
             "unknown element 'noSuchElement'",
@@ -309,7 +308,14 @@ def test_a_protocol_without_elements_leaves_extra_fields_empty(common, name):
             "already the name of a field",
         ),
         (
-            ["--format", "common", "--extra-field", "a=ipVersion", "--extra-field", "a=60"],
+            [
+                "--format",
+                "common",
+                "--extra-field",
+                "a=ipVersion",
+                "--extra-field",
+                "a=60",
+            ],
             "already the name of a field",
         ),
         (
@@ -348,7 +354,7 @@ def test_bad_fields_stop_the_collector(rustflow_bin, pcap_dir, tmp_path, args, m
             "--output", output,
             *args,
         ],
-        capture_output=True, timeout=30,
+        capture_output=True, check=False, timeout=30,
     )  # fmt: skip
     assert result.returncode != 0
     assert message in result.stderr.decode()

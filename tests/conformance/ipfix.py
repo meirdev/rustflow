@@ -3,12 +3,12 @@ and RFC 5610 (type information)."""
 
 import dataclasses
 import struct
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import netflow_v5
 import netflow_v9
 from values import F32, F64, HEX, IP, MAC, STR, S, U, record
-from wire import Case, Datagram, Pair, case, u16, u32, u8
+from wire import Case, Datagram, Pair, case, u8, u16, u32
 
 VARIABLE = 65535
 # The private enterprise number reserved for documentation (RFC 5612).
@@ -109,7 +109,14 @@ def spec_text(spec: Spec) -> dict:
 
 
 # List semantics (RFC 6313 section 4.4), by the name IANA's registry gives.
-SEMANTICS = {0: "noneOf", 1: "exactlyOneOf", 2: "oneOrMoreOf", 3: "allOf", 4: "ordered", 0xFF: "undefined"}
+SEMANTICS = {
+    0: "noneOf",
+    1: "exactlyOneOf",
+    2: "oneOrMoreOf",
+    3: "allOf",
+    4: "ordered",
+    0xFF: "undefined",
+}
 
 
 def semantic_text(semantic: int):
@@ -120,10 +127,16 @@ def semantic_text(semantic: int):
 def listed(semantic: int, spec: Spec, values: list) -> dict:
     """A basicList as printed: its semantic, its field specifier and its
     values (RFC 6313 section 4.5.1)."""
-    return {"semantic": semantic_text(semantic), "field": spec_text(spec), "values": values}
+    return {
+        "semantic": semantic_text(semantic),
+        "field": spec_text(spec),
+        "values": values,
+    }
 
 
-def group(template_id: int, records: list | None = None, data: bytes | None = None) -> dict:
+def group(
+    template_id: int, records: list | None = None, data: bytes | None = None
+) -> dict:
     """Records of a template as a list prints them, or for a template the
     collector does not have, the octets (RFC 6313 sections 4.5.2 and
     4.5.3)."""
@@ -132,7 +145,12 @@ def group(template_id: int, records: list | None = None, data: bytes | None = No
     return {"template_id": template_id, "records": records}
 
 
-def sub_listed(semantic: int, template_id: int, records: list | None = None, data: bytes | None = None) -> dict:
+def sub_listed(
+    semantic: int,
+    template_id: int,
+    records: list | None = None,
+    data: bytes | None = None,
+) -> dict:
     """A subTemplateList as printed: its semantic and its records."""
     return {"semantic": semantic_text(semantic), **group(template_id, records, data)}
 
@@ -181,7 +199,9 @@ def options_withdrawal(template_id: int) -> Pair:
 
 def options_templates(*records: Pair, padding: bytes = b"") -> Pair:
     wire = a_set(3, b"".join(r.wire for r in records), padding)
-    return Pair(wire, {"type": "options_templates", "templates": [r.text for r in records]})
+    return Pair(
+        wire, {"type": "options_templates", "templates": [r.text for r in records]}
+    )
 
 
 def data(
@@ -194,11 +214,17 @@ def data(
     """Section 3.4.3: a Data Set of a template the collector has."""
     records = [record(keys, row) for row in rows]
     wire = a_set(template_id, b"".join(r.wire for r in records), padding)
-    text = {"type": kind, "template_id": template_id, "records": [r.text for r in records]}
+    text = {
+        "type": kind,
+        "template_id": template_id,
+        "records": [r.text for r in records],
+    }
     return Pair(wire, text)
 
 
-def options_data(template_id: int, keys: list[str], rows: list[list[Pair]], padding: bytes = b"") -> Pair:
+def options_data(
+    template_id: int, keys: list[str], rows: list[list[Pair]], padding: bytes = b""
+) -> Pair:
     """A Data Set of options records."""
     return data(template_id, keys, rows, padding, kind="options_data")
 
@@ -254,8 +280,6 @@ def raw(payload: bytes) -> tuple[Datagram, None]:
     return Datagram(payload, dst_port=4739), None
 
 
-
-
 V4 = [(8, 4), (12, 4), (2, 4), (1, 4)]
 
 
@@ -276,7 +300,13 @@ def appendix_a() -> list[Case]:
     a42 = [(41, 2), (42, 4, PEN)]
     a43_scope = [(123, 4, PEN)]
     flows = [
-        [IP("192.0.2.12"), IP("192.0.2.254"), IP("192.0.2.1"), U(5009, 4), U(5344385, 4)],
+        [
+            IP("192.0.2.12"),
+            IP("192.0.2.254"),
+            IP("192.0.2.1"),
+            U(5009, 4),
+            U(5344385, 4),
+        ],
         [IP("192.0.2.27"), IP("192.0.2.23"), IP("192.0.2.2"), U(748, 4), U(388934, 4)],
         [IP("192.0.2.56"), IP("192.0.2.65"), IP("192.0.2.3"), U(5, 4), U(6534, 4)],
     ]
@@ -298,28 +328,97 @@ def appendix_a() -> list[Case]:
                     [
                         templates(template(256, a21)),
                         data(256, names(a21), flows),
-                        options_templates(options_template(258, a41_scope, a41), padding=b"\0\0"),
-                        options_data(258, names(a41_scope + a41), [[U(1, 4), U(345, 2), U(10201, 2)], [U(2, 4), U(690, 2), U(20402, 2)]]),
+                        options_templates(
+                            options_template(258, a41_scope, a41), padding=b"\0\0"
+                        ),
+                        options_data(
+                            258,
+                            names(a41_scope + a41),
+                            [
+                                [U(1, 4), U(345, 2), U(10201, 2)],
+                                [U(2, 4), U(690, 2), U(20402, 2)],
+                            ],
+                        ),
                     ]
                 ),
                 message(
                     [
                         templates(template(257, a22)),
-                        options_templates(options_template(259, a41_scope, a42), padding=b"\0\0"),
-                        options_templates(options_template(260, a43_scope, a41), padding=b"\0\0"),
-                        options_data(260, names(a43_scope + a41), [[HEX("00000001"), U(345, 2), U(10201, 2)], [HEX("00000002"), U(690, 2), U(20402, 2)]]),
-                        data(257, names(a22), [[IP("192.0.2.12"), IP("192.0.2.254"), HEX("0000002a"), U(5009, 4), U(5344385, 4)]]),
-                        options_data(259, names(a41_scope + a42), [[U(1, 4), U(345, 2), HEX("000027d9")]], padding=b"\0\0"),
+                        options_templates(
+                            options_template(259, a41_scope, a42), padding=b"\0\0"
+                        ),
+                        options_templates(
+                            options_template(260, a43_scope, a41), padding=b"\0\0"
+                        ),
+                        options_data(
+                            260,
+                            names(a43_scope + a41),
+                            [
+                                [HEX("00000001"), U(345, 2), U(10201, 2)],
+                                [HEX("00000002"), U(690, 2), U(20402, 2)],
+                            ],
+                        ),
+                        data(
+                            257,
+                            names(a22),
+                            [
+                                [
+                                    IP("192.0.2.12"),
+                                    IP("192.0.2.254"),
+                                    HEX("0000002a"),
+                                    U(5009, 4),
+                                    U(5344385, 4),
+                                ]
+                            ],
+                        ),
+                        options_data(
+                            259,
+                            names(a41_scope + a42),
+                            [[U(1, 4), U(345, 2), HEX("000027d9")]],
+                            padding=b"\0\0",
+                        ),
                     ],
                     sequence_number=5,
                 ),
             ],
             tshark={
                 "cflow.len": ["152", "164"],
-                "cflow.flowset_id": ["2", "256", "3", "258", "2", "3", "3", "260", "257", "259"],
-                "cflow.flowset_length": ["28", "64", "24", "20", "32", "28", "28", "20", "24", "16"],
-                "cflow.srcaddr": ["192.0.2.12", "192.0.2.27", "192.0.2.56", "192.0.2.12"],
-                "cflow.dstaddr": ["192.0.2.254", "192.0.2.23", "192.0.2.65", "192.0.2.254"],
+                "cflow.flowset_id": [
+                    "2",
+                    "256",
+                    "3",
+                    "258",
+                    "2",
+                    "3",
+                    "3",
+                    "260",
+                    "257",
+                    "259",
+                ],
+                "cflow.flowset_length": [
+                    "28",
+                    "64",
+                    "24",
+                    "20",
+                    "32",
+                    "28",
+                    "28",
+                    "20",
+                    "24",
+                    "16",
+                ],
+                "cflow.srcaddr": [
+                    "192.0.2.12",
+                    "192.0.2.27",
+                    "192.0.2.56",
+                    "192.0.2.12",
+                ],
+                "cflow.dstaddr": [
+                    "192.0.2.254",
+                    "192.0.2.23",
+                    "192.0.2.65",
+                    "192.0.2.254",
+                ],
                 "cflow.nexthop": ["192.0.2.1", "192.0.2.2", "192.0.2.3"],
                 "cflow.packets": ["5009", "748", "5", "5009"],
                 "cflow.octets": ["5344385", "388934", "6534", "5344385"],
@@ -334,13 +433,20 @@ def appendix_a() -> list[Case]:
                 message(
                     [
                         templates(template(256, [(83, VARIABLE)])),
-                        data(256, [name((83,))], [[short(STR("abcde"))], [long(STR("x" * 1000))]]),
+                        data(
+                            256,
+                            [name((83,))],
+                            [[short(STR("abcde"))], [long(STR("x" * 1000))]],
+                        ),
                     ]
                 )
             ],
             # Wireshark reports the 255 that announces the long form as a
             # short length too.
-            tshark={"cflow.string_len_short": ["5", "255"], "cflow.string_len_long": ["1000"]},
+            tshark={
+                "cflow.string_len_short": ["5", "255"],
+                "cflow.string_len_long": ["1000"],
+            },
         ),
     ]
 
@@ -358,13 +464,27 @@ def section_3() -> list[Case]:
             "that is a header alone (Length 16).",
             [
                 message(
-                    [templates(template(256, V4)), data(256, names(V4), [v4_row("192.0.2.1", "198.51.100.1", 1, 100)])],
+                    [
+                        templates(template(256, V4)),
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.1", "198.51.100.1", 1, 100)],
+                        ),
+                    ],
                     export_time=0x0102_0304,
                     sequence_number=0x0506_0708,
                     domain=0x090A_0B0C,
                 ),
                 message(
-                    [templates(template(256, V4)), data(256, names(V4), [v4_row("192.0.2.2", "198.51.100.2", 2, 200)])],
+                    [
+                        templates(template(256, V4)),
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.2", "198.51.100.2", 2, 200)],
+                        ),
+                    ],
                     export_time=0xFFFF_FFFF,
                     sequence_number=0xFFFF_FFFF,
                     domain=0xFFFF_FFFF,
@@ -382,7 +502,14 @@ def section_3() -> list[Case]:
 
     # An enterprise-specific element shares nothing with the IANA element
     # of the same number: (PEN, 8) is not sourceIPv4Address.
-    specs = [(8, 4), (8, 4, PEN), (1, 2, 0xFFFF_FFFF), (32767, 2, 1), (32767, 1), (12, 4)]
+    specs = [
+        (8, 4),
+        (8, 4, PEN),
+        (1, 2, 0xFFFF_FFFF),
+        (32767, 2, 1),
+        (32767, 1),
+        (12, 4),
+    ]
     out.append(
         case(
             "s3_2_field_specifier",
@@ -403,8 +530,22 @@ def section_3() -> list[Case]:
                             256,
                             names(specs),
                             [
-                                [IP("192.0.2.1"), HEX("c6336401"), HEX("beef"), HEX("0102"), HEX("7f"), IP("198.51.100.1")],
-                                [IP("192.0.2.2"), HEX("00000000"), HEX("0000"), HEX("ffff"), HEX("00"), IP("198.51.100.2")],
+                                [
+                                    IP("192.0.2.1"),
+                                    HEX("c6336401"),
+                                    HEX("beef"),
+                                    HEX("0102"),
+                                    HEX("7f"),
+                                    IP("198.51.100.1"),
+                                ],
+                                [
+                                    IP("192.0.2.2"),
+                                    HEX("00000000"),
+                                    HEX("0000"),
+                                    HEX("ffff"),
+                                    HEX("00"),
+                                    IP("198.51.100.2"),
+                                ],
                             ],
                             padding=b"\0\0",
                         ),
@@ -435,35 +576,91 @@ def section_3() -> list[Case]:
             [
                 message(
                     [
-                        templates(template(256, five), template(257, seven), template(258, nine)),
-                        options_templates(options_template(259, [(141, 4)], [(41, 2), (42, 2)]), padding=b"\0\0"),
+                        templates(
+                            template(256, five),
+                            template(257, seven),
+                            template(258, nine),
+                        ),
+                        options_templates(
+                            options_template(259, [(141, 4)], [(41, 2), (42, 2)]),
+                            padding=b"\0\0",
+                        ),
                     ]
                 ),
                 message(
                     [
-                        data(256, names(five), [[IP("192.0.2.1"), U(6, 1)]], padding=b"\0\0\0"),
-                        data(256, names(five), [[IP("192.0.2.2"), U(17, 1)], [IP("192.0.2.3"), U(1, 1)]], padding=b"\0\0"),
-                        data(256, names(five), [[IP(f"192.0.2.{i}"), U(i, 1)] for i in (4, 5, 6)], padding=b"\0"),
-                        data(257, names(seven), [[IP("198.51.100.1"), U(443, 2), U(184, 1)]], padding=b"\0"),
-                        data(258, names(nine), [[U(2**40, 8), U(47, 1)]], padding=b"\0" * 7),
-                        options_data(259, ["lineCardId", name((41,)), name((42,))], [[U(1, 4), U(345, 2), U(10201, 2)]]),
+                        data(
+                            256,
+                            names(five),
+                            [[IP("192.0.2.1"), U(6, 1)]],
+                            padding=b"\0\0\0",
+                        ),
+                        data(
+                            256,
+                            names(five),
+                            [[IP("192.0.2.2"), U(17, 1)], [IP("192.0.2.3"), U(1, 1)]],
+                            padding=b"\0\0",
+                        ),
+                        data(
+                            256,
+                            names(five),
+                            [[IP(f"192.0.2.{i}"), U(i, 1)] for i in (4, 5, 6)],
+                            padding=b"\0",
+                        ),
+                        data(
+                            257,
+                            names(seven),
+                            [[IP("198.51.100.1"), U(443, 2), U(184, 1)]],
+                            padding=b"\0",
+                        ),
+                        data(
+                            258,
+                            names(nine),
+                            [[U(2**40, 8), U(47, 1)]],
+                            padding=b"\0" * 7,
+                        ),
+                        options_data(
+                            259,
+                            ["lineCardId", name((41,)), name((42,))],
+                            [[U(1, 4), U(345, 2), U(10201, 2)]],
+                        ),
                     ],
                     sequence_number=0,
                 ),
                 message(
-                    [data(256, names(five), [[IP("192.0.2.7"), U(7, 1)], [IP("192.0.2.8"), U(8, 1)]], padding=b"\xaa\xbb")],
+                    [
+                        data(
+                            256,
+                            names(five),
+                            [[IP("192.0.2.7"), U(7, 1)], [IP("192.0.2.8"), U(8, 1)]],
+                            padding=b"\xaa\xbb",
+                        )
+                    ],
                     sequence_number=9,
                 ),
             ],
             tshark={
-                "cflow.flowset_length": ["44", "24", "12", "16", "20", "12", "20", "12", "16"],
+                "cflow.flowset_length": [
+                    "44",
+                    "24",
+                    "12",
+                    "16",
+                    "20",
+                    "12",
+                    "20",
+                    "12",
+                    "16",
+                ],
                 "cflow.srcaddr": [f"192.0.2.{i}" for i in range(1, 9)],
                 "cflow.dstaddr": ["198.51.100.1"],
             },
         )
     )
 
-    reserved = [Pair(a_set(i, bytes([i]) * 8), {"type": "unknown", "set_id": i}) for i in (0, 1, 4, 255)]
+    reserved = [
+        Pair(a_set(i, bytes([i]) * 8), {"type": "unknown", "set_id": i})
+        for i in (0, 1, 4, 255)
+    ]
     out.append(
         case(
             "s3_3_2_set_ids",
@@ -479,10 +676,16 @@ def section_3() -> list[Case]:
                         templates(template(256, V4)),
                         reserved[1],
                         reserved[2],
-                        data(256, names(V4), [v4_row("192.0.2.1", "198.51.100.1", 1, 100)]),
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.1", "198.51.100.1", 1, 100)],
+                        ),
                         reserved[3],
                         options_templates(options_template(257, [(141, 4)], [(41, 4)])),
-                        options_data(257, ["lineCardId", name((41,))], [[U(3, 4), U(33, 4)]]),
+                        options_data(
+                            257, ["lineCardId", name((41,))], [[U(3, 4), U(33, 4)]]
+                        ),
                     ]
                 )
             ],
@@ -506,12 +709,28 @@ def section_3() -> list[Case]:
                     [
                         templates(template(256, V4), template(65535, one)),
                         templates(template(257, twice)),
-                        data(65535, names(one), [[U(6, 1)], [U(17, 1)], [U(1, 1)], [U(58, 1)]]),
-                        data(256, names(V4), [v4_row("192.0.2.1", "198.51.100.1", 1, 100)]),
+                        data(
+                            65535,
+                            names(one),
+                            [[U(6, 1)], [U(17, 1)], [U(1, 1)], [U(58, 1)]],
+                        ),
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.1", "198.51.100.1", 1, 100)],
+                        ),
                         data(
                             257,
                             names(twice),
-                            [[U(1001, 2), IP("192.0.2.1"), U(1002, 2), IP("192.0.2.2"), IP("192.0.2.3")]],
+                            [
+                                [
+                                    U(1001, 2),
+                                    IP("192.0.2.1"),
+                                    U(1002, 2),
+                                    IP("192.0.2.2"),
+                                    IP("192.0.2.3"),
+                                ]
+                            ],
                         ),
                     ]
                 )
@@ -546,14 +765,39 @@ def section_3() -> list[Case]:
                 ),
                 message(
                     [
-                        options_data(300, ["lineCardId", "ingressInterface", name((41,)), name((42,))], [[U(1, 4), U(7, 4), U(10, 4), U(20, 4)], [U(2, 4), U(8, 4), U(30, 4), U(40, 4)]]),
-                        options_data(301, ["templateId", "observationDomainId"], [[U(256, 2), U(0, 4)]], padding=b"\0\0"),
-                        options_data(302, [name((7, 2, PEN)), "interfaceName"], [[HEX("0001"), STR("eth0")]], padding=b"\0\0"),
+                        options_data(
+                            300,
+                            [
+                                "lineCardId",
+                                "ingressInterface",
+                                name((41,)),
+                                name((42,)),
+                            ],
+                            [
+                                [U(1, 4), U(7, 4), U(10, 4), U(20, 4)],
+                                [U(2, 4), U(8, 4), U(30, 4), U(40, 4)],
+                            ],
+                        ),
+                        options_data(
+                            301,
+                            ["templateId", "observationDomainId"],
+                            [[U(256, 2), U(0, 4)]],
+                            padding=b"\0\0",
+                        ),
+                        options_data(
+                            302,
+                            [name((7, 2, PEN)), "interfaceName"],
+                            [[HEX("0001"), STR("eth0")]],
+                            padding=b"\0\0",
+                        ),
                     ]
                 ),
             ],
             # The fourth is the templateId element of template 301's record.
-            tshark={"cflow.template_id": ["300", "301", "302", "256"], "cflow.if_name": ["eth0"]},
+            tshark={
+                "cflow.template_id": ["300", "301", "302", "256"],
+                "cflow.if_name": ["eth0"],
+            },
         )
     )
 
@@ -567,14 +811,56 @@ def section_3() -> list[Case]:
             "records, Data Sets of three templates in one message, and two "
             "Data Sets of one template side by side.",
             [
-                message([templates(template(256, V4), template(257, v6)), options_templates(options_template(258, [(141, 4)], [(41, 2), (42, 2)]), padding=b"\0\0")]),
                 message(
                     [
-                        data(256, names(V4), [v4_row(f"192.0.2.{i}", f"198.51.100.{i}", i, i * 1000) for i in range(1, 21)]),
-                        data(257, names(v6), [[IP("2001:db8:1::1"), IP("2001:db8:2::2"), U(2**40 + 1, 8)], [IP("2001:db8:1::3"), IP("2001:db8:2::4"), U(2**64 - 1, 8)]]),
-                        options_data(258, ["lineCardId", name((41,)), name((42,))], [[U(1, 4), U(345, 2), U(10201, 2)]]),
-                        data(256, names(V4), [v4_row("192.0.2.21", "198.51.100.21", 21, 21000)]),
-                        data(256, names(V4), [v4_row("192.0.2.22", "198.51.100.22", 22, 22000)]),
+                        templates(template(256, V4), template(257, v6)),
+                        options_templates(
+                            options_template(258, [(141, 4)], [(41, 2), (42, 2)]),
+                            padding=b"\0\0",
+                        ),
+                    ]
+                ),
+                message(
+                    [
+                        data(
+                            256,
+                            names(V4),
+                            [
+                                v4_row(f"192.0.2.{i}", f"198.51.100.{i}", i, i * 1000)
+                                for i in range(1, 21)
+                            ],
+                        ),
+                        data(
+                            257,
+                            names(v6),
+                            [
+                                [
+                                    IP("2001:db8:1::1"),
+                                    IP("2001:db8:2::2"),
+                                    U(2**40 + 1, 8),
+                                ],
+                                [
+                                    IP("2001:db8:1::3"),
+                                    IP("2001:db8:2::4"),
+                                    U(2**64 - 1, 8),
+                                ],
+                            ],
+                        ),
+                        options_data(
+                            258,
+                            ["lineCardId", name((41,)), name((42,))],
+                            [[U(1, 4), U(345, 2), U(10201, 2)]],
+                        ),
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.21", "198.51.100.21", 21, 21000)],
+                        ),
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.22", "198.51.100.22", 22, 22000)],
+                        ),
                     ]
                 ),
             ],
@@ -582,7 +868,8 @@ def section_3() -> list[Case]:
                 "cflow.srcaddr": [f"192.0.2.{i}" for i in range(1, 23)],
                 "cflow.packets": [str(i) for i in range(1, 23)],
                 "cflow.srcaddrv6": ["2001:db8:1::1", "2001:db8:1::3"],
-                "cflow.octets": [str(i * 1000) for i in range(1, 21)] + [str(2**40 + 1), str(2**64 - 1), "21000", "22000"],
+                "cflow.octets": [str(i * 1000) for i in range(1, 21)]
+                + [str(2**40 + 1), str(2**64 - 1), "21000", "22000"],
             },
         )
     )
@@ -591,9 +878,15 @@ def section_3() -> list[Case]:
 
 
 def section_4_and_5() -> list[Case]:
-    statistics = options_template(256, [(149, 4), (143, 4)], [(41, 8), (42, 8), (40, 8)])
-    reliability = options_template(257, [(149, 4), (143, 4)], [(164, 8), (165, 8), (322, 4), (322, 4)])
-    exporting = options_template(258, [(130, 4)], [(166, 8), (167, 8), (168, 8), (323, 8), (323, 8)])
+    statistics = options_template(
+        256, [(149, 4), (143, 4)], [(41, 8), (42, 8), (40, 8)]
+    )
+    reliability = options_template(
+        257, [(149, 4), (143, 4)], [(164, 8), (165, 8), (322, 4), (322, 4)]
+    )
+    exporting = options_template(
+        258, [(130, 4)], [(166, 8), (167, 8), (168, 8), (323, 8), (323, 8)]
+    )
     flow_keys = options_template(259, [(145, 2)], [(173, 8)])
     delta = [(8, 4), (158, 4), (159, 4), (150, 4), (151, 4)]
     return [
@@ -607,22 +900,77 @@ def section_4_and_5() -> list[Case]:
             "hold the same timestamp element twice, for the first and the "
             "last time; both values are reported, in template order.",
             [
-                message([options_templates(statistics, reliability, exporting, flow_keys)]),
+                message(
+                    [options_templates(statistics, reliability, exporting, flow_keys)]
+                ),
                 message(
                     [
-                        options_data(256, ["observationDomainId", "meteringProcessId", name((41,)), name((42,)), name((40,))], [[U(0, 4), U(7, 4), U(1234, 8), U(567890, 8), U(2**33, 8)]]),
+                        options_data(
+                            256,
+                            [
+                                "observationDomainId",
+                                "meteringProcessId",
+                                name((41,)),
+                                name((42,)),
+                                name((40,)),
+                            ],
+                            [[U(0, 4), U(7, 4), U(1234, 8), U(567890, 8), U(2**33, 8)]],
+                        ),
                         options_data(
                             257,
-                            ["observationDomainId", "meteringProcessId", name((164,)), name((165,)), name((322,)), name((322,))],
-                            [[U(0, 4), U(7, 4), U(12, 8), U(3456, 8), Pair(u32(1_700_000_000), "2023-11-14T22:13:20"), Pair(u32(1_700_000_060), "2023-11-14T22:14:20")]],
+                            [
+                                "observationDomainId",
+                                "meteringProcessId",
+                                name((164,)),
+                                name((165,)),
+                                name((322,)),
+                                name((322,)),
+                            ],
+                            [
+                                [
+                                    U(0, 4),
+                                    U(7, 4),
+                                    U(12, 8),
+                                    U(3456, 8),
+                                    Pair(u32(1_700_000_000), "2023-11-14T22:13:20"),
+                                    Pair(u32(1_700_000_060), "2023-11-14T22:14:20"),
+                                ]
+                            ],
                         ),
                         options_data(
                             258,
-                            ["exporterIPv4Address", name((166,)), name((167,)), name((168,)), name((323,)), name((323,))],
-                            [[IP("192.0.2.1"), U(3, 8), U(40, 8), U(5000, 8), Pair((1_700_000_000_250).to_bytes(8, "big"), "2023-11-14T22:13:20.250"), Pair((1_700_000_001_750).to_bytes(8, "big"), "2023-11-14T22:13:21.750")]],
+                            [
+                                "exporterIPv4Address",
+                                name((166,)),
+                                name((167,)),
+                                name((168,)),
+                                name((323,)),
+                                name((323,)),
+                            ],
+                            [
+                                [
+                                    IP("192.0.2.1"),
+                                    U(3, 8),
+                                    U(40, 8),
+                                    U(5000, 8),
+                                    Pair(
+                                        (1_700_000_000_250).to_bytes(8, "big"),
+                                        "2023-11-14T22:13:20.250",
+                                    ),
+                                    Pair(
+                                        (1_700_000_001_750).to_bytes(8, "big"),
+                                        "2023-11-14T22:13:21.750",
+                                    ),
+                                ]
+                            ],
                         ),
                         # Fields 0, 1 and 3 of template 256 are flow keys.
-                        options_data(259, ["templateId", name((173,))], [[U(256, 2), U(0b1011, 8)]], padding=b"\0\0"),
+                        options_data(
+                            259,
+                            ["templateId", name((173,))],
+                            [[U(256, 2), U(0b1011, 8)]],
+                            padding=b"\0\0",
+                        ),
                     ]
                 ),
             ],
@@ -647,14 +995,44 @@ def section_4_and_5() -> list[Case]:
                             256,
                             names(delta),
                             [
-                                [IP("192.0.2.1"), U(5_000_000, 4), U(1, 4), Pair(u32(1_699_999_995), "2023-11-14T22:13:15"), Pair(u32(1_700_000_000), "2023-11-14T22:13:20")],
-                                [IP("192.0.2.2"), U(2**32 - 1, 4), U(0, 4), Pair(u32(0), "1970-01-01T00:00:00"), Pair(u32(2**32 - 1), "2106-02-07T06:28:15")],
+                                [
+                                    IP("192.0.2.1"),
+                                    U(5_000_000, 4),
+                                    U(1, 4),
+                                    Pair(u32(1_699_999_995), "2023-11-14T22:13:15"),
+                                    Pair(u32(1_700_000_000), "2023-11-14T22:13:20"),
+                                ],
+                                [
+                                    IP("192.0.2.2"),
+                                    U(2**32 - 1, 4),
+                                    U(0, 4),
+                                    Pair(u32(0), "1970-01-01T00:00:00"),
+                                    Pair(u32(2**32 - 1), "2106-02-07T06:28:15"),
+                                ],
                             ],
                         ),
                     ],
                     export_time=1_700_000_000,
                 ),
-                message([data(256, names(delta), [[IP("192.0.2.3"), U(0, 4), U(0, 4), Pair(u32(951_782_400), "2000-02-29T00:00:00"), Pair(u32(951_868_799), "2000-02-29T23:59:59")]])], export_time=2**32 - 1, sequence_number=2),
+                message(
+                    [
+                        data(
+                            256,
+                            names(delta),
+                            [
+                                [
+                                    IP("192.0.2.3"),
+                                    U(0, 4),
+                                    U(0, 4),
+                                    Pair(u32(951_782_400), "2000-02-29T00:00:00"),
+                                    Pair(u32(951_868_799), "2000-02-29T23:59:59"),
+                                ]
+                            ],
+                        )
+                    ],
+                    export_time=2**32 - 1,
+                    sequence_number=2,
+                ),
             ],
             tshark={"cflow.srcaddr": ["192.0.2.1", "192.0.2.2", "192.0.2.3"]},
         ),
@@ -665,14 +1043,37 @@ def section_6() -> list[Case]:
     out = []
 
     typed = [
-        (4, 1), (7, 2), (10, 4), (1, 8), (434, 4), (56, 6), (8, 4), (27, 16),
-        (311, 8), (276, 1), (82, 4), (90, 8), (150, 4), (152, 8), (154, 8), (156, 8),
+        (4, 1),
+        (7, 2),
+        (10, 4),
+        (1, 8),
+        (434, 4),
+        (56, 6),
+        (8, 4),
+        (27, 16),
+        (311, 8),
+        (276, 1),
+        (82, 4),
+        (90, 8),
+        (150, 4),
+        (152, 8),
+        (154, 8),
+        (156, 8),
     ]
     rows = [
         [
-            U(6, 1), U(443, 2), U(70000, 4), U(2**40 + 5, 8), S(-5, 4),
-            MAC("02:00:00:00:00:aa"), IP("192.0.2.1"), IP("2001:db8::1"), F64(0.5),
-            Pair(b"\x01", True), STR("eth0"), HEX("0000fde800000064"),
+            U(6, 1),
+            U(443, 2),
+            U(70000, 4),
+            U(2**40 + 5, 8),
+            S(-5, 4),
+            MAC("02:00:00:00:00:aa"),
+            IP("192.0.2.1"),
+            IP("2001:db8::1"),
+            F64(0.5),
+            Pair(b"\x01", True),
+            STR("eth0"),
+            HEX("0000fde800000064"),
             Pair(u32(1_700_000_000), "2023-11-14T22:13:20"),
             # RFC 7373 section 4.8's example.
             Pair((1_352_140_261_135).to_bytes(8, "big"), "2012-11-05T18:31:01.135"),
@@ -680,10 +1081,18 @@ def section_6() -> list[Case]:
             ntp(1_700_000_000, 0x4000_0000, "2023-11-14T22:13:20.250000000"),
         ],
         [
-            U(255, 1), U(65535, 2), U(2**32 - 1, 4), U(2**64 - 1, 8), S(-(2**31), 4),
-            MAC("ff:ff:ff:ff:ff:ff"), IP("255.255.255.255"),
-            IP("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"), F64(-2.5),
-            Pair(b"\x02", False), STR("lo00"), HEX("ffffffffffffffff"),
+            U(255, 1),
+            U(65535, 2),
+            U(2**32 - 1, 4),
+            U(2**64 - 1, 8),
+            S(-(2**31), 4),
+            MAC("ff:ff:ff:ff:ff:ff"),
+            IP("255.255.255.255"),
+            IP("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
+            F64(-2.5),
+            Pair(b"\x02", False),
+            STR("lo00"),
+            HEX("ffffffffffffffff"),
             Pair(u32(0), "1970-01-01T00:00:00"),
             Pair((0).to_bytes(8, "big"), "1970-01-01T00:00:00.000"),
             # The bottom 11 bits of a microsecond fraction are ignored.
@@ -691,9 +1100,18 @@ def section_6() -> list[Case]:
             ntp(1_700_000_000, 0, "2023-11-14T22:13:20.000000000"),
         ],
         [
-            U(0, 1), U(0, 2), U(0, 4), U(0, 8), S(2**31 - 1, 4),
-            MAC("00:00:00:00:00:00"), IP("0.0.0.0"), IP("::"), F64(0.0),
-            Pair(b"\x01", True), STR("éab"), HEX("0000000000000000"),
+            U(0, 1),
+            U(0, 2),
+            U(0, 4),
+            U(0, 8),
+            S(2**31 - 1, 4),
+            MAC("00:00:00:00:00:00"),
+            IP("0.0.0.0"),
+            IP("::"),
+            F64(0.0),
+            Pair(b"\x01", True),
+            STR("éab"),
+            HEX("0000000000000000"),
             Pair(u32(951_782_400), "2000-02-29T00:00:00"),
             Pair((951_782_400_999).to_bytes(8, "big"), "2000-02-29T00:00:00.999"),
             ntp(951_782_400, 0xC000_0000, "2000-02-29T00:00:00.750000"),
@@ -717,9 +1135,17 @@ def section_6() -> list[Case]:
                 "cflow.protocol": ["6", "255", "0"],
                 "cflow.srcport": ["443", "65535", "0"],
                 "cflow.octets": [str(2**40 + 5), str(2**64 - 1), "0"],
-                "cflow.srcmac": ["02:00:00:00:00:aa", "ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00"],
+                "cflow.srcmac": [
+                    "02:00:00:00:00:aa",
+                    "ff:ff:ff:ff:ff:ff",
+                    "00:00:00:00:00:00",
+                ],
                 "cflow.srcaddr": ["192.0.2.1", "255.255.255.255", "0.0.0.0"],
-                "cflow.srcaddrv6": ["2001:db8::1", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "::"],
+                "cflow.srcaddrv6": [
+                    "2001:db8::1",
+                    "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+                    "::",
+                ],
                 "cflow.sampling_probability": ["0.5", "-2.5", "0"],
             },
         )
@@ -744,22 +1170,54 @@ def section_6() -> list[Case]:
                             256,
                             names(text),
                             [
-                                [U(1, 4), HEX(b"ab\x80c"), short(HEX(b"\xc0\xaf")), U(11, 4)],
-                                [U(2, 4), STR("eth1"), short(STR("café → 東京")), U(12, 4)],
-                                [U(3, 4), STR("eth2"), short(HEX(b"abc\xe6\x9d")), U(13, 4)],
+                                [
+                                    U(1, 4),
+                                    HEX(b"ab\x80c"),
+                                    short(HEX(b"\xc0\xaf")),
+                                    U(11, 4),
+                                ],
+                                [
+                                    U(2, 4),
+                                    STR("eth1"),
+                                    short(STR("café → 東京")),
+                                    U(12, 4),
+                                ],
+                                [
+                                    U(3, 4),
+                                    STR("eth2"),
+                                    short(HEX(b"abc\xe6\x9d")),
+                                    U(13, 4),
+                                ],
                             ],
                             padding=b"\0",
                         ),
                     ]
                 )
             ],
-            tshark={"cflow.inputint": ["1", "2", "3"], "cflow.outputint": ["11", "12", "13"]},
+            tshark={
+                "cflow.inputint": ["1", "2", "3"],
+                "cflow.outputint": ["11", "12", "13"],
+            },
         )
     )
 
     reduced = [
-        (1, 1), (2, 2), (3, 3), (85, 4), (86, 5), (40, 6), (41, 7), (42, 8),
-        (10, 1), (14, 2), (16, 3), (7, 1), (434, 1), (434, 2), (434, 3), (311, 4),
+        (1, 1),
+        (2, 2),
+        (3, 3),
+        (85, 4),
+        (86, 5),
+        (40, 6),
+        (41, 7),
+        (42, 8),
+        (10, 1),
+        (14, 2),
+        (16, 3),
+        (7, 1),
+        (434, 1),
+        (434, 2),
+        (434, 3),
+        (311, 4),
     ]
     out.append(
         case(
@@ -780,9 +1238,60 @@ def section_6() -> list[Case]:
                             256,
                             names(reduced),
                             [
-                                [U(2**8 - 1, 1), U(2**16 - 1, 2), U(2**24 - 1, 3), U(2**32 - 1, 4), U(2**40 - 1, 5), U(2**48 - 1, 6), U(2**56 - 1, 7), U(2**64 - 1, 8), U(255, 1), U(65535, 2), U(2**24 - 1, 3), U(255, 1), S(-128, 1), S(-32768, 2), S(-(2**23), 3), F32(1.5)],
-                                [U(1, 1), U(1, 2), U(1, 3), U(1, 4), U(1, 5), U(1, 6), U(1, 7), U(1, 8), U(1, 1), U(1, 2), U(1, 3), U(1, 1), S(127, 1), S(32767, 2), S(2**23 - 1, 3), F32(-0.25)],
-                                [U(200, 1), U(0x0102, 2), U(0x010203, 3), U(0x01020304, 4), U(0x0102030405, 5), U(0x010203040506, 6), U(0x01020304050607, 7), U(0x0102030405060708, 8), U(128, 1), U(0x8001, 2), U(0x800001, 3), U(53, 1), S(-1, 1), S(-2, 2), S(-3, 3), F32(1024.0)],
+                                [
+                                    U(2**8 - 1, 1),
+                                    U(2**16 - 1, 2),
+                                    U(2**24 - 1, 3),
+                                    U(2**32 - 1, 4),
+                                    U(2**40 - 1, 5),
+                                    U(2**48 - 1, 6),
+                                    U(2**56 - 1, 7),
+                                    U(2**64 - 1, 8),
+                                    U(255, 1),
+                                    U(65535, 2),
+                                    U(2**24 - 1, 3),
+                                    U(255, 1),
+                                    S(-128, 1),
+                                    S(-32768, 2),
+                                    S(-(2**23), 3),
+                                    F32(1.5),
+                                ],
+                                [
+                                    U(1, 1),
+                                    U(1, 2),
+                                    U(1, 3),
+                                    U(1, 4),
+                                    U(1, 5),
+                                    U(1, 6),
+                                    U(1, 7),
+                                    U(1, 8),
+                                    U(1, 1),
+                                    U(1, 2),
+                                    U(1, 3),
+                                    U(1, 1),
+                                    S(127, 1),
+                                    S(32767, 2),
+                                    S(2**23 - 1, 3),
+                                    F32(-0.25),
+                                ],
+                                [
+                                    U(200, 1),
+                                    U(0x0102, 2),
+                                    U(0x010203, 3),
+                                    U(0x01020304, 4),
+                                    U(0x0102030405, 5),
+                                    U(0x010203040506, 6),
+                                    U(0x01020304050607, 7),
+                                    U(0x0102030405060708, 8),
+                                    U(128, 1),
+                                    U(0x8001, 2),
+                                    U(0x800001, 3),
+                                    U(53, 1),
+                                    S(-1, 1),
+                                    S(-2, 2),
+                                    S(-3, 3),
+                                    F32(1024.0),
+                                ],
                             ],
                             padding=b"\0",
                         ),
@@ -803,7 +1312,13 @@ def section_6() -> list[Case]:
 
 def section_7() -> list[Case]:
     specs = [(10, 4), (82, VARIABLE), (83, VARIABLE), (95, VARIABLE), (14, 4)]
-    keys = ["ingressInterface", "interfaceName", "interfaceDescription", "applicationId", "egressInterface"]
+    keys = [
+        "ingressInterface",
+        "interfaceName",
+        "interfaceDescription",
+        "applicationId",
+        "egressInterface",
+    ]
     return [
         case(
             "s7_variable_length",
@@ -823,17 +1338,55 @@ def section_7() -> list[Case]:
                             256,
                             keys,
                             [
-                                [U(1, 4), short(STR("")), short(STR("a")), short(HEX("")), U(11, 4)],
-                                [U(2, 4), short(STR("b" * 254)), long(STR("c" * 255)), long(HEX("0d" * 256)), U(12, 4)],
-                                [U(3, 4), long(STR("")), long(STR("short, in the long form")), long(HEX("0102030405")), U(13, 4)],
-                                [U(4, 4), short(STR("eth0")), short(STR("uplink")), short(HEX("0d000050")), U(14, 4)],
+                                [
+                                    U(1, 4),
+                                    short(STR("")),
+                                    short(STR("a")),
+                                    short(HEX("")),
+                                    U(11, 4),
+                                ],
+                                [
+                                    U(2, 4),
+                                    short(STR("b" * 254)),
+                                    long(STR("c" * 255)),
+                                    long(HEX("0d" * 256)),
+                                    U(12, 4),
+                                ],
+                                [
+                                    U(3, 4),
+                                    long(STR("")),
+                                    long(STR("short, in the long form")),
+                                    long(HEX("0102030405")),
+                                    U(13, 4),
+                                ],
+                                [
+                                    U(4, 4),
+                                    short(STR("eth0")),
+                                    short(STR("uplink")),
+                                    short(HEX("0d000050")),
+                                    U(14, 4),
+                                ],
                             ],
                             padding=b"\0",
                         ),
                     ]
                 ),
                 message(
-                    [data(256, keys, [[U(5, 4), long(STR("d" * 1100)), short(STR("after a long one")), short(HEX("ff")), U(15, 4)]])],
+                    [
+                        data(
+                            256,
+                            keys,
+                            [
+                                [
+                                    U(5, 4),
+                                    long(STR("d" * 1100)),
+                                    short(STR("after a long one")),
+                                    short(HEX("ff")),
+                                    U(15, 4),
+                                ]
+                            ],
+                        )
+                    ],
                     sequence_number=4,
                 ),
             ],
@@ -861,14 +1414,42 @@ def section_8() -> list[Case]:
             "templates are sent alone, with data, and after data in the "
             "same message.",
             [
-                message([templates(template(256, V4)), options_templates(options_template(257, scope, options))]),
-                message([data(256, names(V4), [v4_row("192.0.2.1", "198.51.100.1", 1, 100)]), options_data(257, option_keys, [[U(1, 4), U(10, 4)]])]),
-                message([templates(template(256, V4)), options_templates(options_template(257, scope, options))], sequence_number=2),
                 message(
                     [
-                        data(256, names(V4), [v4_row("192.0.2.2", "198.51.100.2", 2, 200)]),
                         templates(template(256, V4)),
-                        data(256, names(V4), [v4_row("192.0.2.3", "198.51.100.3", 3, 300)]),
+                        options_templates(options_template(257, scope, options)),
+                    ]
+                ),
+                message(
+                    [
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.1", "198.51.100.1", 1, 100)],
+                        ),
+                        options_data(257, option_keys, [[U(1, 4), U(10, 4)]]),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(256, V4)),
+                        options_templates(options_template(257, scope, options)),
+                    ],
+                    sequence_number=2,
+                ),
+                message(
+                    [
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.2", "198.51.100.2", 2, 200)],
+                        ),
+                        templates(template(256, V4)),
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.3", "198.51.100.3", 3, 300)],
+                        ),
                         options_data(257, option_keys, [[U(2, 4), U(20, 4)]]),
                     ],
                     sequence_number=2,
@@ -892,14 +1473,45 @@ def section_8() -> list[Case]:
             "8.4), so the data after each withdrawal is still decoded by "
             "the templates sent before.",
             [
-                message([templates(template(256, V4)), options_templates(options_template(257, scope, options))]),
-                message([templates(template(256, []))]),
-                message([data(256, names(V4), [v4_row("192.0.2.1", "198.51.100.1", 1, 100)])]),
-                message([options_templates(options_withdrawal(257))], sequence_number=1),
-                message([options_data(257, option_keys, [[U(1, 4), U(10, 4)]])], sequence_number=1),
-                message([templates(template(2, [])), options_templates(options_withdrawal(3))], sequence_number=2),
                 message(
-                    [data(256, names(V4), [v4_row("192.0.2.2", "198.51.100.2", 2, 200)]), options_data(257, option_keys, [[U(2, 4), U(20, 4)]])],
+                    [
+                        templates(template(256, V4)),
+                        options_templates(options_template(257, scope, options)),
+                    ]
+                ),
+                message([templates(template(256, []))]),
+                message(
+                    [
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.1", "198.51.100.1", 1, 100)],
+                        )
+                    ]
+                ),
+                message(
+                    [options_templates(options_withdrawal(257))], sequence_number=1
+                ),
+                message(
+                    [options_data(257, option_keys, [[U(1, 4), U(10, 4)]])],
+                    sequence_number=1,
+                ),
+                message(
+                    [
+                        templates(template(2, [])),
+                        options_templates(options_withdrawal(3)),
+                    ],
+                    sequence_number=2,
+                ),
+                message(
+                    [
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.2", "198.51.100.2", 2, 200)],
+                        ),
+                        options_data(257, option_keys, [[U(2, 4), U(20, 4)]]),
+                    ],
                     sequence_number=2,
                 ),
             ],
@@ -918,10 +1530,51 @@ def section_8() -> list[Case]:
             "and later as an options template: data that follows is read "
             "by the latest definition.",
             [
-                message([templates(template(256, V4)), data(256, names(V4), [v4_row("192.0.2.1", "198.51.100.1", 1, 100)])]),
-                message([templates(template(256, wide)), data(256, names(wide), [[IP("192.0.2.2"), IP("198.51.100.2"), U(2**32 + 2, 8), U(2**40 + 200, 8)]])], sequence_number=1),
-                message([data(256, names(wide), [[IP("192.0.2.3"), IP("198.51.100.3"), U(3, 8), U(300, 8)]])], sequence_number=2),
-                message([options_templates(options_template(256, scope, options)), options_data(256, option_keys, [[U(4, 4), U(40, 4)]])], sequence_number=3),
+                message(
+                    [
+                        templates(template(256, V4)),
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.1", "198.51.100.1", 1, 100)],
+                        ),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(256, wide)),
+                        data(
+                            256,
+                            names(wide),
+                            [
+                                [
+                                    IP("192.0.2.2"),
+                                    IP("198.51.100.2"),
+                                    U(2**32 + 2, 8),
+                                    U(2**40 + 200, 8),
+                                ]
+                            ],
+                        ),
+                    ],
+                    sequence_number=1,
+                ),
+                message(
+                    [
+                        data(
+                            256,
+                            names(wide),
+                            [[IP("192.0.2.3"), IP("198.51.100.3"), U(3, 8), U(300, 8)]],
+                        )
+                    ],
+                    sequence_number=2,
+                ),
+                message(
+                    [
+                        options_templates(options_template(256, scope, options)),
+                        options_data(256, option_keys, [[U(4, 4), U(40, 4)]]),
+                    ],
+                    sequence_number=3,
+                ),
             ],
             # Wireshark keeps the first definition of a template it has
             # seen, so it cannot vouch for what follows the change.
@@ -945,11 +1598,57 @@ def section_8() -> list[Case]:
                 message([templates(template(256, V4))], domain=1),
                 message([templates(template(256, swapped))], domain=2),
                 message([templates(template(256, ports))], domain=1, src="192.0.2.2"),
-                message([templates(template(256, [(27, 16), (1, 4)]))], domain=1, src="2001:db8::2"),
-                message([data(256, names(V4), [v4_row("192.0.2.10", "198.51.100.10", 1, 2)])], domain=1),
-                message([data(256, names(swapped), [[IP("198.51.100.20"), IP("192.0.2.20"), U(3, 4), U(4, 4)]])], domain=2),
-                message([data(256, names(ports), [[U(6, 1), U(1024, 2), U(443, 2)], [U(17, 1), U(53, 2), U(5353, 2)]], padding=b"\0\0")], domain=1, src="192.0.2.2"),
-                message([data(256, ["sourceIPv6Address", "octetDeltaCount"], [[IP("2001:db8:1::1"), U(600, 4)]])], domain=1, src="2001:db8::2"),
+                message(
+                    [templates(template(256, [(27, 16), (1, 4)]))],
+                    domain=1,
+                    src="2001:db8::2",
+                ),
+                message(
+                    [
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.10", "198.51.100.10", 1, 2)],
+                        )
+                    ],
+                    domain=1,
+                ),
+                message(
+                    [
+                        data(
+                            256,
+                            names(swapped),
+                            [[IP("198.51.100.20"), IP("192.0.2.20"), U(3, 4), U(4, 4)]],
+                        )
+                    ],
+                    domain=2,
+                ),
+                message(
+                    [
+                        data(
+                            256,
+                            names(ports),
+                            [
+                                [U(6, 1), U(1024, 2), U(443, 2)],
+                                [U(17, 1), U(53, 2), U(5353, 2)],
+                            ],
+                            padding=b"\0\0",
+                        )
+                    ],
+                    domain=1,
+                    src="192.0.2.2",
+                ),
+                message(
+                    [
+                        data(
+                            256,
+                            ["sourceIPv6Address", "octetDeltaCount"],
+                            [[IP("2001:db8:1::1"), U(600, 4)]],
+                        )
+                    ],
+                    domain=1,
+                    src="2001:db8::2",
+                ),
                 message([undecoded(256, bytes(range(16)))], domain=3),
             ],
             clean=False,
@@ -967,9 +1666,27 @@ def section_8() -> list[Case]:
             "arrive, data of the same templates is decoded.",
             [
                 message([undecoded(256, row)]),
-                message([undecoded(257, U(1, 4).wire + U(10, 4).wire)], sequence_number=1),
-                message([templates(template(256, V4)), options_templates(options_template(257, scope, options))], sequence_number=2),
-                message([data(256, names(V4), [v4_row("192.0.2.2", "198.51.100.2", 2, 200)]), options_data(257, option_keys, [[U(2, 4), U(20, 4)]])], sequence_number=2),
+                message(
+                    [undecoded(257, U(1, 4).wire + U(10, 4).wire)], sequence_number=1
+                ),
+                message(
+                    [
+                        templates(template(256, V4)),
+                        options_templates(options_template(257, scope, options)),
+                    ],
+                    sequence_number=2,
+                ),
+                message(
+                    [
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.2", "198.51.100.2", 2, 200)],
+                        ),
+                        options_data(257, option_keys, [[U(2, 4), U(20, 4)]]),
+                    ],
+                    sequence_number=2,
+                ),
             ],
             clean=False,
         )
@@ -981,7 +1698,14 @@ def section_8() -> list[Case]:
 def section_9() -> list[Case]:
     out = []
 
-    unknown = [(8, 4), (30000, 4), (9, 2, PEN), (30001, VARIABLE), (10, VARIABLE, PEN), (12, 4)]
+    unknown = [
+        (8, 4),
+        (30000, 4),
+        (9, 2, PEN),
+        (30001, VARIABLE),
+        (10, VARIABLE, PEN),
+        (12, 4),
+    ]
     out.append(
         case(
             "s9_unknown_information_elements",
@@ -998,8 +1722,22 @@ def section_9() -> list[Case]:
                             256,
                             names(unknown),
                             [
-                                [IP("192.0.2.1"), HEX("deadbeef"), HEX("cafe"), short(HEX("010203")), long(HEX("aa" * 300)), IP("198.51.100.1")],
-                                [IP("192.0.2.2"), HEX("00000000"), HEX("0000"), short(HEX("")), short(HEX("ff")), IP("198.51.100.2")],
+                                [
+                                    IP("192.0.2.1"),
+                                    HEX("deadbeef"),
+                                    HEX("cafe"),
+                                    short(HEX("010203")),
+                                    long(HEX("aa" * 300)),
+                                    IP("198.51.100.1"),
+                                ],
+                                [
+                                    IP("192.0.2.2"),
+                                    HEX("00000000"),
+                                    HEX("0000"),
+                                    short(HEX("")),
+                                    short(HEX("ff")),
+                                    IP("198.51.100.2"),
+                                ],
                             ],
                             padding=b"\0\0",
                         ),
@@ -1013,7 +1751,13 @@ def section_9() -> list[Case]:
         )
     )
 
-    good, good_text = message([templates(template(256, V4)), data(256, names(V4), [v4_row("192.0.2.9", "198.51.100.9", 9, 900)])], sequence_number=9)
+    good, good_text = message(
+        [
+            templates(template(256, V4)),
+            data(256, names(V4), [v4_row("192.0.2.9", "198.51.100.9", 9, 900)]),
+        ],
+        sequence_number=9,
+    )
     payload = good.payload
     out.append(
         case(
@@ -1044,7 +1788,9 @@ def section_9() -> list[Case]:
         body = templates(template(256, V4)).wire
         body += data(256, names(V4), [v4_row("192.0.2.1", "198.51.100.1", 1, 100)]).wire
         body += tail
-        return raw(u16(10) + u16(16 + len(body)) + u32(1_700_000_000) + u32(0) + u32(0) + body)
+        return raw(
+            u16(10) + u16(16 + len(body)) + u32(1_700_000_000) + u32(0) + u32(0) + body
+        )
 
     row = record(names(V4), v4_row("192.0.2.2", "198.51.100.2", 2, 200)).wire
     out.append(
@@ -1077,9 +1823,14 @@ def section_9() -> list[Case]:
         more octets than its Set has left."""
         records = whole_record + U(2, 4).wire + length_octets + b"eth1"
         body = var_template.wire + a_set(257, records)
-        return raw(u16(10) + u16(16 + len(body)) + u32(1_700_000_000) + u32(0) + u32(0) + body)
+        return raw(
+            u16(10) + u16(16 + len(body)) + u32(1_700_000_000) + u32(0) + u32(0) + body
+        )
 
-    ok, ok_text = message([var_template, data(257, names(var), [[U(3, 4), short(STR("eth3"))]])], sequence_number=3)
+    ok, ok_text = message(
+        [var_template, data(257, names(var), [[U(3, 4), short(STR("eth3"))]])],
+        sequence_number=3,
+    )
     out.append(
         case(
             "s9_1_malformed_variable_length",
@@ -1111,7 +1862,14 @@ def structured_data() -> list[Case]:
 
     ports = u8(all_of) + u16(11) + u16(2) + u16(80) + u16(443) + u16(8080)
     enterprise = u8(ordered) + u16(0x8000 | 5) + u16(4) + u32(PEN) + u32(1) + u32(2)
-    names_list = u8(ordered) + u16(82) + u16(VARIABLE) + short(STR("eth0")).wire + short(STR("")).wire + long(STR("eth10")).wire
+    names_list = (
+        u8(ordered)
+        + u16(82)
+        + u16(VARIABLE)
+        + short(STR("eth0")).wire
+        + short(STR("")).wire
+        + long(STR("eth10")).wire
+    )
     with_list = [(10, 4), (291, VARIABLE), (14, 4)]
     fixed_list = [(10, 4), (291, len(ports)), (14, 4)]
     out.append(
@@ -1134,14 +1892,71 @@ def structured_data() -> list[Case]:
                             256,
                             names(with_list),
                             [
-                                [U(1, 4), short(Pair(ports, listed(all_of, (11, 2), [80, 443, 8080]))), U(11, 4)],
-                                [U(2, 4), long(Pair(enterprise, listed(ordered, (5, 4, PEN), ["00000001", "00000002"]))), U(12, 4)],
-                                [U(3, 4), short(Pair(names_list, listed(ordered, (82, VARIABLE), ["eth0", "", "eth10"]))), U(13, 4)],
-                                [U(4, 4), short(Pair(u8(all_of) + u16(11) + u16(2), listed(all_of, (11, 2), []))), U(14, 4)],
+                                [
+                                    U(1, 4),
+                                    short(
+                                        Pair(
+                                            ports,
+                                            listed(all_of, (11, 2), [80, 443, 8080]),
+                                        )
+                                    ),
+                                    U(11, 4),
+                                ],
+                                [
+                                    U(2, 4),
+                                    long(
+                                        Pair(
+                                            enterprise,
+                                            listed(
+                                                ordered,
+                                                (5, 4, PEN),
+                                                ["00000001", "00000002"],
+                                            ),
+                                        )
+                                    ),
+                                    U(12, 4),
+                                ],
+                                [
+                                    U(3, 4),
+                                    short(
+                                        Pair(
+                                            names_list,
+                                            listed(
+                                                ordered,
+                                                (82, VARIABLE),
+                                                ["eth0", "", "eth10"],
+                                            ),
+                                        )
+                                    ),
+                                    U(13, 4),
+                                ],
+                                [
+                                    U(4, 4),
+                                    short(
+                                        Pair(
+                                            u8(all_of) + u16(11) + u16(2),
+                                            listed(all_of, (11, 2), []),
+                                        )
+                                    ),
+                                    U(14, 4),
+                                ],
                             ],
                             padding=b"\0\0",
                         ),
-                        data(257, names(fixed_list), [[U(5, 4), Pair(ports, listed(all_of, (11, 2), [80, 443, 8080])), U(15, 4)]], padding=b"\0"),
+                        data(
+                            257,
+                            names(fixed_list),
+                            [
+                                [
+                                    U(5, 4),
+                                    Pair(
+                                        ports, listed(all_of, (11, 2), [80, 443, 8080])
+                                    ),
+                                    U(15, 4),
+                                ]
+                            ],
+                            padding=b"\0",
+                        ),
                     ]
                 )
             ],
@@ -1153,7 +1968,10 @@ def structured_data() -> list[Case]:
     )
 
     inner = [(8, 4), (7, 2)]
-    inner_records = [record(names(inner), [IP("192.0.2.1"), U(1001, 2)]), record(names(inner), [IP("192.0.2.2"), U(1002, 2)])]
+    inner_records = [
+        record(names(inner), [IP("192.0.2.1"), U(1001, 2)]),
+        record(names(inner), [IP("192.0.2.2"), U(1002, 2)]),
+    ]
     inner_rows = b"".join(r.wire for r in inner_records)
     inner_text = [r.text for r in inner_records]
     sub = u8(all_of) + u16(300) + inner_rows
@@ -1175,16 +1993,43 @@ def structured_data() -> list[Case]:
                             256,
                             names(with_sub),
                             [
-                                [U(1, 4), short(Pair(sub, sub_listed(all_of, 300, inner_text))), U(11, 4)],
-                                [U(2, 4), short(Pair(u8(all_of) + u16(300), sub_listed(all_of, 300, []))), U(12, 4)],
-                                [U(3, 4), long(Pair(u8(all_of) + u16(999) + inner_rows, sub_listed(all_of, 999, data=inner_rows))), U(13, 4)],
+                                [
+                                    U(1, 4),
+                                    short(
+                                        Pair(sub, sub_listed(all_of, 300, inner_text))
+                                    ),
+                                    U(11, 4),
+                                ],
+                                [
+                                    U(2, 4),
+                                    short(
+                                        Pair(
+                                            u8(all_of) + u16(300),
+                                            sub_listed(all_of, 300, []),
+                                        )
+                                    ),
+                                    U(12, 4),
+                                ],
+                                [
+                                    U(3, 4),
+                                    long(
+                                        Pair(
+                                            u8(all_of) + u16(999) + inner_rows,
+                                            sub_listed(all_of, 999, data=inner_rows),
+                                        )
+                                    ),
+                                    U(13, 4),
+                                ],
                             ],
                             padding=b"\0\0\0",
                         ),
                     ]
                 )
             ],
-            tshark={"cflow.inputint": ["1", "2", "3"], "cflow.outputint": ["11", "12", "13"]},
+            tshark={
+                "cflow.inputint": ["1", "2", "3"],
+                "cflow.outputint": ["11", "12", "13"],
+            },
             clean=False,
         )
     )
@@ -1206,13 +2051,42 @@ def structured_data() -> list[Case]:
             [
                 message(
                     [
-                        templates(template(300, inner), template(301, other), template(256, with_multi)),
+                        templates(
+                            template(300, inner),
+                            template(301, other),
+                            template(256, with_multi),
+                        ),
                         data(
                             256,
                             names(with_multi),
                             [
-                                [U(1, 4), short(Pair(multi, multi_listed(all_of, [group(300, inner_text), group(301, [{"protocolIdentifier": p} for p in (6, 17, 1)])]))), U(11, 4)],
-                                [U(2, 4), short(Pair(u8(all_of), multi_listed(all_of, []))), U(12, 4)],
+                                [
+                                    U(1, 4),
+                                    short(
+                                        Pair(
+                                            multi,
+                                            multi_listed(
+                                                all_of,
+                                                [
+                                                    group(300, inner_text),
+                                                    group(
+                                                        301,
+                                                        [
+                                                            {"protocolIdentifier": p}
+                                                            for p in (6, 17, 1)
+                                                        ],
+                                                    ),
+                                                ],
+                                            ),
+                                        )
+                                    ),
+                                    U(11, 4),
+                                ],
+                                [
+                                    U(2, 4),
+                                    short(Pair(u8(all_of), multi_listed(all_of, []))),
+                                    U(12, 4),
+                                ],
                             ],
                             padding=b"\0\0",
                         ),
@@ -1248,12 +2122,45 @@ def type_information() -> list[Case]:
         (7, MILLISECONDS, DEFAULT, "exampleTime"),
         (8, IPV4, DEFAULT, "exampleAddress"),
     ]
-    type_rows = [[U(i, 2), U(PEN, 4), U(data_type, 1), U(semantics, 1), short(STR(label))] for i, data_type, semantics, label in described]
+    type_rows = [
+        [U(i, 2), U(PEN, 4), U(data_type, 1), U(semantics, 1), short(STR(label))]
+        for i, data_type, semantics, label in described
+    ]
 
-    specs = [(1, 4, PEN), (2, 1, PEN), (3, 2, PEN), (4, 8, PEN), (5, 4, PEN), (6, VARIABLE, PEN), (7, 8, PEN), (8, 4, PEN), (9, 4, PEN)]
+    specs = [
+        (1, 4, PEN),
+        (2, 1, PEN),
+        (3, 2, PEN),
+        (4, 8, PEN),
+        (5, 4, PEN),
+        (6, VARIABLE, PEN),
+        (7, 8, PEN),
+        (8, 4, PEN),
+        (9, 4, PEN),
+    ]
     rows = [
-        [U(7, 4), S(-128, 1), S(-2, 2), S(-(2**63), 8), F32(1.5), short(STR("first")), Pair((1_352_140_261_135).to_bytes(8, "big"), "2012-11-05T18:31:01.135"), IP("192.0.2.1"), HEX("00000001")],
-        [U(2**32 - 1, 4), S(127, 1), S(32767, 2), S(2**63 - 1, 8), F32(-0.5), short(STR("")), Pair((0).to_bytes(8, "big"), "1970-01-01T00:00:00.000"), IP("198.51.100.1"), HEX("ffffffff")],
+        [
+            U(7, 4),
+            S(-128, 1),
+            S(-2, 2),
+            S(-(2**63), 8),
+            F32(1.5),
+            short(STR("first")),
+            Pair((1_352_140_261_135).to_bytes(8, "big"), "2012-11-05T18:31:01.135"),
+            IP("192.0.2.1"),
+            HEX("00000001"),
+        ],
+        [
+            U(2**32 - 1, 4),
+            S(127, 1),
+            S(32767, 2),
+            S(2**63 - 1, 8),
+            F32(-0.5),
+            short(STR("")),
+            Pair((0).to_bytes(8, "big"), "1970-01-01T00:00:00.000"),
+            IP("198.51.100.1"),
+            HEX("ffffffff"),
+        ],
     ]
     return [
         case(
@@ -1268,9 +2175,21 @@ def type_information() -> list[Case]:
             "elements are read by their described types, the ninth keeps "
             "its octets. The elements are printed under their numbers.",
             [
-                message([options_templates(options_template(256, scope, options), padding=b"\0\0")]),
+                message(
+                    [
+                        options_templates(
+                            options_template(256, scope, options), padding=b"\0\0"
+                        )
+                    ]
+                ),
                 message([options_data(256, keys, type_rows, padding=b"\0")]),
-                message([templates(template(257, specs)), data(257, names(specs), rows, padding=b"\0")], sequence_number=8),
+                message(
+                    [
+                        templates(template(257, specs)),
+                        data(257, names(specs), rows, padding=b"\0"),
+                    ],
+                    sequence_number=8,
+                ),
             ],
         )
     ]
@@ -1297,7 +2216,12 @@ def padding_and_malformed_templates() -> list[Case]:
                 message(
                     [
                         templates(template(256, [(8, 4)]), padding=b"\0" * 4),
-                        options_templates(options_template(258, domain_options[:1], domain_options[1:]), padding=b"\0" * 6),
+                        options_templates(
+                            options_template(
+                                258, domain_options[:1], domain_options[1:]
+                            ),
+                            padding=b"\0" * 6,
+                        ),
                         data(256, names([(8, 4)]), [[IP("192.0.2.1")]]),
                         options_data(258, names(domain_options), [[U(0, 4), U(5, 4)]]),
                     ]
@@ -1308,11 +2232,18 @@ def padding_and_malformed_templates() -> list[Case]:
         )
     )
 
-    good, good_text = message([templates(template(300, V4)), data(300, names(V4), [v4_row("192.0.2.9", "198.51.100.9", 9, 900)])])
+    good, good_text = message(
+        [
+            templates(template(300, V4)),
+            data(300, names(V4), [v4_row("192.0.2.9", "198.51.100.9", 9, 900)]),
+        ]
+    )
     row = record(names(V4), v4_row("192.0.2.1", "198.51.100.1", 1, 100)).wire
 
     def message_of(body: bytes) -> tuple[Datagram, None]:
-        return raw(u16(10) + u16(16 + len(body)) + u32(1_700_000_000) + u32(0) + u32(0) + body)
+        return raw(
+            u16(10) + u16(16 + len(body)) + u32(1_700_000_000) + u32(0) + u32(0) + body
+        )
 
     out.append(
         case(
@@ -1364,7 +2295,16 @@ def padding_and_malformed_templates() -> list[Case]:
                 message(
                     [
                         templates(template(256, only_variable)),
-                        data(256, names(only_variable), [[short(STR("eth0"))], [short(STR(""))], [short(STR(""))], [short(STR(""))]]),
+                        data(
+                            256,
+                            names(only_variable),
+                            [
+                                [short(STR("eth0"))],
+                                [short(STR(""))],
+                                [short(STR(""))],
+                                [short(STR(""))],
+                            ],
+                        ),
                     ]
                 )
             ],
@@ -1398,7 +2338,16 @@ def encodings() -> list[Case]:
                         data(
                             256,
                             names(not_reducible),
-                            [[HEX("c000"), HEX("02000000"), HEX("00000001"), HEX("0000000065536f00"), HEX("3ff0"), U(7, 4)]],
+                            [
+                                [
+                                    HEX("c000"),
+                                    HEX("02000000"),
+                                    HEX("00000001"),
+                                    HEX("0000000065536f00"),
+                                    HEX("3ff0"),
+                                    U(7, 4),
+                                ]
+                            ],
                         ),
                     ]
                 )
@@ -1418,7 +2367,16 @@ def encodings() -> list[Case]:
                 message(
                     [
                         templates(template(256, flag)),
-                        data(256, names(flag), [[HEX("00"), U(1, 4)], [HEX("03"), U(2, 4)], [HEX("ff"), U(3, 4)]], padding=b"\0"),
+                        data(
+                            256,
+                            names(flag),
+                            [
+                                [HEX("00"), U(1, 4)],
+                                [HEX("03"), U(2, 4)],
+                                [HEX("ff"), U(3, 4)],
+                            ],
+                            padding=b"\0",
+                        ),
                     ]
                 )
             ],
@@ -1438,7 +2396,7 @@ def encodings() -> list[Case]:
             "rfc7373_4_4_float_values",
             "RFC 7373 section 4.4; RFC 7011 sections 6.1.3 and 6.2",
             "Floats JSON has no number for are printed as RFC 7373 writes "
-            "them: \"NaN\", \"+inf\" and \"-inf\", as float64 and as "
+            'them: "NaN", "+inf" and "-inf", as float64 and as '
             "float64 sent in 4 octets. The extremes JSON can hold are "
             "numbers: -0, 1e300 and the smallest subnormal, 5e-324.",
             [
@@ -1448,10 +2406,20 @@ def encodings() -> list[Case]:
                         data(
                             256,
                             names(probability),
-                            [[Pair(struct.pack(">d", value), text)] for value, text in special]
+                            [
+                                [Pair(struct.pack(">d", value), text)]
+                                for value, text in special
+                            ]
                             + [[F64(-0.0)], [F64(1e300)], [F64(5e-324)]],
                         ),
-                        data(257, names(single), [[Pair(struct.pack(">f", value), text)] for value, text in special]),
+                        data(
+                            257,
+                            names(single),
+                            [
+                                [Pair(struct.pack(">f", value), text)]
+                                for value, text in special
+                            ],
+                        ),
                     ]
                 )
             ],
@@ -1462,7 +2430,7 @@ def encodings() -> list[Case]:
         return Pair(u32(seconds) + u32(0), text)
 
     def rfc3339(unix_seconds: int) -> str:
-        moment = datetime.fromtimestamp(unix_seconds, timezone.utc)
+        moment = datetime.fromtimestamp(unix_seconds, UTC)
         return moment.strftime("%Y-%m-%dT%H:%M:%S") + ".000000"
 
     ntp_unix = 2_208_988_800
@@ -1479,11 +2447,24 @@ def encodings() -> list[Case]:
             "packet, and 2104-02-26 in a flow exported in 2103.",
             [
                 message(
-                    [templates(template(256, started)), data(256, names(started), [[ntp_seconds(5, rfc3339(2**32 - ntp_unix + 5)), U(1, 4)]])],
+                    [
+                        templates(template(256, started)),
+                        data(
+                            256,
+                            names(started),
+                            [[ntp_seconds(5, rfc3339(2**32 - ntp_unix + 5)), U(1, 4)]],
+                        ),
+                    ],
                     export_time=2_100_000_000,
                 ),
                 message(
-                    [data(256, names(started), [[ntp_seconds(2**31, rfc3339(2**31 - ntp_unix)), U(2, 4)]])],
+                    [
+                        data(
+                            256,
+                            names(started),
+                            [[ntp_seconds(2**31, rfc3339(2**31 - ntp_unix)), U(2, 4)]],
+                        )
+                    ],
                     export_time=4_200_000_000,
                     sequence_number=1,
                 ),
@@ -1500,7 +2481,16 @@ def encodings() -> list[Case]:
             "Information Element 0 is reserved: the collector has no "
             "definition of it, so its value is reported as octets under "
             "its number, and the element after it is read.",
-            [message([templates(template(256, reserved)), data(256, names(reserved), [[HEX("01020304"), IP("192.0.2.1")]])])],
+            [
+                message(
+                    [
+                        templates(template(256, reserved)),
+                        data(
+                            256, names(reserved), [[HEX("01020304"), IP("192.0.2.1")]]
+                        ),
+                    ]
+                )
+            ],
             tshark={"cflow.srcaddr": ["192.0.2.1"]},
         )
     )
@@ -1514,8 +2504,16 @@ def more_structured_data() -> list[Case]:
     out = []
     all_of = 3
 
-    ports = lambda *numbers: u8(all_of) + u16(7) + u16(2) + b"".join(u16(n) for n in numbers)
-    of_lists = u8(all_of) + u16(291) + u16(VARIABLE) + short(Pair(ports(80, 443), None)).wire + short(Pair(ports(53), None)).wire
+    ports = lambda *numbers: (
+        u8(all_of) + u16(7) + u16(2) + b"".join(u16(n) for n in numbers)
+    )
+    of_lists = (
+        u8(all_of)
+        + u16(291)
+        + u16(VARIABLE)
+        + short(Pair(ports(80, 443), None)).wire
+        + short(Pair(ports(53), None)).wire
+    )
     inner = [(7, 2)]
     inner_list = u8(all_of) + u16(301) + u16(80) + u16(443)
     middle = [(292, VARIABLE)]
@@ -1534,15 +2532,55 @@ def more_structured_data() -> list[Case]:
             [
                 message(
                     [
-                        templates(template(301, inner), template(300, middle), template(256, nested)),
+                        templates(
+                            template(301, inner),
+                            template(300, middle),
+                            template(256, nested),
+                        ),
                         data(
                             256,
                             names(nested),
                             [
                                 [
                                     U(1, 4),
-                                    short(Pair(of_lists, listed(all_of, (291, VARIABLE), [listed(all_of, (7, 2), [80, 443]), listed(all_of, (7, 2), [53])]))),
-                                    short(Pair(outer_list, sub_listed(all_of, 300, [{"subTemplateList": sub_listed(all_of, 301, [{"sourceTransportPort": 80}, {"sourceTransportPort": 443}])}]))),
+                                    short(
+                                        Pair(
+                                            of_lists,
+                                            listed(
+                                                all_of,
+                                                (291, VARIABLE),
+                                                [
+                                                    listed(all_of, (7, 2), [80, 443]),
+                                                    listed(all_of, (7, 2), [53]),
+                                                ],
+                                            ),
+                                        )
+                                    ),
+                                    short(
+                                        Pair(
+                                            outer_list,
+                                            sub_listed(
+                                                all_of,
+                                                300,
+                                                [
+                                                    {
+                                                        "subTemplateList": sub_listed(
+                                                            all_of,
+                                                            301,
+                                                            [
+                                                                {
+                                                                    "sourceTransportPort": 80
+                                                                },
+                                                                {
+                                                                    "sourceTransportPort": 443
+                                                                },
+                                                            ],
+                                                        )
+                                                    }
+                                                ],
+                                            ),
+                                        )
+                                    ),
                                 ]
                             ],
                         ),
@@ -1574,7 +2612,11 @@ def more_structured_data() -> list[Case]:
             [
                 message(
                     [
-                        templates(template(301, inner), template(302, [(4, 1)]), template(256, with_multi)),
+                        templates(
+                            template(301, inner),
+                            template(302, [(4, 1)]),
+                            template(256, with_multi),
+                        ),
                         data(
                             256,
                             names(with_multi),
@@ -1587,10 +2629,21 @@ def more_structured_data() -> list[Case]:
                                             multi_listed(
                                                 all_of,
                                                 [
-                                                    group(301, [{"sourceTransportPort": 80}, {"sourceTransportPort": 443}]),
+                                                    group(
+                                                        301,
+                                                        [
+                                                            {"sourceTransportPort": 80},
+                                                            {
+                                                                "sourceTransportPort": 443
+                                                            },
+                                                        ],
+                                                    ),
                                                     group(302, []),
                                                     group(999, data=u16(53)),
-                                                    group(301, [{"sourceTransportPort": 8080}]),
+                                                    group(
+                                                        301,
+                                                        [{"sourceTransportPort": 8080}],
+                                                    ),
                                                 ],
                                             ),
                                         )
@@ -1627,9 +2680,36 @@ def more_structured_data() -> list[Case]:
                             [
                                 [
                                     U(semantic, 4),
-                                    short(Pair(port_list(semantic), listed(semantic, (7, 2), [80]))),
-                                    short(Pair(record_list(semantic), sub_listed(semantic, 301, [{"sourceTransportPort": 443}]))),
-                                    short(Pair(group_list(semantic), multi_listed(semantic, [group(301, [{"sourceTransportPort": 8080}])]))),
+                                    short(
+                                        Pair(
+                                            port_list(semantic),
+                                            listed(semantic, (7, 2), [80]),
+                                        )
+                                    ),
+                                    short(
+                                        Pair(
+                                            record_list(semantic),
+                                            sub_listed(
+                                                semantic,
+                                                301,
+                                                [{"sourceTransportPort": 443}],
+                                            ),
+                                        )
+                                    ),
+                                    short(
+                                        Pair(
+                                            group_list(semantic),
+                                            multi_listed(
+                                                semantic,
+                                                [
+                                                    group(
+                                                        301,
+                                                        [{"sourceTransportPort": 8080}],
+                                                    )
+                                                ],
+                                            ),
+                                        )
+                                    ),
                                 ]
                                 for semantic in (5, 0xFE, 0xFF)
                             ],
@@ -1661,7 +2741,24 @@ def more_structured_data() -> list[Case]:
                         options_data(
                             256,
                             names(scoped + counted),
-                            [[short(Pair(interfaces, listed(all_of, (10, 4), [1, 2]))), U(5, 4)], [short(Pair(empty_elements, listed(all_of, (10, 0), []))), U(6, 4)]],
+                            [
+                                [
+                                    short(
+                                        Pair(
+                                            interfaces, listed(all_of, (10, 4), [1, 2])
+                                        )
+                                    ),
+                                    U(5, 4),
+                                ],
+                                [
+                                    short(
+                                        Pair(
+                                            empty_elements, listed(all_of, (10, 0), [])
+                                        )
+                                    ),
+                                    U(6, 4),
+                                ],
+                            ],
                         ),
                     ]
                 )
@@ -1680,9 +2777,13 @@ def more_type_information() -> list[Case]:
     scope = [(303, 2), (346, 4)]
     options = [(339, 1), (344, 1)]
     keys = names(scope + options)
-    type_template = options_templates(options_template(256, scope, options), padding=b"\0\0")
+    type_template = options_templates(
+        options_template(256, scope, options), padding=b"\0\0"
+    )
 
-    def described(element_id: int, enterprise: int, data_type: int, semantics: int) -> list[Pair]:
+    def described(
+        element_id: int, enterprise: int, data_type: int, semantics: int
+    ) -> list[Pair]:
         return [U(element_id, 2), U(enterprise, 4), U(data_type, 1), U(semantics, 1)]
 
     out = []
@@ -1696,8 +2797,20 @@ def more_type_information() -> list[Case]:
             "privateEnterpriseNumber, so element 1 of enterprise 32473 is "
             "described and its value read as an unsigned32.",
             [
-                message([type_template, options_data(256, keys, [described(0x8001, PEN, UNSIGNED32, IDENTIFIER)])]),
-                message([templates(template(257, enterprise_bit)), data(257, names(enterprise_bit), [[U(7, 4)]])]),
+                message(
+                    [
+                        type_template,
+                        options_data(
+                            256, keys, [described(0x8001, PEN, UNSIGNED32, IDENTIFIER)]
+                        ),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(257, enterprise_bit)),
+                        data(257, names(enterprise_bit), [[U(7, 4)]]),
+                    ]
+                ),
             ],
         )
     )
@@ -1732,7 +2845,23 @@ def more_type_information() -> list[Case]:
                         ),
                     ]
                 ),
-                message([templates(template(257, used)), data(257, names(used), [[IP("192.0.2.1"), HEX("00000002"), HEX("c0000203"), U(42, 4)]])]),
+                message(
+                    [
+                        templates(template(257, used)),
+                        data(
+                            257,
+                            names(used),
+                            [
+                                [
+                                    IP("192.0.2.1"),
+                                    HEX("00000002"),
+                                    HEX("c0000203"),
+                                    U(42, 4),
+                                ]
+                            ],
+                        ),
+                    ]
+                ),
             ],
         )
     )
@@ -1753,7 +2882,9 @@ def more_type_information() -> list[Case]:
                         type_template,
                         templates(template(257, late)),
                         data(257, names(late), [[HEX("00000001")]]),
-                        options_data(256, keys, [described(9, PEN, UNSIGNED32, QUANTITY)]),
+                        options_data(
+                            256, keys, [described(9, PEN, UNSIGNED32, QUANTITY)]
+                        ),
                         data(257, names(late), [[U(2, 4)]]),
                     ]
                 )
@@ -1766,13 +2897,29 @@ def more_type_information() -> list[Case]:
 def versions() -> list[Case]:
     v5_datagram, v5_text = netflow_v5.packet(
         netflow_v5.header(1, flow_sequence=1),
-        [netflow_v5.record(srcaddr="192.0.2.5", dstaddr="198.51.100.5", d_pkts=5, d_octets=500, prot=6)],
+        [
+            netflow_v5.record(
+                srcaddr="192.0.2.5",
+                dstaddr="198.51.100.5",
+                d_pkts=5,
+                d_octets=500,
+                prot=6,
+            )
+        ],
     )
     v9_fields = [(12, 4), (8, 4)]
-    v9_template = netflow_v9.packet(1, [netflow_v9.templates(netflow_v9.template(256, v9_fields))])
+    v9_template = netflow_v9.packet(
+        1, [netflow_v9.templates(netflow_v9.template(256, v9_fields))]
+    )
     v9_data = netflow_v9.packet(
         1,
-        [netflow_v9.data(256, ["destinationIPv4Address", "sourceIPv4Address"], [[IP("198.51.100.9"), IP("192.0.2.9")]])],
+        [
+            netflow_v9.data(
+                256,
+                ["destinationIPv4Address", "sourceIPv4Address"],
+                [[IP("198.51.100.9"), IP("192.0.2.9")]],
+            )
+        ],
         sequence_number=1,
     )
     return [
@@ -1789,7 +2936,15 @@ def versions() -> list[Case]:
                 message([templates(template(256, V4))]),
                 (v5_datagram, v5_text),
                 v9_data,
-                message([data(256, names(V4), [v4_row("192.0.2.10", "198.51.100.10", 10, 1000)])]),
+                message(
+                    [
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.10", "198.51.100.10", 10, 1000)],
+                        )
+                    ]
+                ),
             ],
         )
     ]
@@ -1816,9 +2971,22 @@ def rfc5471() -> list[Case]:
             [
                 message(
                     [
-                        templates(template(256, four), template(257, three), template(258, aligned)),
-                        data(256, names(four), [[U(1, 1), HEX("000000")], [U(2, 1), HEX("000000")]]),
-                        data(257, names(three), [[U(3, 1), HEX("0000")], [U(4, 1), HEX("0000")]], padding=b"\0\0"),
+                        templates(
+                            template(256, four),
+                            template(257, three),
+                            template(258, aligned),
+                        ),
+                        data(
+                            256,
+                            names(four),
+                            [[U(1, 1), HEX("000000")], [U(2, 1), HEX("000000")]],
+                        ),
+                        data(
+                            257,
+                            names(three),
+                            [[U(3, 1), HEX("0000")], [U(4, 1), HEX("0000")]],
+                            padding=b"\0\0",
+                        ),
                         data(
                             258,
                             names(aligned),
@@ -1833,7 +3001,12 @@ def rfc5471() -> list[Case]:
         )
     )
 
-    good, good_text = message([templates(template(300, V4)), data(300, names(V4), [v4_row("192.0.2.9", "198.51.100.9", 9, 900)])])
+    good, good_text = message(
+        [
+            templates(template(300, V4)),
+            data(300, names(V4), [v4_row("192.0.2.9", "198.51.100.9", 9, 900)]),
+        ]
+    )
     # Figure 6: an Options Template Set whose record has a Field Count of
     # 1 and a Scope Field Count of 0.
     unscoped = u16(10) + u16(30) + u32(1_700_000_000) + u32(0) + u32(0x3333_4444)
@@ -1869,7 +3042,9 @@ def rfc5471() -> list[Case]:
             "different value, so a field read at the wrong offset shows.",
             [
                 message([templates(template(256, widest))]),
-                message([data(256, names(widest), [[U(n, 4) for n in range(1, 16371)]])]),
+                message(
+                    [data(256, names(widest), [[U(n, 4) for n in range(1, 16371)]])]
+                ),
             ],
             tshark={"cflow.template_field_count": ["16370"]},
             # Wireshark does not use a template of more fields than a
@@ -1897,8 +3072,16 @@ def rfc5471() -> list[Case]:
             [
                 message([templates(template(256, V4)), data(256, names(V4), [row])]),
                 after(599, message([data(256, names(V4), [row])], sequence_number=1)),
-                after(61, message([undecoded(256, record(names(V4), row).wire)], sequence_number=2)),
-                message([templates(template(256, V4)), data(256, names(V4), [row])], sequence_number=3),
+                after(
+                    61,
+                    message(
+                        [undecoded(256, record(names(V4), row).wire)], sequence_number=2
+                    ),
+                ),
+                message(
+                    [templates(template(256, V4)), data(256, names(V4), [row])],
+                    sequence_number=3,
+                ),
             ],
         )
     )

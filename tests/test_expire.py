@@ -37,9 +37,20 @@ def test_old_files_are_removed_and_the_rest_kept(collect, pcap_dir, tmp_path):
     collect(
         pcap_dir / "ipfix_sanity.pcap",
         "netflow",
-        "--format", "common", "--serialization", "parquet",
-        "--output", str(out), "--interval", "1m", "--level", "2", "--expire", "1h",
-        "--expire-exec", f"touch {heard}/%t",
+        "--format",
+        "common",
+        "--serialization",
+        "parquet",
+        "--output",
+        str(out),
+        "--interval",
+        "1m",
+        "--level",
+        "2",
+        "--expire",
+        "1h",
+        "--expire-exec",
+        f"touch {heard}/%t",
     )
 
     for path in old:
@@ -66,8 +77,19 @@ def test_hive_trees_are_written_and_expired_alike(collect, pcap_dir, tmp_path):
     collect(
         pcap_dir / "ipfix_sanity.pcap",
         "netflow",
-        "--format", "common", "--serialization", "parquet",
-        "--output", str(out), "--interval", "1m", "--level", "2", "--hive", "--expire", "1h",
+        "--format",
+        "common",
+        "--serialization",
+        "parquet",
+        "--output",
+        str(out),
+        "--interval",
+        "1m",
+        "--level",
+        "2",
+        "--hive",
+        "--expire",
+        "1h",
     )
 
     assert not old.exists()
@@ -92,7 +114,12 @@ def test_expire_is_validated(collect, pcap_dir, tmp_path, args, message):
         collect(
             pcap_dir / "ipfix_sanity.pcap",
             "netflow",
-            "--format", "common", "--serialization", "parquet",
-            "--output", str(tmp_path / "out"), *args,
+            "--format",
+            "common",
+            "--serialization",
+            "parquet",
+            "--output",
+            str(tmp_path / "out"),
+            *args,
         )
     assert message in error.value.stderr.decode()

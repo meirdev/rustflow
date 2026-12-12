@@ -60,19 +60,26 @@ def tagged(variant: str, fields: dict) -> dict:
     return {"type": kind, **fields}
 
 
-def structure(variant: str, number: int, fields: list[tuple[str, bytes, object]]) -> Pair:
+def structure(
+    variant: str, number: int, fields: list[tuple[str, bytes, object]]
+) -> Pair:
     """A standard record: its format, its length, its fields; printed as
     the variant holding the fields by name."""
     body = b"".join(wire for _, wire, _ in fields)
     # A field without a value, such as an unknown address, is left out.
-    text = tagged(variant, {key: value for key, _, value in fields if value is not None})
+    text = tagged(
+        variant, {key: value for key, _, value in fields if value is not None}
+    )
     return Pair(data_format(0, number) + opaque(body), text)
 
 
 def unknown(enterprise: int, number: int, body: bytes) -> Pair:
     """A sample or record of a format the collector does not know, kept as
     sent."""
-    text = tagged("Unknown", {"format": {"enterprise": enterprise, "format": number}, "data": body.hex()})
+    text = tagged(
+        "Unknown",
+        {"format": {"enterprise": enterprise, "format": number}, "data": body.hex()},
+    )
     return Pair(data_format(enterprise, number) + opaque(body), text)
 
 
@@ -119,7 +126,9 @@ def array(items: list[bytes]) -> bytes:
 # Flow records.
 
 
-def sampled_header(protocol: int, frame_length: int, stripped: int, header: bytes) -> Pair:
+def sampled_header(
+    protocol: int, frame_length: int, stripped: int, header: bytes
+) -> Pair:
     name = HEADER_PROTOCOLS.get(protocol, {"unassigned": protocol})
     return structure(
         "SampledHeader",
@@ -137,11 +146,28 @@ def sampled_ethernet(length: int, src: str, dst: str, ether_type: int) -> Pair:
     return structure(
         "SampledEthernet",
         2,
-        [n32("length", length), mac_field("src_mac", src), mac_field("dst_mac", dst), n32("ether_type", ether_type)],
+        [
+            n32("length", length),
+            mac_field("src_mac", src),
+            mac_field("dst_mac", dst),
+            n32("ether_type", ether_type),
+        ],
     )
 
 
-def sampled_ip(variant, number, last, length, protocol, src, dst, src_port, dst_port, tcp_flags, value) -> Pair:
+def sampled_ip(
+    variant,
+    number,
+    last,
+    length,
+    protocol,
+    src,
+    dst,
+    src_port,
+    dst_port,
+    tcp_flags,
+    value,
+) -> Pair:
     return structure(
         variant,
         number,
@@ -166,11 +192,18 @@ def sampled_ipv6(*fields) -> Pair:
     return sampled_ip("SampledIpv6", 4, "priority", *fields)
 
 
-def extended_switch(src_vlan: int, src_priority: int, dst_vlan: int, dst_priority: int) -> Pair:
+def extended_switch(
+    src_vlan: int, src_priority: int, dst_vlan: int, dst_priority: int
+) -> Pair:
     return structure(
         "ExtendedSwitch",
         1001,
-        [n32("src_vlan", src_vlan), n32("src_priority", src_priority), n32("dst_vlan", dst_vlan), n32("dst_priority", dst_priority)],
+        [
+            n32("src_vlan", src_vlan),
+            n32("src_priority", src_priority),
+            n32("dst_vlan", dst_vlan),
+            n32("dst_priority", dst_priority),
+        ],
     )
 
 
@@ -178,14 +211,22 @@ def extended_router(nexthop: str | None, src_mask_len: int, dst_mask_len: int) -
     return structure(
         "ExtendedRouter",
         1002,
-        [addr("nexthop", nexthop), n32("src_mask_len", src_mask_len), n32("dst_mask_len", dst_mask_len)],
+        [
+            addr("nexthop", nexthop),
+            n32("src_mask_len", src_mask_len),
+            n32("dst_mask_len", dst_mask_len),
+        ],
     )
 
 
-def extended_gateway(nexthop, router_as, src_as, src_peer_as, path, communities, localpref) -> Pair:
+def extended_gateway(
+    nexthop, router_as, src_as, src_peer_as, path, communities, localpref
+) -> Pair:
     """`path` is a list of ("as_set" or "as_sequence", [AS numbers])."""
     kinds = {"as_set": 1, "as_sequence": 2}
-    segments = [u32(kinds[kind]) + array([u32(n) for n in numbers]) for kind, numbers in path]
+    segments = [
+        u32(kinds[kind]) + array([u32(n) for n in numbers]) for kind, numbers in path
+    ]
     return structure(
         "ExtendedGateway",
         1003,
@@ -194,24 +235,43 @@ def extended_gateway(nexthop, router_as, src_as, src_peer_as, path, communities,
             n32("as", router_as),
             n32("src_as", src_as),
             n32("src_peer_as", src_peer_as),
-            ("dst_as_path", array(segments), [{kind: numbers} for kind, numbers in path]),
+            (
+                "dst_as_path",
+                array(segments),
+                [{kind: numbers} for kind, numbers in path],
+            ),
             ("communities", array([u32(c) for c in communities]), communities),
             n32("localpref", localpref),
         ],
     )
 
 
-def extended_user(src_charset: int, src_user: bytes, dst_charset: int, dst_user: bytes) -> Pair:
+def extended_user(
+    src_charset: int, src_user: bytes, dst_charset: int, dst_user: bytes
+) -> Pair:
     return structure(
         "ExtendedUser",
         1004,
-        [n32("src_charset", src_charset), bytes_field("src_user", src_user), n32("dst_charset", dst_charset), bytes_field("dst_user", dst_user)],
+        [
+            n32("src_charset", src_charset),
+            bytes_field("src_user", src_user),
+            n32("dst_charset", dst_charset),
+            bytes_field("dst_user", dst_user),
+        ],
     )
 
 
 def extended_url(direction: int, url: str, host: str) -> Pair:
     name = {1: "src", 2: "dst"}[direction]
-    return structure("ExtendedUrl", 1005, [("direction", u32(direction), name), text_field("url", url), text_field("host", host)])
+    return structure(
+        "ExtendedUrl",
+        1005,
+        [
+            ("direction", u32(direction), name),
+            text_field("url", url),
+            text_field("host", host),
+        ],
+    )
 
 
 def u32s(key: str, values: list[int]) -> tuple[str, bytes, object]:
@@ -223,28 +283,62 @@ def label_entry(label: int, exp: int, bottom: bool, ttl: int) -> int:
     return label << 12 | exp << 9 | bottom << 8 | ttl
 
 
-def extended_mpls(nexthop: str | None, in_stack: list[int], out_stack: list[int]) -> Pair:
-    return structure("ExtendedMpls", 1006, [addr("nexthop", nexthop), u32s("in_stack", in_stack), u32s("out_stack", out_stack)])
+def extended_mpls(
+    nexthop: str | None, in_stack: list[int], out_stack: list[int]
+) -> Pair:
+    return structure(
+        "ExtendedMpls",
+        1006,
+        [
+            addr("nexthop", nexthop),
+            u32s("in_stack", in_stack),
+            u32s("out_stack", out_stack),
+        ],
+    )
 
 
 def extended_nat(src: str | None, dst: str | None) -> Pair:
-    return structure("ExtendedNat", 1007, [addr("src_address", src), addr("dst_address", dst)])
+    return structure(
+        "ExtendedNat", 1007, [addr("src_address", src), addr("dst_address", dst)]
+    )
 
 
 def extended_mpls_tunnel(name: str, tunnel_id: int, cos: int) -> Pair:
-    return structure("ExtendedMplsTunnel", 1008, [text_field("tunnel_lsp_name", name), n32("tunnel_id", tunnel_id), n32("tunnel_cos", cos)])
+    return structure(
+        "ExtendedMplsTunnel",
+        1008,
+        [
+            text_field("tunnel_lsp_name", name),
+            n32("tunnel_id", tunnel_id),
+            n32("tunnel_cos", cos),
+        ],
+    )
 
 
 def extended_mpls_vc(name: str, vc_id: int, cos: int) -> Pair:
-    return structure("ExtendedMplsVc", 1009, [text_field("vc_instance_name", name), n32("vll_vc_id", vc_id), n32("vc_label_cos", cos)])
+    return structure(
+        "ExtendedMplsVc",
+        1009,
+        [
+            text_field("vc_instance_name", name),
+            n32("vll_vc_id", vc_id),
+            n32("vc_label_cos", cos),
+        ],
+    )
 
 
 def extended_mpls_ftn(description: str, mask: int) -> Pair:
-    return structure("ExtendedMplsFtn", 1010, [text_field("mpls_ftn_descr", description), n32("mpls_ftn_mask", mask)])
+    return structure(
+        "ExtendedMplsFtn",
+        1010,
+        [text_field("mpls_ftn_descr", description), n32("mpls_ftn_mask", mask)],
+    )
 
 
 def extended_mpls_ldp_fec(prefix_length: int) -> Pair:
-    return structure("ExtendedMplsLdpFec", 1011, [n32("mpls_fec_addr_prefix_length", prefix_length)])
+    return structure(
+        "ExtendedMplsLdpFec", 1011, [n32("mpls_fec_addr_prefix_length", prefix_length)]
+    )
 
 
 def extended_vlantunnel(stack: list[int]) -> Pair:
@@ -258,7 +352,15 @@ def extended_egress_queue(queue: int) -> Pair:
 
 def extended_acl(number: int, name: str, direction: int) -> Pair:
     direction_name = {0: "unknown", 1: "ingress", 2: "egress"}[direction]
-    return structure("ExtendedAcl", 1037, [n32("number", number), text_field("name", name), ("direction", u32(direction), direction_name)])
+    return structure(
+        "ExtendedAcl",
+        1037,
+        [
+            n32("number", number),
+            text_field("name", name),
+            ("direction", u32(direction), direction_name),
+        ],
+    )
 
 
 def extended_function(symbol: str) -> Pair:
@@ -269,41 +371,85 @@ def extended_function(symbol: str) -> Pair:
 # ones marked.
 
 IF_COUNTERS = [
-    "if_index", "if_type", ("if_speed", 64), "if_direction", "if_status",
-    ("if_in_octets", 64), "if_in_ucast_pkts", "if_in_multicast_pkts",
-    "if_in_broadcast_pkts", "if_in_discards", "if_in_errors",
-    "if_in_unknown_protos", ("if_out_octets", 64), "if_out_ucast_pkts",
-    "if_out_multicast_pkts", "if_out_broadcast_pkts", "if_out_discards",
-    "if_out_errors", "if_promiscuous_mode",
+    "if_index",
+    "if_type",
+    ("if_speed", 64),
+    "if_direction",
+    "if_status",
+    ("if_in_octets", 64),
+    "if_in_ucast_pkts",
+    "if_in_multicast_pkts",
+    "if_in_broadcast_pkts",
+    "if_in_discards",
+    "if_in_errors",
+    "if_in_unknown_protos",
+    ("if_out_octets", 64),
+    "if_out_ucast_pkts",
+    "if_out_multicast_pkts",
+    "if_out_broadcast_pkts",
+    "if_out_discards",
+    "if_out_errors",
+    "if_promiscuous_mode",
 ]
 ETHERNET_COUNTERS = [
-    "dot3_stats_alignment_errors", "dot3_stats_fcs_errors",
-    "dot3_stats_single_collision_frames", "dot3_stats_multiple_collision_frames",
-    "dot3_stats_sqe_test_errors", "dot3_stats_deferred_transmissions",
-    "dot3_stats_late_collisions", "dot3_stats_excessive_collisions",
-    "dot3_stats_internal_mac_transmit_errors", "dot3_stats_carrier_sense_errors",
-    "dot3_stats_frame_too_longs", "dot3_stats_internal_mac_receive_errors",
+    "dot3_stats_alignment_errors",
+    "dot3_stats_fcs_errors",
+    "dot3_stats_single_collision_frames",
+    "dot3_stats_multiple_collision_frames",
+    "dot3_stats_sqe_test_errors",
+    "dot3_stats_deferred_transmissions",
+    "dot3_stats_late_collisions",
+    "dot3_stats_excessive_collisions",
+    "dot3_stats_internal_mac_transmit_errors",
+    "dot3_stats_carrier_sense_errors",
+    "dot3_stats_frame_too_longs",
+    "dot3_stats_internal_mac_receive_errors",
     "dot3_stats_symbol_errors",
 ]
 TOKENRING_COUNTERS = [
-    "dot5_stats_line_errors", "dot5_stats_burst_errors", "dot5_stats_ac_errors",
-    "dot5_stats_abort_trans_errors", "dot5_stats_internal_errors",
-    "dot5_stats_lost_frame_errors", "dot5_stats_receive_congestions",
-    "dot5_stats_frame_copied_errors", "dot5_stats_token_errors",
-    "dot5_stats_soft_errors", "dot5_stats_hard_errors", "dot5_stats_signal_loss",
-    "dot5_stats_transmit_beacons", "dot5_stats_recoverys", "dot5_stats_lobe_wires",
-    "dot5_stats_removes", "dot5_stats_singles", "dot5_stats_freq_errors",
+    "dot5_stats_line_errors",
+    "dot5_stats_burst_errors",
+    "dot5_stats_ac_errors",
+    "dot5_stats_abort_trans_errors",
+    "dot5_stats_internal_errors",
+    "dot5_stats_lost_frame_errors",
+    "dot5_stats_receive_congestions",
+    "dot5_stats_frame_copied_errors",
+    "dot5_stats_token_errors",
+    "dot5_stats_soft_errors",
+    "dot5_stats_hard_errors",
+    "dot5_stats_signal_loss",
+    "dot5_stats_transmit_beacons",
+    "dot5_stats_recoverys",
+    "dot5_stats_lobe_wires",
+    "dot5_stats_removes",
+    "dot5_stats_singles",
+    "dot5_stats_freq_errors",
 ]
 VG_COUNTERS = [
-    "dot12_in_high_priority_frames", ("dot12_in_high_priority_octets", 64),
-    "dot12_in_norm_priority_frames", ("dot12_in_norm_priority_octets", 64),
-    "dot12_in_ipm_errors", "dot12_in_oversize_frame_errors", "dot12_in_data_errors",
-    "dot12_in_null_addressed_frames", "dot12_out_high_priority_frames",
-    ("dot12_out_high_priority_octets", 64), "dot12_transition_into_trainings",
-    ("dot12_hc_in_high_priority_octets", 64), ("dot12_hc_in_norm_priority_octets", 64),
+    "dot12_in_high_priority_frames",
+    ("dot12_in_high_priority_octets", 64),
+    "dot12_in_norm_priority_frames",
+    ("dot12_in_norm_priority_octets", 64),
+    "dot12_in_ipm_errors",
+    "dot12_in_oversize_frame_errors",
+    "dot12_in_data_errors",
+    "dot12_in_null_addressed_frames",
+    "dot12_out_high_priority_frames",
+    ("dot12_out_high_priority_octets", 64),
+    "dot12_transition_into_trainings",
+    ("dot12_hc_in_high_priority_octets", 64),
+    ("dot12_hc_in_norm_priority_octets", 64),
     ("dot12_hc_out_high_priority_octets", 64),
 ]
-VLAN_COUNTERS = ["vlan_id", ("octets", 64), "ucast_pkts", "multicast_pkts", "broadcast_pkts", "discards"]
+VLAN_COUNTERS = [
+    "vlan_id",
+    ("octets", 64),
+    "ucast_pkts",
+    "multicast_pkts",
+    "broadcast_pkts",
+    "discards",
+]
 
 
 def counters(variant: str, number: int, layout: list, values: list[int]) -> Pair:
@@ -324,11 +470,19 @@ def numbered(layout: list, start: int) -> list[int]:
     ]
 
 
-def processor(cpu_5s: int, cpu_1m: int, cpu_5m: int, total_memory: int, free_memory: int) -> Pair:
+def processor(
+    cpu_5s: int, cpu_1m: int, cpu_5m: int, total_memory: int, free_memory: int
+) -> Pair:
     return structure(
         "Processor",
         1001,
-        [signed32("cpu_5s", cpu_5s), signed32("cpu_1m", cpu_1m), signed32("cpu_5m", cpu_5m), n64("total_memory", total_memory), n64("free_memory", free_memory)],
+        [
+            signed32("cpu_5s", cpu_5s),
+            signed32("cpu_1m", cpu_1m),
+            signed32("cpu_5m", cpu_5m),
+            n64("total_memory", total_memory),
+            n64("free_memory", free_memory),
+        ],
     )
 
 
@@ -375,15 +529,32 @@ def flow_sample(
     return Pair(data_format(0, number) + opaque(body), tagged(variant, text))
 
 
-def counters_sample(sequence_number: int, source_id: tuple[int, int], records: list[Pair], expanded: bool = False) -> Pair:
+def counters_sample(
+    sequence_number: int,
+    source_id: tuple[int, int],
+    records: list[Pair],
+    expanded: bool = False,
+) -> Pair:
     source_wire, source_text = source(*source_id, expanded)
     body = u32(sequence_number) + source_wire + array([r.wire for r in records])
-    text = {"sequence_number": sequence_number, "source_id": source_text, "records": [r.text for r in records]}
+    text = {
+        "sequence_number": sequence_number,
+        "source_id": source_text,
+        "records": [r.text for r in records],
+    }
     variant, number = ("ExpandedCounters", 4) if expanded else ("Counters", 2)
     return Pair(data_format(0, number) + opaque(body), tagged(variant, text))
 
 
-def discarded_packet(sequence_number, source_id, drops, input_if_index, output_if_index, reason: tuple[int, object], records) -> Pair:
+def discarded_packet(
+    sequence_number,
+    source_id,
+    drops,
+    input_if_index,
+    output_if_index,
+    reason: tuple[int, object],
+    records,
+) -> Pair:
     """`reason` is the code and the name it is printed as."""
     source_wire, source_text = source(*source_id, True)
     body = u32(sequence_number) + source_wire + u32(drops) + u32(input_if_index)
@@ -431,8 +602,6 @@ def raw(payload: bytes) -> tuple[Datagram, None]:
     return Datagram(payload, dst_port=6343), None
 
 
-
-
 def sampled_frame(payload: bytes, src: str = "192.0.2.50") -> bytes:
     """A whole Ethernet frame to sample: UDP between high ports, which
     Wireshark dissects no further."""
@@ -442,7 +611,16 @@ def sampled_frame(payload: bytes, src: str = "192.0.2.50") -> bytes:
 def simple_flow(sequence_number: int, records: list[Pair] | None = None) -> Pair:
     header = sampled_frame(bytes([sequence_number]) * 4)
     records = records or [sampled_header(1, len(header) + 4, 4, header)]
-    return flow_sample(sequence_number, (0, 3), 1000, sequence_number * 1000, 0, (0, 3), (0, 4), records)
+    return flow_sample(
+        sequence_number,
+        (0, 3),
+        1000,
+        sequence_number * 1000,
+        0,
+        (0, 3),
+        (0, 4),
+        records,
+    )
 
 
 def cases() -> list[Case]:
@@ -458,19 +636,63 @@ def cases() -> list[Case]:
             "no bytes. A datagram of no samples, and one with every "
             "integer at its highest.",
             [
-                datagram([simple_flow(1)], agent="192.0.2.10", sub_agent_id=0x0102_0304, sequence_number=0x0506_0708, uptime=0x090A_0B0C),
-                datagram([simple_flow(2)], agent="2001:db8::10", sub_agent_id=1, sequence_number=2, uptime=3),
-                datagram([simple_flow(3)], agent=None, sub_agent_id=4, sequence_number=5, uptime=6),
-                datagram([], agent="192.0.2.10", sub_agent_id=7, sequence_number=8, uptime=9),
-                datagram([simple_flow(4)], agent="255.255.255.255", sub_agent_id=2**32 - 1, sequence_number=2**32 - 1, uptime=2**32 - 1),
+                datagram(
+                    [simple_flow(1)],
+                    agent="192.0.2.10",
+                    sub_agent_id=0x0102_0304,
+                    sequence_number=0x0506_0708,
+                    uptime=0x090A_0B0C,
+                ),
+                datagram(
+                    [simple_flow(2)],
+                    agent="2001:db8::10",
+                    sub_agent_id=1,
+                    sequence_number=2,
+                    uptime=3,
+                ),
+                datagram(
+                    [simple_flow(3)],
+                    agent=None,
+                    sub_agent_id=4,
+                    sequence_number=5,
+                    uptime=6,
+                ),
+                datagram(
+                    [], agent="192.0.2.10", sub_agent_id=7, sequence_number=8, uptime=9
+                ),
+                datagram(
+                    [simple_flow(4)],
+                    agent="255.255.255.255",
+                    sub_agent_id=2**32 - 1,
+                    sequence_number=2**32 - 1,
+                    uptime=2**32 - 1,
+                ),
             ],
             tshark={
                 "sflow_245.version": ["5"] * 5,
                 "sflow_245.agent": ["192.0.2.10", "192.0.2.10", "255.255.255.255"],
                 "sflow_245.agent.v6": ["2001:db8::10"],
-                "sflow_245.sub_agent_id": [str(0x0102_0304), "1", "4", "7", str(2**32 - 1)],
-                "sflow_245.sequence_number": [str(0x0506_0708), "2", "5", "8", str(2**32 - 1)],
-                "sflow_245.sysuptime": [str(0x090A_0B0C), "3", "6", "9", str(2**32 - 1)],
+                "sflow_245.sub_agent_id": [
+                    str(0x0102_0304),
+                    "1",
+                    "4",
+                    "7",
+                    str(2**32 - 1),
+                ],
+                "sflow_245.sequence_number": [
+                    str(0x0506_0708),
+                    "2",
+                    "5",
+                    "8",
+                    str(2**32 - 1),
+                ],
+                "sflow_245.sysuptime": [
+                    str(0x090A_0B0C),
+                    "3",
+                    "6",
+                    "9",
+                    str(2**32 - 1),
+                ],
                 "sflow_245.numsamples": ["1", "1", "1", "0", "1"],
             },
         )
@@ -490,24 +712,67 @@ def cases() -> list[Case]:
             [
                 datagram(
                     [
-                        flow_sample(0x0102_0304, (0, 0x05_0607), 0x0809_0A0B, 0x0C0D_0E0F, 0x1011_1213, (0, 0x0415_1617), (0, 0x0819_1A1B), [sampled_header(1, len(header) + 4, 4, header)]),
-                        flow_sample(2**32 - 1, (255, 2**24 - 1), 2**32 - 1, 2**32 - 1, 2**32 - 1, (3, 2**30 - 1), (3, 2**30 - 1), [extended_switch(1, 2, 3, 4)]),
+                        flow_sample(
+                            0x0102_0304,
+                            (0, 0x05_0607),
+                            0x0809_0A0B,
+                            0x0C0D_0E0F,
+                            0x1011_1213,
+                            (0, 0x0415_1617),
+                            (0, 0x0819_1A1B),
+                            [sampled_header(1, len(header) + 4, 4, header)],
+                        ),
+                        flow_sample(
+                            2**32 - 1,
+                            (255, 2**24 - 1),
+                            2**32 - 1,
+                            2**32 - 1,
+                            2**32 - 1,
+                            (3, 2**30 - 1),
+                            (3, 2**30 - 1),
+                            [extended_switch(1, 2, 3, 4)],
+                        ),
                         flow_sample(7, (0, 1), 1, 7, 0, (0, 1), (0, 2), []),
                     ]
                 )
             ],
             tshark={
                 "sflow_245.numsamples": ["3"],
-                "sflow.flow_sample.sequence_number": [str(0x0102_0304), str(2**32 - 1), "7"],
-                "sflow.flow_sample.sampling_rate": [str(0x0809_0A0B), str(2**32 - 1), "1"],
-                "sflow.flow_sample.sample_pool": [str(0x0C0D_0E0F), str(2**32 - 1), "7"],
-                "sflow.flow_sample.dropped_packets": [str(0x1011_1213), str(2**32 - 1), "0"],
+                "sflow.flow_sample.sequence_number": [
+                    str(0x0102_0304),
+                    str(2**32 - 1),
+                    "7",
+                ],
+                "sflow.flow_sample.sampling_rate": [
+                    str(0x0809_0A0B),
+                    str(2**32 - 1),
+                    "1",
+                ],
+                "sflow.flow_sample.sample_pool": [
+                    str(0x0C0D_0E0F),
+                    str(2**32 - 1),
+                    "7",
+                ],
+                "sflow.flow_sample.dropped_packets": [
+                    str(0x1011_1213),
+                    str(2**32 - 1),
+                    "0",
+                ],
             },
         )
     )
 
     def encoded(sequence_number: int, source_id, input, output) -> Pair:
-        return flow_sample(sequence_number, source_id, 100, sequence_number * 100, 0, input, output, [extended_switch(10, 0, 20, 0)])
+        return flow_sample(
+            sequence_number,
+            source_id,
+            100,
+            sequence_number * 100,
+            0,
+            input,
+            output,
+            [extended_switch(10, 0, 20, 0)],
+        )
 
     out.append(
         case(
@@ -534,7 +799,15 @@ def cases() -> list[Case]:
                 )
             ],
             tshark={
-                "sflow.flow_sample.source_id_class": ["0", "1", "2", "0", "0", "0", "0"],
+                "sflow.flow_sample.source_id_class": [
+                    "0",
+                    "1",
+                    "2",
+                    "0",
+                    "0",
+                    "0",
+                    "0",
+                ],
                 "sflow.flow_sample.index": ["2", "100", "5000", "5", "6", "7", "8"],
             },
         )
@@ -551,16 +824,50 @@ def cases() -> list[Case]:
             [
                 datagram(
                     [
-                        flow_sample(1, (0, 2**24), 2000, 2000, 0, (0, 2**30), (0, 2**30 + 1), [sampled_header(1, len(header) + 4, 4, header)], expanded=True),
-                        flow_sample(2, (1, 4094), 2000, 4000, 5, (0, 9), (2, 3), [extended_switch(4094, 7, 4094, 7)], expanded=True),
-                        flow_sample(2**32 - 1, (2**32 - 1, 2**32 - 1), 2**32 - 1, 2**32 - 1, 2**32 - 1, (2**32 - 1, 2**32 - 1), (2**32 - 1, 2**32 - 1), [], expanded=True),
+                        flow_sample(
+                            1,
+                            (0, 2**24),
+                            2000,
+                            2000,
+                            0,
+                            (0, 2**30),
+                            (0, 2**30 + 1),
+                            [sampled_header(1, len(header) + 4, 4, header)],
+                            expanded=True,
+                        ),
+                        flow_sample(
+                            2,
+                            (1, 4094),
+                            2000,
+                            4000,
+                            5,
+                            (0, 9),
+                            (2, 3),
+                            [extended_switch(4094, 7, 4094, 7)],
+                            expanded=True,
+                        ),
+                        flow_sample(
+                            2**32 - 1,
+                            (2**32 - 1, 2**32 - 1),
+                            2**32 - 1,
+                            2**32 - 1,
+                            2**32 - 1,
+                            (2**32 - 1, 2**32 - 1),
+                            (2**32 - 1, 2**32 - 1),
+                            [],
+                            expanded=True,
+                        ),
                     ]
                 )
             ],
             tshark={
                 "sflow.flow_sample.sequence_number": ["1", "2", str(2**32 - 1)],
                 "sflow.flow_sample.source_id_type": ["0", "1", str(2**32 - 1)],
-                "sflow.flow_sample.source_id_index": [str(2**24), "4094", str(2**32 - 1)],
+                "sflow.flow_sample.source_id_index": [
+                    str(2**24),
+                    "4094",
+                    str(2**32 - 1),
+                ],
                 "sflow.flow_sample.sampling_rate": ["2000", "2000", str(2**32 - 1)],
             },
         )
@@ -583,25 +890,76 @@ def cases() -> list[Case]:
                         counters_sample(
                             0x0102_0304,
                             (0, 0x05_0607),
-                            [counters("IfCounters", 1, IF_COUNTERS, if_values), counters("EthernetCounters", 2, ETHERNET_COUNTERS, numbered(ETHERNET_COUNTERS, 200))],
+                            [
+                                counters("IfCounters", 1, IF_COUNTERS, if_values),
+                                counters(
+                                    "EthernetCounters",
+                                    2,
+                                    ETHERNET_COUNTERS,
+                                    numbered(ETHERNET_COUNTERS, 200),
+                                ),
+                            ],
                         ),
                         counters_sample(
                             2,
                             (0, 2**24 + 9),
                             [
-                                counters("TokenringCounters", 3, TOKENRING_COUNTERS, numbered(TOKENRING_COUNTERS, 300)),
-                                counters("VgCounters", 4, VG_COUNTERS, numbered(VG_COUNTERS, 400)),
-                                counters("VlanCounters", 5, VLAN_COUNTERS, numbered(VLAN_COUNTERS, 500)),
+                                counters(
+                                    "TokenringCounters",
+                                    3,
+                                    TOKENRING_COUNTERS,
+                                    numbered(TOKENRING_COUNTERS, 300),
+                                ),
+                                counters(
+                                    "VgCounters",
+                                    4,
+                                    VG_COUNTERS,
+                                    numbered(VG_COUNTERS, 400),
+                                ),
+                                counters(
+                                    "VlanCounters",
+                                    5,
+                                    VLAN_COUNTERS,
+                                    numbered(VLAN_COUNTERS, 500),
+                                ),
                             ],
                             expanded=True,
                         ),
-                        counters_sample(3, (2, 1), [processor(1234, 5678, 9999, 2**34, 2**33), processor(-1, -1, -1, 2**64 - 1, 0)]),
-                        counters_sample(4, (0, 1), [counters("IfCounters", 1, IF_COUNTERS, [(2**64 - 1) if isinstance(f, tuple) else 2**32 - 1 for f in IF_COUNTERS])]),
+                        counters_sample(
+                            3,
+                            (2, 1),
+                            [
+                                processor(1234, 5678, 9999, 2**34, 2**33),
+                                processor(-1, -1, -1, 2**64 - 1, 0),
+                            ],
+                        ),
+                        counters_sample(
+                            4,
+                            (0, 1),
+                            [
+                                counters(
+                                    "IfCounters",
+                                    1,
+                                    IF_COUNTERS,
+                                    [
+                                        (2**64 - 1)
+                                        if isinstance(f, tuple)
+                                        else 2**32 - 1
+                                        for f in IF_COUNTERS
+                                    ],
+                                )
+                            ],
+                        ),
                     ]
                 )
             ],
             tshark={
-                "sflow.counters_sample.sequence_number": [str(0x0102_0304), "2", "3", "4"],
+                "sflow.counters_sample.sequence_number": [
+                    str(0x0102_0304),
+                    "2",
+                    "3",
+                    "4",
+                ],
                 "sflow_245.ifindex": [str(if_values[0]), str(2**32 - 1)],
                 "sflow_245.ifspeed": [str(if_values[2]), str(2**64 - 1)],
                 "sflow_245.ifinoct": [str(if_values[5]), str(2**64 - 1)],
@@ -637,21 +995,73 @@ def cases() -> list[Case]:
             [
                 datagram(
                     [
-                        simple_flow(1, [sampled_header(1, 1518, 4, frames[0]), extended_switch(1, 0, 2, 0)]),
-                        simple_flow(2, [sampled_header(1, 64, 8, frames[1]), extended_switch(3, 0, 4, 0)]),
-                        simple_flow(3, [sampled_header(1, 9018, 4, frames[2]), extended_switch(5, 0, 6, 0)]),
-                        simple_flow(4, [sampled_header(1, 2**32 - 1, 2**32 - 1, frames[3]), extended_switch(7, 0, 8, 0)]),
-                        simple_flow(5, [sampled_header(11, len(ip_packet), 0, ip_packet)]),
-                        simple_flow(6, [sampled_header(99, 100, 0, b"\x01\x02\x03\x04\x05")]),
+                        simple_flow(
+                            1,
+                            [
+                                sampled_header(1, 1518, 4, frames[0]),
+                                extended_switch(1, 0, 2, 0),
+                            ],
+                        ),
+                        simple_flow(
+                            2,
+                            [
+                                sampled_header(1, 64, 8, frames[1]),
+                                extended_switch(3, 0, 4, 0),
+                            ],
+                        ),
+                        simple_flow(
+                            3,
+                            [
+                                sampled_header(1, 9018, 4, frames[2]),
+                                extended_switch(5, 0, 6, 0),
+                            ],
+                        ),
+                        simple_flow(
+                            4,
+                            [
+                                sampled_header(1, 2**32 - 1, 2**32 - 1, frames[3]),
+                                extended_switch(7, 0, 8, 0),
+                            ],
+                        ),
+                        simple_flow(
+                            5, [sampled_header(11, len(ip_packet), 0, ip_packet)]
+                        ),
+                        simple_flow(
+                            6, [sampled_header(99, 100, 0, b"\x01\x02\x03\x04\x05")]
+                        ),
                         simple_flow(7, [sampled_header(1, 60, 4, b"")]),
                     ]
                 )
             ],
             tshark={
                 "sflow_245.header_protocol": ["1", "1", "1", "1", "11", "99", "1"],
-                "sflow_245.header.frame_length": ["1518", "64", "9018", str(2**32 - 1), str(len(ip_packet)), "100", "60"],
-                "sflow_245.header.payload_stripped": ["4", "8", "4", str(2**32 - 1), "0", "0", "4"],
-                "sflow_245.header.sampled_header_length": ["44", "45", "46", "47", str(len(ip_packet)), "5", "0"],
+                "sflow_245.header.frame_length": [
+                    "1518",
+                    "64",
+                    "9018",
+                    str(2**32 - 1),
+                    str(len(ip_packet)),
+                    "100",
+                    "60",
+                ],
+                "sflow_245.header.payload_stripped": [
+                    "4",
+                    "8",
+                    "4",
+                    str(2**32 - 1),
+                    "0",
+                    "0",
+                    "4",
+                ],
+                "sflow_245.header.sampled_header_length": [
+                    "44",
+                    "45",
+                    "46",
+                    "47",
+                    str(len(ip_packet)),
+                    "5",
+                    "0",
+                ],
                 "sflow_245.vlan.in": ["1", "3", "5", "7"],
             },
         )
@@ -671,18 +1081,57 @@ def cases() -> list[Case]:
                         simple_flow(
                             1,
                             [
-                                sampled_ethernet(1518, "02:00:00:00:00:aa", "02:00:00:00:00:bb", 0x0800),
-                                sampled_ipv4(1500, 6, "192.0.2.1", "198.51.100.1", 51000, 443, 0x1B, 0xB8),
+                                sampled_ethernet(
+                                    1518,
+                                    "02:00:00:00:00:aa",
+                                    "02:00:00:00:00:bb",
+                                    0x0800,
+                                ),
+                                sampled_ipv4(
+                                    1500,
+                                    6,
+                                    "192.0.2.1",
+                                    "198.51.100.1",
+                                    51000,
+                                    443,
+                                    0x1B,
+                                    0xB8,
+                                ),
                             ],
                         ),
                         simple_flow(
                             2,
                             [
-                                sampled_ethernet(86, "02:11:22:33:44:55", "ff:ff:ff:ff:ff:ff", 0x86DD),
-                                sampled_ipv6(72, 17, "2001:db8:1::1", "2001:db8:2::2", 53, 5353, 0, 0x2E),
+                                sampled_ethernet(
+                                    86, "02:11:22:33:44:55", "ff:ff:ff:ff:ff:ff", 0x86DD
+                                ),
+                                sampled_ipv6(
+                                    72,
+                                    17,
+                                    "2001:db8:1::1",
+                                    "2001:db8:2::2",
+                                    53,
+                                    5353,
+                                    0,
+                                    0x2E,
+                                ),
                             ],
                         ),
-                        simple_flow(3, [sampled_ipv4(2**32 - 1, 255, "255.255.255.255", "0.0.0.0", 65535, 0, 0xFF, 0xFF)]),
+                        simple_flow(
+                            3,
+                            [
+                                sampled_ipv4(
+                                    2**32 - 1,
+                                    255,
+                                    "255.255.255.255",
+                                    "0.0.0.0",
+                                    65535,
+                                    0,
+                                    0xFF,
+                                    0xFF,
+                                )
+                            ],
+                        ),
                     ]
                 )
             ],
@@ -715,11 +1164,45 @@ def cases() -> list[Case]:
                             [
                                 extended_switch(100, 3, 200, 5),
                                 extended_router("203.0.113.1", 24, 16),
-                                extended_gateway("203.0.113.254", 64496, 64497, 64498, [("as_sequence", [64499, 64500]), ("as_set", [64501, 64502, 64503]), ("as_sequence", [4_200_000_000])], [0xFDE8_0064, 0xFFFF_FF01], 150),
+                                extended_gateway(
+                                    "203.0.113.254",
+                                    64496,
+                                    64497,
+                                    64498,
+                                    [
+                                        ("as_sequence", [64499, 64500]),
+                                        ("as_set", [64501, 64502, 64503]),
+                                        ("as_sequence", [4_200_000_000]),
+                                    ],
+                                    [0xFDE8_0064, 0xFFFF_FF01],
+                                    150,
+                                ),
                             ],
                         ),
-                        simple_flow(2, [extended_router("2001:db8:ffff::1", 48, 64), extended_gateway("2001:db8:ffff::fe", 64496, 0, 0, [], [], 100)]),
-                        simple_flow(3, [extended_router(None, 0, 0), extended_gateway(None, 1, 2, 3, [("as_set", []), ("as_sequence", [64510])], [1], 2**32 - 1)]),
+                        simple_flow(
+                            2,
+                            [
+                                extended_router("2001:db8:ffff::1", 48, 64),
+                                extended_gateway(
+                                    "2001:db8:ffff::fe", 64496, 0, 0, [], [], 100
+                                ),
+                            ],
+                        ),
+                        simple_flow(
+                            3,
+                            [
+                                extended_router(None, 0, 0),
+                                extended_gateway(
+                                    None,
+                                    1,
+                                    2,
+                                    3,
+                                    [("as_set", []), ("as_sequence", [64510])],
+                                    [1],
+                                    2**32 - 1,
+                                ),
+                            ],
+                        ),
                     ]
                 )
             ],
@@ -736,7 +1219,18 @@ def cases() -> list[Case]:
                 "sflow_245.srcAS": ["64497", "0", "2"],
                 "sflow_245.peerAS": ["64498", "0", "3"],
                 # Wireshark lists the communities under the same field.
-                "sflow_245.dstAS": ["64499", "64500", "64501", "64502", "64503", "4200000000", str(0xFDE8_0064), str(0xFFFF_FF01), "64510", "1"],
+                "sflow_245.dstAS": [
+                    "64499",
+                    "64500",
+                    "64501",
+                    "64502",
+                    "64503",
+                    "4200000000",
+                    str(0xFDE8_0064),
+                    str(0xFFFF_FF01),
+                    "64510",
+                    "1",
+                ],
                 "sflow_245.localpref": ["150", "100", str(2**32 - 1)],
             },
         )
@@ -754,10 +1248,31 @@ def cases() -> list[Case]:
             [
                 datagram(
                     [
-                        simple_flow(1, [extended_user(106, "josé".encode(), 3, b"bob"), extended_url(1, "/", "a.example")]),
-                        simple_flow(2, [extended_user(0, b"", 0, b""), extended_url(2, "", "")]),
-                        simple_flow(3, [extended_user(3, b"a", 3, b"ab"), extended_url(1, "/ab", "abcd")]),
-                        simple_flow(4, [extended_user(3, b"abcdefg", 3, b"abcdefgh"), extended_url(2, "/index.html?q=1", "www.example.com"), extended_switch(1, 2, 3, 4)]),
+                        simple_flow(
+                            1,
+                            [
+                                extended_user(106, "josé".encode(), 3, b"bob"),
+                                extended_url(1, "/", "a.example"),
+                            ],
+                        ),
+                        simple_flow(
+                            2, [extended_user(0, b"", 0, b""), extended_url(2, "", "")]
+                        ),
+                        simple_flow(
+                            3,
+                            [
+                                extended_user(3, b"a", 3, b"ab"),
+                                extended_url(1, "/ab", "abcd"),
+                            ],
+                        ),
+                        simple_flow(
+                            4,
+                            [
+                                extended_user(3, b"abcdefg", 3, b"abcdefgh"),
+                                extended_url(2, "/index.html?q=1", "www.example.com"),
+                                extended_switch(1, 2, 3, 4),
+                            ],
+                        ),
                     ]
                 )
             ],
@@ -784,9 +1299,27 @@ def cases() -> list[Case]:
             [
                 datagram(
                     [
-                        simple_flow(1, [extended_mpls("203.0.113.1", [pe, vpn], [vpn]), extended_nat("192.0.2.10", "198.51.100.20")]),
-                        simple_flow(2, [extended_mpls("2001:db8::1", [vpn], []), extended_nat(None, "2001:db8::2")]),
-                        simple_flow(3, [extended_mpls(None, [], [2**32 - 1]), extended_nat(None, None)]),
+                        simple_flow(
+                            1,
+                            [
+                                extended_mpls("203.0.113.1", [pe, vpn], [vpn]),
+                                extended_nat("192.0.2.10", "198.51.100.20"),
+                            ],
+                        ),
+                        simple_flow(
+                            2,
+                            [
+                                extended_mpls("2001:db8::1", [vpn], []),
+                                extended_nat(None, "2001:db8::2"),
+                            ],
+                        ),
+                        simple_flow(
+                            3,
+                            [
+                                extended_mpls(None, [], [2**32 - 1]),
+                                extended_nat(None, None),
+                            ],
+                        ),
                         simple_flow(
                             4,
                             [
@@ -827,7 +1360,11 @@ def cases() -> list[Case]:
                 "sflow_5.extended_mpls.ftn_mask": ["1", "0"],
                 "sflow_5.extended_mpls.fec_address_prefix_length": ["24", "128"],
                 "sflow_5.extended_vlan_tunnel.number_of_layers": ["2", "1", "0"],
-                "sflow_5.extended_vlan_tunnel.tpid_tci_pair": [str(0x88A8_0064), str(0x8100_00C8), str(0x8100_0001)],
+                "sflow_5.extended_vlan_tunnel.tpid_tci_pair": [
+                    str(0x88A8_0064),
+                    str(0x8100_00C8),
+                    str(0x8100_0001),
+                ],
             },
         )
     )
@@ -849,8 +1386,28 @@ def cases() -> list[Case]:
                 datagram(
                     [
                         vendor_sample,
-                        simple_flow(1, [unknown(4413, 7, b"\x01\x02\x03\x04\x05\x06\x07\x08"), extended_switch(1, 0, 2, 0), unknown(0, 4000, b"\xaa\xbb\xcc")]),
-                        counters_sample(2, (0, 3), [unknown(2**20 - 1, 4095, b"\xff" * 5), counters("VlanCounters", 5, VLAN_COUNTERS, numbered(VLAN_COUNTERS, 1)), unknown(0, 3000, b"")]),
+                        simple_flow(
+                            1,
+                            [
+                                unknown(4413, 7, b"\x01\x02\x03\x04\x05\x06\x07\x08"),
+                                extended_switch(1, 0, 2, 0),
+                                unknown(0, 4000, b"\xaa\xbb\xcc"),
+                            ],
+                        ),
+                        counters_sample(
+                            2,
+                            (0, 3),
+                            [
+                                unknown(2**20 - 1, 4095, b"\xff" * 5),
+                                counters(
+                                    "VlanCounters",
+                                    5,
+                                    VLAN_COUNTERS,
+                                    numbered(VLAN_COUNTERS, 1),
+                                ),
+                                unknown(0, 3000, b""),
+                            ],
+                        ),
                         unknown(0, 4000, b"\x00\x00\x00\x01"),
                         simple_flow(3),
                     ]
@@ -872,15 +1429,58 @@ def cases() -> list[Case]:
             "agent reached over IPv6: each datagram is read on its own, "
             "its samples in order.",
             [
-                datagram([simple_flow(1), counters_sample(1, (0, 3), [counters("VlanCounters", 5, VLAN_COUNTERS, numbered(VLAN_COUNTERS, 10))]), simple_flow(2)], sub_agent_id=1),
-                datagram([simple_flow(1), simple_flow(2), simple_flow(3)], sub_agent_id=2, sequence_number=1),
                 datagram(
-                    [flow_sample(1, (0, 2**24), 500, 500, 0, (0, 2**24), (0, 2**24 + 1), [extended_switch(1, 0, 1, 0)], expanded=True), counters_sample(1, (0, 2**24), [processor(100, 200, 300, 1000, 500)], expanded=True)],
+                    [
+                        simple_flow(1),
+                        counters_sample(
+                            1,
+                            (0, 3),
+                            [
+                                counters(
+                                    "VlanCounters",
+                                    5,
+                                    VLAN_COUNTERS,
+                                    numbered(VLAN_COUNTERS, 10),
+                                )
+                            ],
+                        ),
+                        simple_flow(2),
+                    ],
+                    sub_agent_id=1,
+                ),
+                datagram(
+                    [simple_flow(1), simple_flow(2), simple_flow(3)],
+                    sub_agent_id=2,
+                    sequence_number=1,
+                ),
+                datagram(
+                    [
+                        flow_sample(
+                            1,
+                            (0, 2**24),
+                            500,
+                            500,
+                            0,
+                            (0, 2**24),
+                            (0, 2**24 + 1),
+                            [extended_switch(1, 0, 1, 0)],
+                            expanded=True,
+                        ),
+                        counters_sample(
+                            1,
+                            (0, 2**24),
+                            [processor(100, 200, 300, 1000, 500)],
+                            expanded=True,
+                        ),
+                    ],
                     agent="2001:db8::2",
                     src="2001:db8::2",
                 ),
             ],
-            tshark={"sflow_245.numsamples": ["3", "3", "2"], "sflow_245.sub_agent_id": ["1", "2", "0"]},
+            tshark={
+                "sflow_245.numsamples": ["3", "3", "2"],
+                "sflow_245.sub_agent_id": ["1", "2", "0"],
+            },
         )
     )
 
@@ -899,10 +1499,43 @@ def cases() -> list[Case]:
             [
                 datagram(
                     [
-                        discarded_packet(0x0102_0304, (0, 0x0506_0708), 0x090A_0B0C, 0x0D0E_0F10, 0x1112_1314, (258, "acl"), [sampled_header(1, len(discarded) + 4, 4, discarded), extended_acl(101, "edge-in", 1), extended_egress_queue(3)]),
-                        discarded_packet(2, (0, 7), 0, 7, 0, (257, "ttl_exceeded"), [sampled_header(1, len(discarded) + 4, 4, discarded), extended_function("ip_forward")]),
-                        discarded_packet(3, (0, 8), 0, 0, 8, (0, "net_unreachable"), [extended_acl(0, "", 0), extended_acl(2, "out", 2)]),
-                        discarded_packet(4, (0, 9), 1, 9, 0, (9999, {"unassigned": 9999}), []),
+                        discarded_packet(
+                            0x0102_0304,
+                            (0, 0x0506_0708),
+                            0x090A_0B0C,
+                            0x0D0E_0F10,
+                            0x1112_1314,
+                            (258, "acl"),
+                            [
+                                sampled_header(1, len(discarded) + 4, 4, discarded),
+                                extended_acl(101, "edge-in", 1),
+                                extended_egress_queue(3),
+                            ],
+                        ),
+                        discarded_packet(
+                            2,
+                            (0, 7),
+                            0,
+                            7,
+                            0,
+                            (257, "ttl_exceeded"),
+                            [
+                                sampled_header(1, len(discarded) + 4, 4, discarded),
+                                extended_function("ip_forward"),
+                            ],
+                        ),
+                        discarded_packet(
+                            3,
+                            (0, 8),
+                            0,
+                            0,
+                            8,
+                            (0, "net_unreachable"),
+                            [extended_acl(0, "", 0), extended_acl(2, "out", 2)],
+                        ),
+                        discarded_packet(
+                            4, (0, 9), 1, 9, 0, (9999, {"unassigned": 9999}), []
+                        ),
                     ]
                 )
             ],
@@ -936,12 +1569,13 @@ def cases() -> list[Case]:
         )
     )
 
-
     def extended(pair: Pair, extra: bytes) -> Pair:
         """A sample or record with `extra` bytes at the end of its
         structure, as an enterprise may extend it."""
         length = int.from_bytes(pair.wire[4:8], "big")
-        return Pair(pair.wire[:4] + opaque(pair.wire[8 : 8 + length] + extra), pair.text)
+        return Pair(
+            pair.wire[:4] + opaque(pair.wire[8 : 8 + length] + extra), pair.text
+        )
 
     ipv4 = sampled_ipv4(1500, 6, "192.0.2.1", "198.51.100.1", 51000, 443, 0x1B, 0xB8)
     switch = extended_switch(10, 0, 20, 0)
@@ -957,7 +1591,13 @@ def cases() -> list[Case]:
             "skipped, and what follows it is read.",
             [
                 datagram([simple_flow(1, [extended(ipv4, u32(7)), switch])]),
-                datagram([extended(simple_flow(2), u32(0xDEAD) + u32(0xBEEF)), simple_flow(3)], sequence_number=2),
+                datagram(
+                    [
+                        extended(simple_flow(2), u32(0xDEAD) + u32(0xBEEF)),
+                        simple_flow(3),
+                    ],
+                    sequence_number=2,
+                ),
             ],
             clean=False,
         )
@@ -967,7 +1607,9 @@ def cases() -> list[Case]:
     padded = sampled_header(1, 64, 4, header_45)
     padded = Pair(padded.wire[:-3] + b"\xff\xff\xff", padded.text)
     bad_router = unknown(0, 1002, u32(3) + u32(0) + u32(24) + u32(24))
-    good, good_text = datagram([simple_flow(4, [bad_router, ipv4, padded])], sequence_number=4)
+    good, good_text = datagram(
+        [simple_flow(4, [bad_router, ipv4, padded])], sequence_number=4
+    )
     out.append(
         case(
             "s5_records_that_do_not_parse",
@@ -978,7 +1620,14 @@ def cases() -> list[Case]:
             "sampled_header of 45 bytes whose 3 padding bytes are not zero "
             "is read, the padding skipped. 8 bytes after the last sample "
             "of a datagram are left alone.",
-            [(Datagram(good.payload + bytes(8), src=good.src, dst_port=good.dst_port), good_text)],
+            [
+                (
+                    Datagram(
+                        good.payload + bytes(8), src=good.src, dst_port=good.dst_port
+                    ),
+                    good_text,
+                )
+            ],
             clean=False,
         )
     )

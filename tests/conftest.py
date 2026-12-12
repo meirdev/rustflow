@@ -61,9 +61,7 @@ def enrich_args() -> list[str]:
 
 @pytest.fixture
 def collect(rustflow_bin: Path) -> Callable[..., bytes]:
-    def run(
-        pcap: Path, protocol: str, *args: str, output: Path | None = None
-    ) -> bytes:
+    def run(pcap: Path, protocol: str, *args: str, output: Path | None = None) -> bytes:
         cmd = [rustflow_bin, "collect", "--input", f"{protocol}+pcap://{pcap}"]
         cmd += args
         if output is not None:

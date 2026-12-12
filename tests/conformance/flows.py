@@ -30,7 +30,7 @@ stops the generator.
 
 import ipaddress
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 NS = 1_000_000_000
 MS = 1_000_000
@@ -55,8 +55,12 @@ def common_flows(packets: list[tuple[int, str, dict]]) -> list[dict]:
         elif protocol == "sflow_v5":
             out += sflow_v5(base, packet)
         else:
-            out += templated(base, sender, protocol, packet, exporters.setdefault(sender, Exporter()))
-    return [{key: value for key, value in flow.items() if value is not None} for flow in out]
+            out += templated(
+                base, sender, protocol, packet, exporters.setdefault(sender, Exporter())
+            )
+    return [
+        {key: value for key, value in flow.items() if value is not None} for flow in out
+    ]
 
 
 # Values as `--format raw` prints them.
@@ -86,7 +90,9 @@ def mac(value) -> str | None:
 def instant(text: str) -> tuple[int, int]:
     """An RFC 3339 time as Unix seconds and nanoseconds."""
     whole, _, fraction = text.partition(".")
-    seconds = int(datetime.fromisoformat(whole).replace(tzinfo=timezone.utc).timestamp())
+    seconds = int(
+        datetime.fromisoformat(whole).replace(tzinfo=UTC).timestamp()
+    )
     return seconds, int(fraction.ljust(9, "0")) if fraction else 0
 
 
@@ -184,7 +190,11 @@ def extent(v9: bool, scopes: list[dict]) -> str:
         if any(not isinstance(t, str) or t in V9_PARTIAL for t in types):
             return "partial"
         return "system" if "system" in types else "domain"
-    partial = any(s.get("enterprise_number") is None and s["information_element_id"] in IPFIX_PARTIAL for s in scopes)
+    partial = any(
+        s.get("enterprise_number") is None
+        and s["information_element_id"] in IPFIX_PARTIAL
+        for s in scopes
+    )
     return "partial" if partial else "domain"
 
 
@@ -220,7 +230,9 @@ class Sampling:
             if self.packet_space is None:
                 rate = self.packet_interval
             else:
-                rate = whole_ratio(self.packet_interval, self.packet_interval + self.packet_space)
+                rate = whole_ratio(
+                    self.packet_interval, self.packet_interval + self.packet_space
+                )
         return rate or None
 
 
@@ -256,7 +268,11 @@ class Exporter:
             self.rates["system"] = rate
         if sampling.sampler is None:
             if extent != "partial":
-                key = ("domain", domain) if sampling.template is None else ("template", domain, sampling.template)
+                key = (
+                    ("domain", domain)
+                    if sampling.template is None
+                    else ("template", domain, sampling.template)
+                )
                 self.rates[key] = rate
             return
         self.rates["sampler", domain, sampling.sampler] = rate
@@ -264,13 +280,20 @@ class Exporter:
         known = self.rates.get(("any sampler", domain))
         if known == CONFLICT:
             return
-        self.rates["any sampler", domain] = CONFLICT if known not in (None, rate) else rate
+        self.rates["any sampler", domain] = (
+            CONFLICT if known not in (None, rate) else rate
+        )
 
     def rate(self, domain: int, template: int, sampler: int | None) -> int | None:
         keys = []
         if sampler is not None:
             keys += [("sampler", domain, sampler), ("exporter sampler", sampler)]
-        keys += [("template", domain, template), ("domain", domain), ("any sampler", domain), "system"]
+        keys += [
+            ("template", domain, template),
+            ("domain", domain),
+            ("any sampler", domain),
+            "system",
+        ]
         for key in keys:
             rate = self.rates.get(key)
             if rate not in (None, CONFLICT):
@@ -289,7 +312,9 @@ def elements(record: dict):
             yield name, value
 
 
-def templated(base: dict, sender: str, protocol: str, packet: dict, exporter: Exporter) -> list[dict]:
+def templated(
+    base: dict, sender: str, protocol: str, packet: dict, exporter: Exporter
+) -> list[dict]:
     v9 = protocol == "netflow_v9"
     domain = packet["source_id"] if v9 else packet["observation_domain_id"]
     sets = packet["flow_sets"] if v9 else packet["sets"]
@@ -299,7 +324,9 @@ def templated(base: dict, sender: str, protocol: str, packet: dict, exporter: Ex
     for flow_set in sets:
         if flow_set["type"] == "options_templates":
             for template in flow_set["templates"]:
-                exporter.scopes[domain, template["template_id"]] = template["scope_fields"]
+                exporter.scopes[domain, template["template_id"]] = template[
+                    "scope_fields"
+                ]
         elif flow_set["type"] == "options_data":
             scopes = exporter.scopes.get((domain, flow_set["template_id"]), [])
             for record in flow_set["records"]:
@@ -310,7 +337,11 @@ def templated(base: dict, sender: str, protocol: str, packet: dict, exporter: Ex
     else:
         export_secs = packet["export_time"]
         init_ms = exporter.init_ms.get(domain)
-        uptime = (export_secs * 1000 - init_ms) % ERA if init_ms is not None and export_secs * 1000 >= init_ms else None
+        uptime = (
+            (export_secs * 1000 - init_ms) % ERA
+            if init_ms is not None and export_secs * 1000 >= init_ms
+            else None
+        )
 
     flow = base | {
         "sampler_address": sender,
@@ -322,7 +353,15 @@ def templated(base: dict, sender: str, protocol: str, packet: dict, exporter: Ex
         if flow_set["type"] != "data":
             continue
         for record in flow_set["records"]:
-            flow_record = record_flow(dict(flow), record, export_secs, uptime, exporter, domain, flow_set["template_id"])
+            flow_record = record_flow(
+                dict(flow),
+                record,
+                export_secs,
+                uptime,
+                exporter,
+                domain,
+                flow_set["template_id"],
+            )
             # RFC 3954 section 8: without IP_PROTOCOL_VERSION, version 4 is
             # assumed.
             if v9 and flow_record.get("etype") is None and "ipVersion" not in record:
@@ -331,7 +370,15 @@ def templated(base: dict, sender: str, protocol: str, packet: dict, exporter: Ex
     return out
 
 
-def record_flow(flow: dict, record: dict, export_secs: int, uptime: int | None, exporter: Exporter, domain: int, template: int) -> dict:
+def record_flow(
+    flow: dict,
+    record: dict,
+    export_secs: int,
+    uptime: int | None,
+    exporter: Exporter,
+    domain: int,
+    template: int,
+) -> dict:
     section = packet_section(record)
     if section is not None:
         dissect(flow, *section)
@@ -444,23 +491,43 @@ def record_flow(flow: dict, record: dict, export_secs: int, uptime: int | None, 
                 put("time_flow_start_ns", uptime_ns(value))
             case "flowEndSysUpTime":
                 put("time_flow_end_ns", uptime_ns(value))
-            case "flowStartSeconds" | "flowStartMilliseconds" | "flowStartMicroseconds" | "flowStartNanoseconds":
+            case (
+                "flowStartSeconds"
+                | "flowStartMilliseconds"
+                | "flowStartMicroseconds"
+                | "flowStartNanoseconds"
+            ):
                 put("time_flow_start_ns", timestamp_ns(name, value, export_secs))
-            case "flowEndSeconds" | "flowEndMilliseconds" | "flowEndMicroseconds" | "flowEndNanoseconds":
+            case (
+                "flowEndSeconds"
+                | "flowEndMilliseconds"
+                | "flowEndMicroseconds"
+                | "flowEndNanoseconds"
+            ):
                 put("time_flow_end_ns", timestamp_ns(name, value, export_secs))
             case "flowStartDeltaMicroseconds":
                 n = number(value)
-                put("time_flow_start_ns", None if n is None else export_secs * NS - n * 1000)
+                put(
+                    "time_flow_start_ns",
+                    None if n is None else export_secs * NS - n * 1000,
+                )
             case "flowEndDeltaMicroseconds":
                 n = number(value)
-                put("time_flow_end_ns", None if n is None else export_secs * NS - n * 1000)
+                put(
+                    "time_flow_end_ns",
+                    None if n is None else export_secs * NS - n * 1000,
+                )
 
     sampling = Sampling(record)
-    flow["sampling_rate"] = sampling.one_in() or exporter.rate(domain, template, sampling.sampler)
+    flow["sampling_rate"] = sampling.one_in() or exporter.rate(
+        domain, template, sampling.sampler
+    )
     if flow.get("etype") is None:
         some = flow.get("src_addr") or flow.get("dst_addr")
         if some is not None:
-            flow["etype"] = ETHER_IPV4 if ipaddress.ip_address(some).version == 4 else ETHER_IPV6
+            flow["etype"] = (
+                ETHER_IPV4 if ipaddress.ip_address(some).version == 4 else ETHER_IPV6
+            )
     if section is not None:
         # A PSAMP packet report is about one packet.
         fill("packets", 1)
@@ -500,7 +567,11 @@ def sflow_v5(base: dict, packet: dict) -> list[dict]:
         compact = sample["type"] == "flow"
 
         def interface(i: dict) -> int | None:
-            known = i["format"] == 0 and i["value"] != 0 and not (compact and i["value"] == INTERNAL)
+            known = (
+                i["format"] == 0
+                and i["value"] != 0
+                and not (compact and i["value"] == INTERNAL)
+            )
             return i["value"] if known else None
 
         flow = base | {
@@ -530,8 +601,14 @@ def sflow_record(flow: dict, record: dict) -> None:
         case "sampled_header":
             flow["bytes"] = record["frame_length"]
             # An unassigned protocol prints as {"unassigned": number}.
-            protocol = record["protocol"] if isinstance(record["protocol"], str) else None
-            start = {"ethernet_iso88023": "ethernet", "ipv4": "ipv4", "ipv6": "ipv6"}.get(protocol)
+            protocol = (
+                record["protocol"] if isinstance(record["protocol"], str) else None
+            )
+            start = {
+                "ethernet_iso88023": "ethernet",
+                "ipv4": "ipv4",
+                "ipv6": "ipv6",
+            }.get(protocol)
             if start is not None:
                 dissect(flow, start, bytes.fromhex(record["header"]))
         case "sampled_ethernet":
@@ -601,7 +678,9 @@ def after_ip(protocol: int | None) -> str | None:
         return None
     if protocol in (47, 137):
         raise NotImplementedError(f"IP protocol {protocol} in a sampled header")
-    return {1: "icmp", 4: "ipv4", 6: "tcp", 17: "udp", 41: "ipv6", 58: "icmp"}.get(protocol, "other")
+    return {1: "icmp", 4: "ipv4", 6: "tcp", 17: "udp", 41: "ipv6", 58: "icmp"}.get(
+        protocol, "other"
+    )
 
 
 # IPv6 extension headers, by how their length is given.
@@ -616,7 +695,11 @@ def ipv6_payload(data: bytes, next_header: int) -> tuple[int | str | None, bytes
         if next_header in EXTENSIONS_IN_8 or next_header == AUTHENTICATION:
             if len(data) < 2:
                 return None, data
-            length = (data[1] + 1) * 8 if next_header != AUTHENTICATION else (data[1] + 2) * 4
+            length = (
+                (data[1] + 1) * 8
+                if next_header != AUTHENTICATION
+                else (data[1] + 2) * 4
+            )
         elif next_header == FRAGMENT:
             length = 8
         else:
@@ -657,7 +740,11 @@ def dissect(flow: dict, protocol: str, data: bytes) -> None:
             protocol = after_ether_type(ether_type)
         elif protocol == "ipv4":
             first = byte(data, 0)
-            length = (first & 0x0F) * 4 if first is not None and (first & 0x0F) * 4 >= 20 else 20
+            length = (
+                (first & 0x0F) * 4
+                if first is not None and (first & 0x0F) * 4 >= 20
+                else 20
+            )
             h = take(length)
             offset = u16(h, 6)
             offset = None if offset is None else offset & 0x1FFF
@@ -677,11 +764,16 @@ def dissect(flow: dict, protocol: str, data: bytes) -> None:
             word = octets(h, 0, 4)
             assign("etype", ETHER_IPV6)
             assign("src_addr", address(octets(h, 8, 16)) if octets(h, 8, 16) else None)
-            assign("dst_addr", address(octets(h, 24, 16)) if octets(h, 24, 16) else None)
+            assign(
+                "dst_addr", address(octets(h, 24, 16)) if octets(h, 24, 16) else None
+            )
             assign("proto", payload if isinstance(payload, int) else None)
             assign("ip_tos", (u16(h, 0) >> 4) & 0xFF if u16(h, 0) is not None else None)
             assign("ip_ttl", byte(h, 7))
-            assign("ipv6_flow_label", int.from_bytes(word, "big") & 0xFFFFF if word else None)
+            assign(
+                "ipv6_flow_label",
+                int.from_bytes(word, "big") & 0xFFFFF if word else None,
+            )
             assign("fragment_id", None)
             assign("fragment_offset", None)
             protocol = after_ip(payload) if isinstance(payload, int) else None

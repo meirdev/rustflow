@@ -390,7 +390,6 @@ def cases() -> list[Case]:
         )
     )
 
-
     head, text = packet(
         header(1, flow_sequence=1),
         [record(srcaddr="192.0.2.1", dstaddr="198.51.100.1", d_pkts=1)],

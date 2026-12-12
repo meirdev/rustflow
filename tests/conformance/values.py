@@ -13,6 +13,7 @@ import struct
 
 from wire import Pair, mac, sint, uint
 
+
 def U(value: int, length: int) -> Pair:
     """An unsigned integer in `length` bytes."""
     return Pair(uint(value, length), value)

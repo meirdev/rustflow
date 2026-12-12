@@ -75,14 +75,16 @@ def fields_wire(fields: list[tuple[int, int]]) -> bytes:
 
 def fields_text(fields: list[tuple[int, int]]) -> list[dict]:
     return [
-        {"information_element_id": t, "field_length": length}
-        for t, length in fields
+        {"information_element_id": t, "field_length": length} for t, length in fields
     ]
 
 
 def scopes_text(scopes: list[tuple[int, int]]) -> list[dict]:
     """A scope type section 6.1 does not define prints as `unassigned`."""
-    return [{"field_type": SCOPE_NAMES.get(t, {"unassigned": t}), "length": length} for t, length in scopes]
+    return [
+        {"field_type": SCOPE_NAMES.get(t, {"unassigned": t}), "length": length}
+        for t, length in scopes
+    ]
 
 
 def scope_name(scope_type: int) -> str:
@@ -138,11 +140,17 @@ def data(
     has."""
     records = [record(names, row) for row in rows]
     wire = flow_set(template_id, b"".join(r.wire for r in records), padding)
-    text = {"type": kind, "template_id": template_id, "records": [r.text for r in records]}
+    text = {
+        "type": kind,
+        "template_id": template_id,
+        "records": [r.text for r in records],
+    }
     return Pair(wire, text)
 
 
-def options_data(template_id: int, names: list[str], rows: list[list[Pair]], padding: bytes = b"") -> Pair:
+def options_data(
+    template_id: int, names: list[str], rows: list[list[Pair]], padding: bytes = b""
+) -> Pair:
     """A Data FlowSet of options records (section 6.2)."""
     return data(template_id, names, rows, padding, kind="options_data")
 
@@ -184,8 +192,6 @@ def packet(
     return Datagram(wire, src=src), text
 
 
-
-
 V4 = [(8, 4), (12, 4), (2, 4), (1, 4)]
 V4_NAMES = [name(t) for t, _ in V4]
 
@@ -214,13 +220,54 @@ def more_cases() -> list[Case]:
             "record with no IP_PROTOCOL_VERSION is IPv4, which section 8 "
             "assumes; one with version 6 is IPv6.",
             [
-                packet(3, [templates(template(256, icmp), template(257, both_macs), template(258, version_6))]),
                 packet(
                     3,
                     [
-                        data(256, [name(t) for t, _ in icmp], [[U(0x0303, 2), U(1500, 4), U(3, 4), U(100, 4), MAC("02:00:00:00:00:bb"), MAC("02:00:00:00:00:aa"), U(5, 2)]]),
-                        data(257, [name(t) for t, _ in both_macs], [[IP("192.0.2.1"), MAC("02:00:00:00:00:01"), MAC("02:00:00:00:00:02"), MAC("02:00:00:00:00:03"), MAC("02:00:00:00:00:04")]], padding=b"\0\0"),
-                        data(258, [name(t) for t, _ in version_6], [[U(6, 1), U(80, 4)]], padding=b"\0\0\0"),
+                        templates(
+                            template(256, icmp),
+                            template(257, both_macs),
+                            template(258, version_6),
+                        )
+                    ],
+                ),
+                packet(
+                    3,
+                    [
+                        data(
+                            256,
+                            [name(t) for t, _ in icmp],
+                            [
+                                [
+                                    U(0x0303, 2),
+                                    U(1500, 4),
+                                    U(3, 4),
+                                    U(100, 4),
+                                    MAC("02:00:00:00:00:bb"),
+                                    MAC("02:00:00:00:00:aa"),
+                                    U(5, 2),
+                                ]
+                            ],
+                        ),
+                        data(
+                            257,
+                            [name(t) for t, _ in both_macs],
+                            [
+                                [
+                                    IP("192.0.2.1"),
+                                    MAC("02:00:00:00:00:01"),
+                                    MAC("02:00:00:00:00:02"),
+                                    MAC("02:00:00:00:00:03"),
+                                    MAC("02:00:00:00:00:04"),
+                                ]
+                            ],
+                            padding=b"\0\0",
+                        ),
+                        data(
+                            258,
+                            [name(t) for t, _ in version_6],
+                            [[U(6, 1), U(80, 4)]],
+                            padding=b"\0\0\0",
+                        ),
                     ],
                     sequence_number=1,
                 ),
@@ -241,7 +288,10 @@ def more_cases() -> list[Case]:
             "read, and the Count is reported as sent. A packet with 2 "
             "bytes after its last FlowSet, fewer than a FlowSet header, is "
             "read whole.",
-            [(counted, counted_text), (Datagram(trailing.payload + b"\0\0", src=trailing.src), trailing_text)],
+            [
+                (counted, counted_text),
+                (Datagram(trailing.payload + b"\0\0", src=trailing.src), trailing_text),
+            ],
             clean=False,
         )
     )
@@ -276,16 +326,29 @@ def more_cases() -> list[Case]:
                 packet(
                     4,
                     [
-                        options_templates(options_template(300, [(TEMPLATE, 2)], rate), options_template(301, [(7, 4)], rate), padding=b"\0\0"),
+                        options_templates(
+                            options_template(300, [(TEMPLATE, 2)], rate),
+                            options_template(301, [(7, 4)], rate),
+                            padding=b"\0\0",
+                        ),
                         templates(template(256, V4)),
                     ],
                 ),
                 packet(
                     3,
                     [
-                        options_data(300, [scope_name(TEMPLATE), name(34)], [[U(256, 2), U(100, 4)]], padding=b"\0\0"),
-                        options_data(301, [scope_name(7), name(34)], [[U(1, 4), U(100, 4)]]),
-                        data(256, V4_NAMES, [v4_row("192.0.2.1", "198.51.100.1", 1, 100)]),
+                        options_data(
+                            300,
+                            [scope_name(TEMPLATE), name(34)],
+                            [[U(256, 2), U(100, 4)]],
+                            padding=b"\0\0",
+                        ),
+                        options_data(
+                            301, [scope_name(7), name(34)], [[U(1, 4), U(100, 4)]]
+                        ),
+                        data(
+                            256, V4_NAMES, [v4_row("192.0.2.1", "198.51.100.1", 1, 100)]
+                        ),
                     ],
                     sequence_number=1,
                 ),
@@ -304,12 +367,27 @@ def more_cases() -> list[Case]:
             "is that wide, so each is reported as its octets, and the "
             "fields after them are read.",
             [
-                packet(2, [templates(template(256, wide)), options_templates(system_scope, padding=b"\0\0")]),
                 packet(
                     2,
                     [
-                        data(256, [name(t) for t, _ in wide], [[HEX("00" * 15 + "05"), U(3, 2)]], padding=b"\0\0"),
-                        options_data(302, [scope_name(SYSTEM), name(41)], [[HEX("00" * 15 + "01"), U(7, 4)]]),
+                        templates(template(256, wide)),
+                        options_templates(system_scope, padding=b"\0\0"),
+                    ],
+                ),
+                packet(
+                    2,
+                    [
+                        data(
+                            256,
+                            [name(t) for t, _ in wide],
+                            [[HEX("00" * 15 + "05"), U(3, 2)]],
+                            padding=b"\0\0",
+                        ),
+                        options_data(
+                            302,
+                            [scope_name(SYSTEM), name(41)],
+                            [[HEX("00" * 15 + "01"), U(7, 4)]],
+                        ),
                     ],
                     sequence_number=1,
                 ),
@@ -347,9 +425,27 @@ def cases() -> list[Case]:
                             example_names,
                             [
                                 # "198.168.1.12" is the RFC's own spelling.
-                                [IP("198.168.1.12"), IP("10.5.12.254"), IP("192.168.1.1"), U(5009, 4), U(5344385, 4)],
-                                [IP("192.168.1.27"), IP("10.5.12.23"), IP("192.168.1.1"), U(748, 4), U(388934, 4)],
-                                [IP("192.168.1.56"), IP("10.5.12.65"), IP("192.168.1.1"), U(5, 4), U(6534, 4)],
+                                [
+                                    IP("198.168.1.12"),
+                                    IP("10.5.12.254"),
+                                    IP("192.168.1.1"),
+                                    U(5009, 4),
+                                    U(5344385, 4),
+                                ],
+                                [
+                                    IP("192.168.1.27"),
+                                    IP("10.5.12.23"),
+                                    IP("192.168.1.1"),
+                                    U(748, 4),
+                                    U(388934, 4),
+                                ],
+                                [
+                                    IP("192.168.1.56"),
+                                    IP("10.5.12.65"),
+                                    IP("192.168.1.1"),
+                                    U(5, 4),
+                                    U(6534, 4),
+                                ],
                             ],
                         ),
                         options_templates(line_card, padding=b"\0\0"),
@@ -389,7 +485,12 @@ def cases() -> list[Case]:
             [
                 packet(
                     2,
-                    [templates(template(256, V4)), data(256, V4_NAMES, [v4_row("192.0.2.1", "198.51.100.1", 1, 100)])],
+                    [
+                        templates(template(256, V4)),
+                        data(
+                            256, V4_NAMES, [v4_row("192.0.2.1", "198.51.100.1", 1, 100)]
+                        ),
+                    ],
                     sys_uptime=0x0102_0304,
                     unix_secs=0x0506_0708,
                     sequence_number=0x090A_0B0C,
@@ -397,18 +498,33 @@ def cases() -> list[Case]:
                 ),
                 packet(
                     1,
-                    [data(256, V4_NAMES, [v4_row("192.0.2.2", "198.51.100.2", 2, 200)])],
+                    [
+                        data(
+                            256, V4_NAMES, [v4_row("192.0.2.2", "198.51.100.2", 2, 200)]
+                        )
+                    ],
                     sys_uptime=0xFFFF_FFFF,
                     unix_secs=0xFFFF_FFFF,
                     sequence_number=0xFFFF_FFFF,
                     source_id=0x0D0E_0F10,
                 ),
-                packet(1, [templates(template(256, V4))], sys_uptime=0, unix_secs=0, sequence_number=0, source_id=0xFFFF_FFFF),
+                packet(
+                    1,
+                    [templates(template(256, V4))],
+                    sys_uptime=0,
+                    unix_secs=0,
+                    sequence_number=0,
+                    source_id=0xFFFF_FFFF,
+                ),
             ],
             tshark={
                 "cflow.count": ["2", "1", "1"],
                 "cflow.sequence": [str(0x090A_0B0C), str(0xFFFF_FFFF), "0"],
-                "cflow.source_id": [str(0x0D0E_0F10), str(0x0D0E_0F10), str(0xFFFF_FFFF)],
+                "cflow.source_id": [
+                    str(0x0D0E_0F10),
+                    str(0x0D0E_0F10),
+                    str(0xFFFF_FFFF),
+                ],
             },
         )
     )
@@ -430,13 +546,31 @@ def cases() -> list[Case]:
                     [
                         templates(template(256, V4), template(257, v6)),
                         templates(template(65535, one)),
-                        data(257, [name(t) for t, _ in v6], [[IP("2001:db8:1::1"), IP("2001:db8:2::2"), U(2**40 + 7, 8)]]),
-                        data(256, V4_NAMES, [v4_row("192.0.2.1", "198.51.100.1", 3, 300)]),
+                        data(
+                            257,
+                            [name(t) for t, _ in v6],
+                            [
+                                [
+                                    IP("2001:db8:1::1"),
+                                    IP("2001:db8:2::2"),
+                                    U(2**40 + 7, 8),
+                                ]
+                            ],
+                        ),
+                        data(
+                            256, V4_NAMES, [v4_row("192.0.2.1", "198.51.100.1", 3, 300)]
+                        ),
                     ],
                 ),
                 packet(
                     4,
-                    [data(65535, ["protocolIdentifier"], [[U(6, 1)], [U(17, 1)], [U(1, 1)], [U(58, 1)]])],
+                    [
+                        data(
+                            65535,
+                            ["protocolIdentifier"],
+                            [[U(6, 1)], [U(17, 1)], [U(1, 1)], [U(58, 1)]],
+                        )
+                    ],
                     sequence_number=1,
                 ),
             ],
@@ -469,17 +603,41 @@ def cases() -> list[Case]:
                 packet(
                     4,
                     [
-                        data(256, five_names, [[IP("192.0.2.1"), U(6, 1)]], padding=b"\0\0\0"),
-                        data(256, five_names, [[IP("192.0.2.2"), U(17, 1)], [IP("192.0.2.3"), U(1, 1)]], padding=b"\0\0"),
-                        data(257, seven_names, [[IP("198.51.100.1"), U(443, 2), U(184, 1)]], padding=b"\0"),
+                        data(
+                            256,
+                            five_names,
+                            [[IP("192.0.2.1"), U(6, 1)]],
+                            padding=b"\0\0\0",
+                        ),
+                        data(
+                            256,
+                            five_names,
+                            [[IP("192.0.2.2"), U(17, 1)], [IP("192.0.2.3"), U(1, 1)]],
+                            padding=b"\0\0",
+                        ),
+                        data(
+                            257,
+                            seven_names,
+                            [[IP("198.51.100.1"), U(443, 2), U(184, 1)]],
+                            padding=b"\0",
+                        ),
                     ],
                     sequence_number=1,
                 ),
                 packet(
                     7,
                     [
-                        data(256, five_names, [[IP(f"192.0.2.{i}"), U(i, 1)] for i in (4, 5, 6)], padding=b"\0"),
-                        data(256, five_names, [[IP(f"192.0.2.{i}"), U(i, 1)] for i in (7, 8, 9, 10)]),
+                        data(
+                            256,
+                            five_names,
+                            [[IP(f"192.0.2.{i}"), U(i, 1)] for i in (4, 5, 6)],
+                            padding=b"\0",
+                        ),
+                        data(
+                            256,
+                            five_names,
+                            [[IP(f"192.0.2.{i}"), U(i, 1)] for i in (7, 8, 9, 10)],
+                        ),
                     ],
                     sequence_number=2,
                 ),
@@ -522,16 +680,38 @@ def cases() -> list[Case]:
                     [
                         options_data(
                             300,
-                            [SCOPE_NAMES[s] for s in (SYSTEM, INTERFACE, LINE_CARD, CACHE, TEMPLATE)] + [name(34)],
-                            [[U(0x0A00_0001, 4), U(7, 4), U(2, 4), U(3, 4), U(256, 2), U(1000, 4)]],
+                            [
+                                SCOPE_NAMES[s]
+                                for s in (SYSTEM, INTERFACE, LINE_CARD, CACHE, TEMPLATE)
+                            ]
+                            + [name(34)],
+                            [
+                                [
+                                    U(0x0A00_0001, 4),
+                                    U(7, 4),
+                                    U(2, 4),
+                                    U(3, 4),
+                                    U(256, 2),
+                                    U(1000, 4),
+                                ]
+                            ],
                         ),
-                        options_data(301, [SCOPE_NAMES[SYSTEM], name(34), name(35)], [[U(1, 4), U(100, 4), U(2, 1)]], padding=b"\0\0\0"),
+                        options_data(
+                            301,
+                            [SCOPE_NAMES[SYSTEM], name(34), name(35)],
+                            [[U(1, 4), U(100, 4), U(2, 1)]],
+                            padding=b"\0\0\0",
+                        ),
                         options_data(
                             302,
                             [SCOPE_NAMES[INTERFACE], name(82), name(83)],
                             [
                                 [U(1, 4), STR("Gi0/0/1", 8), STR("uplink to core", 16)],
-                                [U(2, 4), STR("Te0/1/10", 8), STR("0123456789abcdef", 16)],
+                                [
+                                    U(2, 4),
+                                    STR("Te0/1/10", 8),
+                                    STR("0123456789abcdef", 16),
+                                ],
                             ],
                         ),
                     ],
@@ -559,8 +739,14 @@ def cases() -> list[Case]:
                     2,
                     [
                         options_templates(
-                            options_template(400, [(LINE_CARD, 1), (INTERFACE, 2)], [(41, 4), (42, 8)]),
-                            options_template(401, [(SYSTEM, 4)], [(36, 2), (37, 2), (34, 2)]),
+                            options_template(
+                                400,
+                                [(LINE_CARD, 1), (INTERFACE, 2)],
+                                [(41, 4), (42, 8)],
+                            ),
+                            options_template(
+                                401, [(SYSTEM, 4)], [(36, 2), (37, 2), (34, 2)]
+                            ),
                             padding=b"\0\0",
                         )
                     ],
@@ -574,11 +760,21 @@ def cases() -> list[Case]:
                             [
                                 [U(1, 1), U(101, 2), U(11, 4), U(2**33, 8)],
                                 [U(2, 1), U(102, 2), U(22, 4), U(2**34, 8)],
-                                [U(255, 1), U(65535, 2), U(2**32 - 1, 4), U(2**64 - 1, 8)],
+                                [
+                                    U(255, 1),
+                                    U(65535, 2),
+                                    U(2**32 - 1, 4),
+                                    U(2**64 - 1, 8),
+                                ],
                             ],
                             padding=b"\0\0\0",
                         ),
-                        options_data(401, ["system", name(36), name(37), name(34)], [[U(42, 4), U(60, 2), U(15, 2), U(1024, 2)]], padding=b"\0\0"),
+                        options_data(
+                            401,
+                            ["system", name(36), name(37), name(34)],
+                            [[U(42, 4), U(60, 2), U(15, 2), U(1024, 2)]],
+                            padding=b"\0\0",
+                        ),
                     ],
                     sequence_number=1,
                 ),
@@ -599,14 +795,55 @@ def cases() -> list[Case]:
             "follows, in the same packet and the next, is read by the new "
             "definition.",
             [
-                packet(2, [templates(template(256, V4)), data(256, V4_NAMES, [v4_row("192.0.2.1", "198.51.100.1", 1, 100)])]),
-                packet(2, [templates(template(256, V4)), data(256, V4_NAMES, [v4_row("192.0.2.2", "198.51.100.2", 2, 200)])], sequence_number=1),
                 packet(
                     2,
-                    [templates(template(256, wide)), data(256, wide_names, [[IP("192.0.2.3"), IP("198.51.100.3"), U(2**32 + 3, 8), U(2**40 + 300, 8)]])],
+                    [
+                        templates(template(256, V4)),
+                        data(
+                            256, V4_NAMES, [v4_row("192.0.2.1", "198.51.100.1", 1, 100)]
+                        ),
+                    ],
+                ),
+                packet(
+                    2,
+                    [
+                        templates(template(256, V4)),
+                        data(
+                            256, V4_NAMES, [v4_row("192.0.2.2", "198.51.100.2", 2, 200)]
+                        ),
+                    ],
+                    sequence_number=1,
+                ),
+                packet(
+                    2,
+                    [
+                        templates(template(256, wide)),
+                        data(
+                            256,
+                            wide_names,
+                            [
+                                [
+                                    IP("192.0.2.3"),
+                                    IP("198.51.100.3"),
+                                    U(2**32 + 3, 8),
+                                    U(2**40 + 300, 8),
+                                ]
+                            ],
+                        ),
+                    ],
                     sequence_number=2,
                 ),
-                packet(1, [data(256, wide_names, [[IP("192.0.2.4"), IP("198.51.100.4"), U(4, 8), U(400, 8)]])], sequence_number=3),
+                packet(
+                    1,
+                    [
+                        data(
+                            256,
+                            wide_names,
+                            [[IP("192.0.2.4"), IP("198.51.100.4"), U(4, 8), U(400, 8)]],
+                        )
+                    ],
+                    sequence_number=3,
+                ),
             ],
             # Wireshark keeps the first definition of a template it has
             # seen, so it cannot vouch for the counters after the change.
@@ -629,16 +866,48 @@ def cases() -> list[Case]:
             [
                 packet(1, [templates(template(256, V4))], source_id=1),
                 packet(1, [templates(template(256, swapped))], source_id=2),
-                packet(1, [templates(template(256, [(4, 1), (7, 2), (11, 2), (5, 1), (10, 2)]))], source_id=1, src="192.0.2.2"),
-                packet(1, [data(256, V4_NAMES, [v4_row("192.0.2.10", "198.51.100.10", 1, 2)])], source_id=1, sequence_number=1),
-                packet(1, [data(256, swapped_names, [[IP("198.51.100.20"), IP("192.0.2.20"), U(3, 4), U(4, 4)]])], source_id=2, sequence_number=1),
+                packet(
+                    1,
+                    [
+                        templates(
+                            template(256, [(4, 1), (7, 2), (11, 2), (5, 1), (10, 2)])
+                        )
+                    ],
+                    source_id=1,
+                    src="192.0.2.2",
+                ),
+                packet(
+                    1,
+                    [
+                        data(
+                            256, V4_NAMES, [v4_row("192.0.2.10", "198.51.100.10", 1, 2)]
+                        )
+                    ],
+                    source_id=1,
+                    sequence_number=1,
+                ),
+                packet(
+                    1,
+                    [
+                        data(
+                            256,
+                            swapped_names,
+                            [[IP("198.51.100.20"), IP("192.0.2.20"), U(3, 4), U(4, 4)]],
+                        )
+                    ],
+                    source_id=2,
+                    sequence_number=1,
+                ),
                 packet(
                     2,
                     [
                         data(
                             256,
                             [name(t) for t in (4, 7, 11, 5, 10)],
-                            [[U(6, 1), U(1024, 2), U(443, 2), U(0, 1), U(5, 2)], [U(17, 1), U(53, 2), U(5353, 2), U(184, 1), U(6, 2)]],
+                            [
+                                [U(6, 1), U(1024, 2), U(443, 2), U(0, 1), U(5, 2)],
+                                [U(17, 1), U(53, 2), U(5353, 2), U(184, 1), U(6, 2)],
+                            ],
                         )
                     ],
                     source_id=1,
@@ -653,23 +922,94 @@ def cases() -> list[Case]:
 
     # Section 8: field types.
     typed = [
-        (1, 4), (2, 4), (3, 4), (4, 1), (5, 1), (6, 1), (7, 2), (8, 4), (9, 1),
-        (10, 2), (11, 2), (12, 4), (13, 1), (14, 2), (15, 4), (16, 2), (17, 2),
-        (18, 4), (21, 4), (22, 4), (56, 6), (58, 2), (60, 1), (61, 1), (70, 3),
+        (1, 4),
+        (2, 4),
+        (3, 4),
+        (4, 1),
+        (5, 1),
+        (6, 1),
+        (7, 2),
+        (8, 4),
+        (9, 1),
+        (10, 2),
+        (11, 2),
+        (12, 4),
+        (13, 1),
+        (14, 2),
+        (15, 4),
+        (16, 2),
+        (17, 2),
+        (18, 4),
+        (21, 4),
+        (22, 4),
+        (56, 6),
+        (58, 2),
+        (60, 1),
+        (61, 1),
+        (70, 3),
         (80, 6),
     ]
     typed_row = [
-        U(123456, 4), U(789, 4), U(1, 4), U(6, 1), U(0xB8, 1), U(0x1B, 1), U(51000, 2),
-        IP("192.0.2.1"), U(24, 1), U(11, 2), U(443, 2), IP("198.51.100.1"), U(22, 1),
-        U(21, 2), IP("203.0.113.1"), U(64496, 2), U(64511, 2), IP("203.0.113.254"),
-        U(3_599_000, 4), U(3_590_000, 4), MAC("02:00:00:00:00:aa"), U(100, 2), U(4, 1),
-        U(1, 1), HEX("000641"), MAC("02:00:00:00:00:bb"),
+        U(123456, 4),
+        U(789, 4),
+        U(1, 4),
+        U(6, 1),
+        U(0xB8, 1),
+        U(0x1B, 1),
+        U(51000, 2),
+        IP("192.0.2.1"),
+        U(24, 1),
+        U(11, 2),
+        U(443, 2),
+        IP("198.51.100.1"),
+        U(22, 1),
+        U(21, 2),
+        IP("203.0.113.1"),
+        U(64496, 2),
+        U(64511, 2),
+        IP("203.0.113.254"),
+        U(3_599_000, 4),
+        U(3_590_000, 4),
+        MAC("02:00:00:00:00:aa"),
+        U(100, 2),
+        U(4, 1),
+        U(1, 1),
+        HEX("000641"),
+        MAC("02:00:00:00:00:bb"),
     ]
-    wide_typed = [(1, 8), (2, 8), (3, 8), (10, 4), (14, 4), (16, 4), (17, 4), (27, 16), (28, 16), (29, 1), (30, 1), (31, 3), (62, 16), (82, 5), (83, 12)]
+    wide_typed = [
+        (1, 8),
+        (2, 8),
+        (3, 8),
+        (10, 4),
+        (14, 4),
+        (16, 4),
+        (17, 4),
+        (27, 16),
+        (28, 16),
+        (29, 1),
+        (30, 1),
+        (31, 3),
+        (62, 16),
+        (82, 5),
+        (83, 12),
+    ]
     wide_row = [
-        U(2**40, 8), U(2**33, 8), U(2**32, 8), U(2**24 + 1, 4), U(2**24 + 2, 4),
-        U(4_200_000_001, 4), U(4_200_000_002, 4), IP("2001:db8:a::1"), IP("2001:db8:b::2"),
-        U(48, 1), U(64, 1), U(0xABCDE, 3), IP("fe80::1"), STR("xe-0", 5), STR("to peer", 12),
+        U(2**40, 8),
+        U(2**33, 8),
+        U(2**32, 8),
+        U(2**24 + 1, 4),
+        U(2**24 + 2, 4),
+        U(4_200_000_001, 4),
+        U(4_200_000_002, 4),
+        IP("2001:db8:a::1"),
+        IP("2001:db8:b::2"),
+        U(48, 1),
+        U(64, 1),
+        U(0xABCDE, 3),
+        IP("fe80::1"),
+        STR("xe-0", 5),
+        STR("to peer", 12),
     ]
     out.append(
         case(
@@ -686,8 +1026,15 @@ def cases() -> list[Case]:
                 packet(
                     2,
                     [
-                        data(256, [name(t) for t, _ in typed], [typed_row], padding=b"\0"),
-                        data(257, [name(t) for t, _ in wide_typed], [wide_row], padding=b"\0"),
+                        data(
+                            256, [name(t) for t, _ in typed], [typed_row], padding=b"\0"
+                        ),
+                        data(
+                            257,
+                            [name(t) for t, _ in wide_typed],
+                            [wide_row],
+                            padding=b"\0",
+                        ),
                     ],
                     sequence_number=1,
                 ),
@@ -722,15 +1069,28 @@ def cases() -> list[Case]:
                             256,
                             [name(t) for t, _ in vendor],
                             [
-                                [IP("192.0.2.1"), HEX("deadbeef"), HEX("cafe"), U(1000, 4)],
-                                [IP("192.0.2.2"), HEX("00000001"), HEX("0002"), U(2000, 4)],
+                                [
+                                    IP("192.0.2.1"),
+                                    HEX("deadbeef"),
+                                    HEX("cafe"),
+                                    U(1000, 4),
+                                ],
+                                [
+                                    IP("192.0.2.2"),
+                                    HEX("00000001"),
+                                    HEX("0002"),
+                                    U(2000, 4),
+                                ],
                             ],
                             padding=b"\0\0",
                         ),
                     ],
                 )
             ],
-            tshark={"cflow.srcaddr": ["192.0.2.1", "192.0.2.2"], "cflow.octets": ["1000", "2000"]},
+            tshark={
+                "cflow.srcaddr": ["192.0.2.1", "192.0.2.2"],
+                "cflow.octets": ["1000", "2000"],
+            },
         )
     )
 
@@ -749,11 +1109,22 @@ def cases() -> list[Case]:
             [
                 packet(1, [undecoded(256, row)]),
                 packet(1, [undecoded(257, options_row)], sequence_number=1),
-                packet(2, [templates(template(256, V4)), options_templates(options_template(257, [(SYSTEM, 4)], [(34, 4)]))], sequence_number=2),
                 packet(
                     2,
                     [
-                        data(256, V4_NAMES, [v4_row("192.0.2.2", "198.51.100.2", 2, 200)]),
+                        templates(template(256, V4)),
+                        options_templates(
+                            options_template(257, [(SYSTEM, 4)], [(34, 4)])
+                        ),
+                    ],
+                    sequence_number=2,
+                ),
+                packet(
+                    2,
+                    [
+                        data(
+                            256, V4_NAMES, [v4_row("192.0.2.2", "198.51.100.2", 2, 200)]
+                        ),
                         options_data(257, ["system", name(34)], [[U(1, 4), U(100, 4)]]),
                     ],
                     sequence_number=3,
@@ -771,22 +1142,46 @@ def cases() -> list[Case]:
             "template sent with the ID of a template overrides it, and the "
             "other way around.",
             [
-                packet(2, [templates(template(256, V4)), data(256, V4_NAMES, [v4_row("192.0.2.1", "198.51.100.1", 1, 100)])]),
                 packet(
                     2,
                     [
-                        options_templates(options_template(256, [(INTERFACE, 4)], [(34, 4)])),
-                        options_data(256, ["interface", name(34)], [[U(7, 4), U(500, 4)]]),
+                        templates(template(256, V4)),
+                        data(
+                            256, V4_NAMES, [v4_row("192.0.2.1", "198.51.100.1", 1, 100)]
+                        ),
+                    ],
+                ),
+                packet(
+                    2,
+                    [
+                        options_templates(
+                            options_template(256, [(INTERFACE, 4)], [(34, 4)])
+                        ),
+                        options_data(
+                            256, ["interface", name(34)], [[U(7, 4), U(500, 4)]]
+                        ),
                     ],
                     sequence_number=1,
                 ),
-                packet(2, [templates(template(256, V4)), data(256, V4_NAMES, [v4_row("192.0.2.2", "198.51.100.2", 2, 200)])], sequence_number=2),
+                packet(
+                    2,
+                    [
+                        templates(template(256, V4)),
+                        data(
+                            256, V4_NAMES, [v4_row("192.0.2.2", "198.51.100.2", 2, 200)]
+                        ),
+                    ],
+                    sequence_number=2,
+                ),
             ],
         )
     )
 
     # Section 4: FlowSet IDs below 256 other than 0 and 1 are reserved.
-    reserved = [Pair(flow_set(i, bytes([i]) * 8), {"type": "unknown", "set_id": i}) for i in (2, 3, 255)]
+    reserved = [
+        Pair(flow_set(i, bytes([i]) * 8), {"type": "unknown", "set_id": i})
+        for i in (2, 3, 255)
+    ]
     out.append(
         case(
             "s4_reserved_flowset_ids",
@@ -801,7 +1196,9 @@ def cases() -> list[Case]:
                         templates(template(256, V4)),
                         reserved[0],
                         reserved[1],
-                        data(256, V4_NAMES, [v4_row("192.0.2.1", "198.51.100.1", 1, 100)]),
+                        data(
+                            256, V4_NAMES, [v4_row("192.0.2.1", "198.51.100.1", 1, 100)]
+                        ),
                         reserved[2],
                     ],
                 )
@@ -811,23 +1208,42 @@ def cases() -> list[Case]:
     )
 
     # Robustness: RFC 3954 does not say what to do with these.
-    good, good_text = packet(2, [templates(template(256, V4)), data(256, V4_NAMES, [v4_row("192.0.2.9", "198.51.100.9", 9, 900)])], sequence_number=9)
+    good, good_text = packet(
+        2,
+        [
+            templates(template(256, V4)),
+            data(256, V4_NAMES, [v4_row("192.0.2.9", "198.51.100.9", 9, 900)]),
+        ],
+        sequence_number=9,
+    )
     out.append(
         case(
             "truncated_header",
             "RFC 3954 section 5.1 (robustness)",
             "Datagrams cut inside the 20-byte header (19, 10 and 2 bytes) "
             "are discarded; the whole packet after them is read.",
-            [(Datagram(good.payload[:n]), None) for n in (19, 10, 2)] + [(good, good_text)],
+            [(Datagram(good.payload[:n]), None) for n in (19, 10, 2)]
+            + [(good, good_text)],
             clean=False,
         )
     )
 
     first = packet(1, [templates(template(256, V4))])
-    head, _ = packet(3, [templates(template(256, V4)), data(256, V4_NAMES, [v4_row("192.0.2.1", "198.51.100.1", 1, 100)])], sequence_number=1)
+    head, _ = packet(
+        3,
+        [
+            templates(template(256, V4)),
+            data(256, V4_NAMES, [v4_row("192.0.2.1", "198.51.100.1", 1, 100)]),
+        ],
+        sequence_number=1,
+    )
     overrun = u16(256) + u16(4 + 32) + row
     short = u16(256) + u16(3) + row
-    after, after_text = packet(1, [data(256, V4_NAMES, [v4_row("192.0.2.3", "198.51.100.3", 3, 300)])], sequence_number=2)
+    after, after_text = packet(
+        1,
+        [data(256, V4_NAMES, [v4_row("192.0.2.3", "198.51.100.3", 3, 300)])],
+        sequence_number=2,
+    )
     out.append(
         case(
             "truncated_flowset",

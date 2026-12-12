@@ -34,7 +34,13 @@ def system_sampler_in_another_source_id() -> Case:
         "protocolIdentifier",
     ]
     sampler = [(48, 4), (84, 40), (49, 1), (50, 2)]
-    sampler_names = ["system", "samplerId", "samplerName", "samplerMode", "samplerRandomInterval"]
+    sampler_names = [
+        "system",
+        "samplerId",
+        "samplerName",
+        "samplerMode",
+        "samplerRandomInterval",
+    ]
 
     def flow(src: str) -> list:
         return [IP(src), IP("198.51.100.10"), U(1500, 8), U(1, 8), U(6, 1)]
@@ -54,7 +60,10 @@ def system_sampler_in_another_source_id() -> Case:
         [
             packet(
                 3,
-                [templates(template(256, flows)), data(256, flow_names, [flow("192.0.2.10"), flow("192.0.2.11")])],
+                [
+                    templates(template(256, flows)),
+                    data(256, flow_names, [flow("192.0.2.10"), flow("192.0.2.11")]),
+                ],
                 sequence_number=5146,
                 source_id=first,
                 src=EXPORTER,
@@ -66,7 +75,15 @@ def system_sampler_in_another_source_id() -> Case:
                     options_data(
                         257,
                         sampler_names,
-                        [[U(0xC000_0201, 4), U(2, 4), STR("NETFLOW_SAMPLER", 40), U(2, 1), U(100, 2)]],
+                        [
+                            [
+                                U(0xC000_0201, 4),
+                                U(2, 4),
+                                STR("NETFLOW_SAMPLER", 40),
+                                U(2, 1),
+                                U(100, 2),
+                            ]
+                        ],
                     ),
                 ],
                 sequence_number=40402,
@@ -75,12 +92,21 @@ def system_sampler_in_another_source_id() -> Case:
             ),
             packet(
                 2,
-                [templates(template(256, flows)), data(256, flow_names, [flow("192.0.2.12")])],
+                [
+                    templates(template(256, flows)),
+                    data(256, flow_names, [flow("192.0.2.12")]),
+                ],
                 sequence_number=7299,
                 source_id=second,
                 src=EXPORTER,
             ),
-            packet(1, [data(256, flow_names, [flow("192.0.2.13")])], sequence_number=5147, source_id=first, src=EXPORTER),
+            packet(
+                1,
+                [data(256, flow_names, [flow("192.0.2.13")])],
+                sequence_number=5147,
+                source_id=first,
+                src=EXPORTER,
+            ),
         ],
     )
 
@@ -124,10 +150,23 @@ def sampler_scoped_to_its_template() -> Case:
         [
             ipfix.message(
                 [
-                    ipfix.templates(ipfix.template(1610, flows), ipfix.template(1611, flows), ipfix.template(1612, flows)),
-                    ipfix.options_templates(ipfix.options_template(50210, [(149, 4), (145, 2)], sampler), padding=b"\0\0"),
-                    ipfix.options_data(50210, sampler_names, [sampling(1610, 4999), sampling(1611, 999)]),
-                    ipfix.data(1610, flow_names, [flow("2001:db8:1::1"), flow("2001:db8:1::2")]),
+                    ipfix.templates(
+                        ipfix.template(1610, flows),
+                        ipfix.template(1611, flows),
+                        ipfix.template(1612, flows),
+                    ),
+                    ipfix.options_templates(
+                        ipfix.options_template(50210, [(149, 4), (145, 2)], sampler),
+                        padding=b"\0\0",
+                    ),
+                    ipfix.options_data(
+                        50210,
+                        sampler_names,
+                        [sampling(1610, 4999), sampling(1611, 999)],
+                    ),
+                    ipfix.data(
+                        1610, flow_names, [flow("2001:db8:1::1"), flow("2001:db8:1::2")]
+                    ),
                     ipfix.data(1611, flow_names, [flow("2001:db8:1::3")]),
                     ipfix.data(1612, flow_names, [flow("2001:db8:1::4")]),
                 ],
@@ -150,7 +189,14 @@ def flow_stamped_after_the_export() -> Case:
     ]
 
     def flow(src: str, first: int, last: int) -> list:
-        return [IP(src), IP("198.51.100.10"), U(1500, 4), U(1, 4), U(first, 4), U(last, 4)]
+        return [
+            IP(src),
+            IP("198.51.100.10"),
+            U(1500, 4),
+            U(1, 4),
+            U(first, 4),
+            U(last, 4),
+        ]
 
     era = 1 << 32
     return case(
@@ -171,7 +217,10 @@ def flow_stamped_after_the_export() -> Case:
                     data(
                         256,
                         names,
-                        [flow("192.0.2.10", 66_880_000, 66_890_000), flow("192.0.2.11", 66_891_000, 66_892_160)],
+                        [
+                            flow("192.0.2.10", 66_880_000, 66_890_000),
+                            flow("192.0.2.11", 66_891_000, 66_892_160),
+                        ],
                     ),
                 ],
                 sys_uptime=66_892_000,
@@ -194,7 +243,12 @@ def interfaces_only_physical() -> Case:
     addresses = [(8, 4), (12, 4), (1, 8), (2, 8)]
     logical = [(10, 4), (14, 4)]
     physical = [(252, 4), (253, 4)]
-    address_names = ["sourceIPv4Address", "destinationIPv4Address", "octetDeltaCount", "packetDeltaCount"]
+    address_names = [
+        "sourceIPv4Address",
+        "destinationIPv4Address",
+        "octetDeltaCount",
+        "packetDeltaCount",
+    ]
     logical_names = ["ingressInterface", "egressInterface"]
     physical_names = ["ingressPhysicalInterface", "egressPhysicalInterface"]
 
@@ -225,19 +279,31 @@ def interfaces_only_physical() -> Case:
                         256,
                         address_names + logical_names + physical_names,
                         [
-                            addressed("192.0.2.10") + ports(0, 0) + ports(port_in, port_out),
-                            addressed("192.0.2.11") + ports(7, 8) + ports(port_in, port_out),
+                            addressed("192.0.2.10")
+                            + ports(0, 0)
+                            + ports(port_in, port_out),
+                            addressed("192.0.2.11")
+                            + ports(7, 8)
+                            + ports(port_in, port_out),
                         ],
                     ),
                     ipfix.data(
                         257,
                         address_names + physical_names + logical_names,
                         [
-                            addressed("192.0.2.12") + ports(port_in, port_out) + ports(0, 0),
-                            addressed("192.0.2.13") + ports(port_in, port_out) + ports(7, 8),
+                            addressed("192.0.2.12")
+                            + ports(port_in, port_out)
+                            + ports(0, 0),
+                            addressed("192.0.2.13")
+                            + ports(port_in, port_out)
+                            + ports(7, 8),
                         ],
                     ),
-                    ipfix.data(258, address_names + physical_names, [addressed("192.0.2.14") + ports(port_in, port_out)]),
+                    ipfix.data(
+                        258,
+                        address_names + physical_names,
+                        [addressed("192.0.2.14") + ports(port_in, port_out)],
+                    ),
                 ],
                 domain=16777216,
                 src=EXPORTER,
