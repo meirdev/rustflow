@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use super::CommonFlow;
+use super::sets::Records;
 use crate::information_element::ElementId;
-use crate::set::Set;
 use crate::value::Value;
 
 /// The information elements to copy from each data record into
@@ -60,44 +60,47 @@ impl CommonFlow {
     }
 }
 
-/// Adds `converted`, the flows of the data records of `sets`, to `flows`,
-/// each with the values of `extra` from its record.
-pub(crate) fn extend_with_extra<S>(
-    flows: &mut impl Extend<CommonFlow>,
-    converted: impl Iterator<Item = CommonFlow>,
-    sets: &[Set<S>],
+/// The values of `extra` from each record of `sets`, or `None` if it has no
+/// fields.
+pub(super) fn extra_rows<'a>(
+    sets: impl Iterator<Item = Records<'a>>,
     extra: &ExtraFields,
-) {
+) -> Option<Arc<ExtraRows>> {
     if extra.is_empty() {
-        flows.extend(converted);
-        return;
+        return None;
     }
-    // The conversions give one flow for each data record, in order.
-    let rows = Arc::new(ExtraRows {
-        width: extra.ids().len(),
-        values: extra_values(sets, extra),
-    });
-    flows.extend((0..).zip(converted).map(|(row, mut flow)| {
-        flow.extra_rows = Some(Arc::clone(&rows));
-        flow.extra_row = row;
-        flow
-    }));
-}
-
-fn extra_values<S>(sets: &[Set<S>], extra: &ExtraFields) -> Vec<Option<Value>> {
     let mut values = Vec::new();
-    for data_set in sets.iter().filter_map(Set::as_data) {
+    for set in sets {
         // An element the template repeats gives its first value.
-        let fields = &data_set.template.fields;
         let positions: Vec<_> = (extra.ids().iter())
-            .map(|&id| fields.iter().position(|field| field.element_id() == id))
+            .map(|&id| set.fields.iter().position(|field| field.element_id() == id))
             .collect();
-        for record in &data_set.records {
-            values.extend(
-                (positions.iter())
-                    .map(|position| position.and_then(|index| record.get(index).cloned())),
-            );
+        for record in set.iter() {
+            values.extend(extra.ids().iter().zip(&positions).map(|(&id, position)| {
+                position
+                    .and_then(|index| record.values.get(index))
+                    .or_else(|| record.common_property(id))
+                    .cloned()
+            }));
         }
     }
-    values
+    Some(Arc::new(ExtraRows {
+        width: extra.ids().len(),
+        values,
+    }))
+}
+
+/// Gives each of `flows`, the flows of the records `rows` was made from in
+/// order, its row.
+pub(super) fn with_extra(
+    flows: impl Iterator<Item = CommonFlow>,
+    rows: Option<Arc<ExtraRows>>,
+) -> impl Iterator<Item = CommonFlow> {
+    (0..).zip(flows).map(move |(row, mut flow)| {
+        if let Some(rows) = &rows {
+            flow.extra_rows = Some(Arc::clone(rows));
+            flow.extra_row = row;
+        }
+        flow
+    })
 }

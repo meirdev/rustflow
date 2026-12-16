@@ -1,15 +1,15 @@
 use std::net::IpAddr;
 use std::time::Instant;
 
+use super::extra::{ExtraFields, extra_rows, with_extra};
 use super::fields::{ExportTime, record_flow};
 use super::options::ExporterOptions;
 use super::packet::dissect;
-use super::sets::{data_records, learn_options};
+use super::sets::{Record, Records, data_sets, learn_options};
 use super::{CommonFlow, FlowType};
 use crate::information_element::ElementId;
 use crate::ipfix::Packet;
 use crate::net::Protocol;
-use crate::template::FieldSpecifier;
 use crate::value::Value;
 
 /// IEEE 802.3 Ethernet, as `dataLinkFrameType` names it.
@@ -20,6 +20,7 @@ pub fn from_ipfix<'a>(
     sampler_address: IpAddr,
     time_received_ns: i64,
     options: &'a mut ExporterOptions,
+    extra: &ExtraFields,
     now: Instant,
 ) -> impl Iterator<Item = CommonFlow> + 'a {
     let header = &packet.header;
@@ -41,26 +42,31 @@ pub fn from_ipfix<'a>(
             header.sequence_number,
         )
     };
-    data_records(&packet.sets).map(move |(template, fields, record)| {
+    let data_sets = || {
+        let common = options.common_properties.of_domain(domain, now);
+        data_sets(&packet.sets, Some(common))
+    };
+    let flows = data_sets().flat_map(Records::iter).map(move |record| {
         // A PSAMP packet report carries the sampled packet's first octets.
         // Its headers go in first, so that the elements the record states
         // overwrite them, whatever their order in the template.
         let mut flow = base.clone();
-        let section = packet_section(fields, record);
+        let section = packet_section(record);
         if let Some((protocol, mut octets)) = section {
             // The octets are clipped; what was read before the end still
             // counts.
             dissect(&mut flow, protocol, &mut octets);
         }
-        let mut flow = record_flow(flow, &export, fields, record, |sampler| {
-            options.sampling_rate(domain, template, sampler, now)
+        let mut flow = record_flow(flow, &export, record, |sampler| {
+            options.sampling_rate(domain, record.set.template_id, sampler, now)
         });
         if section.is_some() {
             // A packet report is about one packet.
             flow.packets.get_or_insert(1);
         }
         flow
-    })
+    });
+    with_extra(flows, extra_rows(data_sets(), extra))
 }
 
 fn uptime_at(export_time: u32, init_ms: u64) -> Option<u32> {
@@ -68,19 +74,18 @@ fn uptime_at(export_time: u32, init_ms: u64) -> Option<u32> {
     Some(uptime_ms as u32) // modulo 2^32, as the counter wraps
 }
 
-fn packet_section<'a>(
-    fields: &[FieldSpecifier],
-    record: &'a [Value],
-) -> Option<(Protocol, &'a [u8])> {
+fn packet_section<'a>(record: Record<'a>) -> Option<(Protocol, &'a [u8])> {
     let (mut frame, mut ip_header, mut frame_type) = (None, None, None);
-    for (field, value) in fields.iter().zip(record) {
-        match field.element_id() {
-            ElementId::DATA_LINK_FRAME_SECTION => frame = octets(value),
-            ElementId::IP_HEADER_PACKET_SECTION => ip_header = octets(value),
-            ElementId::DATA_LINK_FRAME_TYPE => frame_type = value.as_u64(),
-            ElementId::SECTION_OFFSET if value.as_u64() != Some(0) => return None,
-            _ => {}
-        }
+    let mut from_start = true;
+    record.visit_elements(|id, value| match id {
+        ElementId::DATA_LINK_FRAME_SECTION => frame = octets(value),
+        ElementId::IP_HEADER_PACKET_SECTION => ip_header = octets(value),
+        ElementId::DATA_LINK_FRAME_TYPE => frame_type = value.as_u64(),
+        ElementId::SECTION_OFFSET => from_start &= value.as_u64() == Some(0),
+        _ => {}
+    });
+    if !from_start {
+        return None;
     }
     if let Some(frame) = frame
         && frame_type.is_none_or(|frame_type| frame_type == DATA_LINK_FRAME_TYPE_ETHERNET)

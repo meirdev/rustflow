@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use super::common_properties::CommonProperties;
 use super::sampling::SamplingParams;
 use crate::information_element::ElementId;
 use crate::timed_map::BoundedTimedMap;
@@ -48,6 +49,7 @@ enum Rate {
 pub struct ExporterOptions {
     sampling_rates: BoundedTimedMap<Scope, Rate>,
     system_init_ms: BoundedTimedMap<u32, u64>,
+    pub(super) common_properties: CommonProperties,
 }
 
 impl ExporterOptions {
@@ -55,6 +57,7 @@ impl ExporterOptions {
         Self {
             sampling_rates: BoundedTimedMap::new(capacity, ttl),
             system_init_ms: BoundedTimedMap::new(capacity, ttl),
+            common_properties: CommonProperties::new(ttl),
         }
     }
 

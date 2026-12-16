@@ -1,5 +1,5 @@
-"""IPFIX cases, by section of RFC 7011, with RFC 6313 (structured data)
-and RFC 5610 (type information)."""
+"""IPFIX cases, by section of RFC 7011, with RFC 6313 (structured data),
+RFC 5610 (type information) and RFC 5473 (common properties)."""
 
 import dataclasses
 import struct
@@ -31,6 +31,7 @@ NAMES = {
     16: "bgpSourceAsNumber",
     27: "sourceIPv6Address",
     28: "destinationIPv6Address",
+    34: "samplingInterval",
     40: "exportedOctetTotalCount",
     41: "exportedMessageTotalCount",
     42: "exportedFlowRecordTotalCount",
@@ -41,6 +42,7 @@ NAMES = {
     86: "packetTotalCount",
     90: "mplsVpnRouteDistinguisher",
     130: "exporterIPv4Address",
+    137: "commonPropertiesId",
     141: "lineCardId",
     143: "meteringProcessId",
     145: "templateId",
@@ -60,6 +62,7 @@ NAMES = {
     173: "flowKeyIndicator",
     195: "ipDiffServCodePoint",
     210: "paddingOctets",
+    224: "ipTotalLength",
     276: "dataRecordsReliability",
     291: "basicList",
     292: "subTemplateList",
@@ -68,6 +71,7 @@ NAMES = {
     311: "samplingProbability",
     322: "observationTimeSeconds",
     323: "observationTimeMilliseconds",
+    326: "digestHashValue",
     339: "informationElementDataType",
     341: "informationElementName",
     344: "informationElementSemantics",
@@ -278,6 +282,12 @@ def message(
 def raw(payload: bytes) -> tuple[Datagram, None]:
     """A datagram the collector must discard."""
     return Datagram(payload, dst_port=4739), None
+
+
+def after(seconds: int, packet: tuple[Datagram, dict]) -> tuple[Datagram, dict]:
+    """The message, received `seconds` after the one before it."""
+    datagram, text = packet
+    return dataclasses.replace(datagram, after=seconds), text
 
 
 V4 = [(8, 4), (12, 4), (2, 4), (1, 4)]
@@ -3053,10 +3063,6 @@ def rfc5471() -> list[Case]:
         )
     )
 
-    def after(seconds: int, packet: tuple[Datagram, dict]) -> tuple[Datagram, dict]:
-        datagram, text = packet
-        return dataclasses.replace(datagram, after=seconds), text
-
     row = v4_row("192.0.2.1", "198.51.100.1", 1, 100)
     out.append(
         case(
@@ -3089,6 +3095,305 @@ def rfc5471() -> list[Case]:
     return out
 
 
+def rfc5473() -> list[Case]:
+    """RFC 5473, common properties: what several data records share, sent
+    once in an options record and named by a commonPropertiesId."""
+    out = []
+    ID = (137, 8)
+
+    def define(
+        template_id: int, properties: list[Spec], rows: list[list[Pair]]
+    ) -> list[Pair]:
+        """An options template scoped to a commonPropertiesId, and records
+        of it."""
+        return [
+            options_templates(options_template(template_id, [ID], properties)),
+            options_data(template_id, names([ID, *properties]), rows),
+        ]
+
+    common = [(28, 16), (11, 2)]
+    specific = [ID, (2, 4), (1, 4)]
+    a = IP("2001:db8:80ad:5800:58:800:2023:1d71")
+    b = IP("2001:db8:80ad:5800:58:aa:b7:af2b")
+    flows = [
+        (101, 30, 6000),
+        (101, 50, 9500),
+        (102, 60, 8000),
+        (101, 40, 6500),
+        (101, 60, 9500),
+        (102, 54, 7600),
+    ]
+    out.append(
+        case(
+            "rfc5473_a1_per_flow",
+            "RFC 5473 sections 3.2 and 6, appendix A.1",
+            "The example of appendix A.1: the destination address and port of "
+            "two flows, sent once each as common properties 101 and 102, and "
+            "the six flow records of figure 13 that name them. Each flow has "
+            "the address and port of the set it names (figure 8).",
+            [
+                message(
+                    [
+                        *define(
+                            257,
+                            common,
+                            [[U(101, 8), a, U(80, 2)], [U(102, 8), b, U(1932, 2)]],
+                        ),
+                        templates(template(258, specific)),
+                        data(
+                            258,
+                            names(specific),
+                            [[U(i, 8), U(p, 4), U(o, 4)] for i, p, o in flows],
+                        ),
+                    ]
+                )
+            ],
+        )
+    )
+
+    tuple5 = [(8, 4), (12, 4), (5, 1), (4, 1), (7, 2), (11, 2)]
+    packet = [(137, 4), (323, 8), (326, 8), (224, 8)]
+    when = Pair((1_700_000_000_123).to_bytes(8), "2023-11-14T22:13:20.123")
+    out.append(
+        case(
+            "rfc5473_a2_per_packet",
+            "RFC 5473 section 8.2, appendix A.2",
+            "The templates of figures 15 and 16, for packet reports: the "
+            "addresses, class of service, protocol and ports as common "
+            "properties, with the commonPropertiesId in a reduced size of 4 "
+            "octets.",
+            [
+                message(
+                    [
+                        options_templates(options_template(256, [(137, 4)], tuple5)),
+                        options_data(
+                            256,
+                            names([(137, 4), *tuple5]),
+                            [
+                                [
+                                    U(7, 4),
+                                    IP("192.0.2.1"),
+                                    IP("198.51.100.1"),
+                                    U(0xB8, 1),
+                                    U(17, 1),
+                                    U(5004, 2),
+                                    U(5006, 2),
+                                ]
+                            ],
+                        ),
+                        templates(template(257, packet)),
+                        data(
+                            257,
+                            names(packet),
+                            [
+                                [U(7, 4), when, U(0xDEAD_BEEF, 8), U(200, 8)],
+                                [U(7, 4), when, U(0xCAFE_F00D, 8), U(220, 8)],
+                            ],
+                        ),
+                    ]
+                )
+            ],
+        )
+    )
+
+    source, destination = [(8, 4), (7, 2)], [(12, 4), (11, 2)]
+    pair = [ID, ID, (1, 4)]
+    out.append(
+        case(
+            "rfc5473_7_1_multiple",
+            "RFC 5473 section 7.1",
+            "The sets of figure 6: A and D give a source, B and C a "
+            "destination, and each of the four flow records names one of "
+            "either kind.",
+            [
+                message(
+                    [
+                        *define(
+                            256,
+                            source,
+                            [
+                                [U(1, 8), IP("192.0.2.1"), U(1001, 2)],
+                                [U(4, 8), IP("192.0.2.4"), U(1004, 2)],
+                            ],
+                        ),
+                        *define(
+                            257,
+                            destination,
+                            [
+                                [U(2, 8), IP("198.51.100.2"), U(2002, 2)],
+                                [U(3, 8), IP("198.51.100.3"), U(2003, 2)],
+                            ],
+                        ),
+                        templates(template(258, pair)),
+                        data(
+                            258,
+                            names(pair),
+                            [
+                                [U(1, 8), U(2, 8), U(100, 4)],
+                                [U(1, 8), U(3, 8), U(200, 4)],
+                                [U(4, 8), U(2, 8), U(300, 4)],
+                                [U(4, 8), U(3, 8), U(400, 4)],
+                            ],
+                        ),
+                    ]
+                )
+            ],
+        )
+    )
+
+    cascading = [ID, (11, 2)]
+    named = [ID, (1, 4)]
+    out.append(
+        case(
+            "rfc5473_7_2_cascading",
+            "RFC 5473 section 7.2",
+            "Common properties that name others: set 2 is a destination port "
+            "and set 1, the addresses. A flow that names set 2 has both. Set "
+            "3 names itself, which must not be, and is read as what else it "
+            "holds.",
+            [
+                message(
+                    [
+                        *define(
+                            256,
+                            [(8, 4), (12, 4)],
+                            [[U(1, 8), IP("192.0.2.1"), IP("198.51.100.1")]],
+                        ),
+                        *define(
+                            257,
+                            cascading,
+                            [
+                                [U(2, 8), U(1, 8), U(443, 2)],
+                                [U(3, 8), U(3, 8), U(53, 2)],
+                            ],
+                        ),
+                        templates(template(258, named)),
+                        data(
+                            258,
+                            names(named),
+                            [[U(2, 8), U(100, 4)], [U(3, 8), U(200, 4)]],
+                        ),
+                    ]
+                )
+            ],
+        )
+    )
+
+    ports = [(7, 2), (11, 2)]
+    plain = [templates(template(257, named))]
+
+    def naming(*ids: int) -> Pair:
+        return data(257, names(named), [[U(i, 8), U(100 * i, 4)] for i in ids])
+
+    out.append(
+        case(
+            "rfc5473_5_id_management",
+            "RFC 5473 sections 5, 6 and 6.1",
+            "How long a commonPropertiesId stands for what. A flow that names "
+            "set 1 before it is defined is read without its ports. Defined "
+            "after the flow but in the same message, the set counts for it. "
+            "Defined again with other ports, the set is replaced. The same ID "
+            "in another observation domain is another set. An options record "
+            "with the ID and nothing else, figure 18, withdraws set 1 and "
+            "leaves set 2.",
+            [
+                message([*plain, naming(1)]),
+                message(
+                    [
+                        naming(1),
+                        *define(
+                            256,
+                            ports,
+                            [
+                                [U(1, 8), U(1001, 2), U(80, 2)],
+                                [U(2, 8), U(1002, 2), U(443, 2)],
+                            ],
+                        ),
+                    ],
+                    sequence_number=1,
+                ),
+                message(
+                    [
+                        options_data(
+                            256,
+                            names([ID, *ports]),
+                            [[U(1, 8), U(1003, 2), U(8080, 2)]],
+                        ),
+                        naming(1, 2),
+                    ],
+                    sequence_number=4,
+                ),
+                message(
+                    [
+                        *plain,
+                        *define(256, ports, [[U(1, 8), U(1004, 2), U(53, 2)]]),
+                        naming(1, 2),
+                    ],
+                    domain=9,
+                ),
+                message(
+                    [*define(259, [], [[U(1, 8)]]), naming(1, 2)], sequence_number=7
+                ),
+            ],
+        )
+    )
+
+    out.append(
+        case(
+            "rfc5473_6_1_lifetime",
+            "RFC 5473 section 6.1",
+            "Over UDP common properties live until their lifetime passes "
+            "without the exporter sending them again: rustflow's is that of "
+            "templates, 600 seconds by default. A flow 599 seconds after them "
+            "has them. Its template is then sent again and the common "
+            "properties are not: 2 seconds later a flow that names them is "
+            "read without them.",
+            [
+                message(
+                    [
+                        *plain,
+                        *define(256, ports, [[U(1, 8), U(1001, 2), U(80, 2)]]),
+                    ]
+                ),
+                after(599, message([*plain, naming(1)], sequence_number=1)),
+                after(2, message([naming(1)], sequence_number=2)),
+            ],
+        )
+    )
+
+    sampled = [(34, 4)]
+    out.append(
+        case(
+            "rfc5473_3_2_sampling_interval",
+            "RFC 5473 section 3.2",
+            "A samplingInterval among the common properties is the rate of "
+            "the flows that name them, and not of the observation domain: the "
+            "flow that names set 2, which has another rate, has that one, and "
+            "the flow of template 258, which names no set, has none.",
+            [
+                message(
+                    [
+                        *plain,
+                        templates(template(258, V4)),
+                        *define(
+                            256,
+                            sampled,
+                            [[U(1, 8), U(100, 4)], [U(2, 8), U(1000, 4)]],
+                        ),
+                        naming(1, 2),
+                        data(
+                            258,
+                            names(V4),
+                            [v4_row("192.0.2.1", "198.51.100.1", 1, 100)],
+                        ),
+                    ]
+                )
+            ],
+        )
+    )
+    return out
+
+
 def cases() -> list[Case]:
     return [
         *appendix_a(),
@@ -3106,4 +3411,5 @@ def cases() -> list[Case]:
         *more_structured_data(),
         *more_type_information(),
         *rfc5471(),
+        *rfc5473(),
     ]

@@ -176,6 +176,26 @@ def test_an_extra_field_has_the_value_of_its_element_in_each_record(
     ] == ndjson_rows(common(name, "ndjson"))
 
 
+def test_an_extra_field_is_found_among_the_common_properties(collect):
+    pcap = REPO_DIR / "tests/fixtures" / "conformance/ipfix/rfc5473_a1_per_flow.pcap"
+    flows = ndjson_rows(
+        collect(
+            pcap, "netflow", "-f", "common",
+            "--extra-field", "port=destinationTransportPort",
+            "--extra-field", "set=commonPropertiesId",
+            "--extra-field", "packets_sent=packetDeltaCount",
+        )
+    )  # fmt: skip
+    assert [(f["port"], f["set"], f["packets_sent"]) for f in flows] == [
+        (80, 101, 30),
+        (80, 101, 50),
+        (1932, 102, 60),
+        (80, 101, 40),
+        (80, 101, 60),
+        (1932, 102, 54),
+    ]
+
+
 def test_extra_fields_are_columns_after_the_flow_fields(common):
     flow_fields = list(csv_rows(common("ipfix", "csv"))[0])
     names = ["end_reason", "ip_version", "start_ms", "v4_src"]

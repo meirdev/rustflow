@@ -1,9 +1,10 @@
 use std::net::IpAddr;
 use std::time::Instant;
 
+use super::extra::{ExtraFields, extra_rows, with_extra};
 use super::fields::{ExportTime, record_flow};
 use super::options::ExporterOptions;
-use super::sets::{data_records, learn_options};
+use super::sets::{Records, data_sets, learn_options};
 use super::{CommonFlow, FlowType};
 use crate::information_element::ElementId;
 use crate::net::ETHER_TYPE_IPV4;
@@ -14,6 +15,7 @@ pub fn from_netflow_v9<'a>(
     sampler_address: IpAddr,
     time_received_ns: i64,
     options: &'a mut ExporterOptions,
+    extra: &ExtraFields,
     now: Instant,
 ) -> impl Iterator<Item = CommonFlow> + 'a {
     let header = &packet.header;
@@ -32,19 +34,19 @@ pub fn from_netflow_v9<'a>(
             header.sequence_number,
         )
     };
-    data_records(&packet.flow_sets).map(move |(template, fields, record)| {
-        let mut flow = record_flow(flow.clone(), &export, fields, record, |sampler| {
-            options.sampling_rate(domain, template, sampler, now)
+    let data_sets = || data_sets(&packet.flow_sets, None);
+    let flows = data_sets().flat_map(Records::iter).map(move |record| {
+        let mut flow = record_flow(flow.clone(), &export, record, |sampler| {
+            options.sampling_rate(domain, record.set.template_id, sampler, now)
         });
         // "If not present in the template, then version 4 is assumed"
         // (RFC 3954 §8, IP_PROTOCOL_VERSION).
         if flow.etype.is_none()
-            && !fields
-                .iter()
-                .any(|f| f.element_id() == ElementId::IP_VERSION)
+            && !(record.set.fields.iter()).any(|f| f.element_id() == ElementId::IP_VERSION)
         {
             flow.etype = Some(ETHER_TYPE_IPV4);
         }
         flow
-    })
+    });
+    with_extra(flows, extra_rows(data_sets(), extra))
 }

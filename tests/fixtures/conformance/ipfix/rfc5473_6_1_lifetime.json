@@ -1,0 +1,123 @@
+{
+  "reference": "RFC 5473 section 6.1",
+  "description": "Over UDP common properties live until their lifetime passes without the exporter sending them again: rustflow's is that of templates, 600 seconds by default. A flow 599 seconds after them has them. Its template is then sent again and the common properties are not: 2 seconds later a flow that names them is read without them.",
+  "datagrams": 3,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 70,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 257,
+                "fields": [
+                  { "information_element_id": 137, "field_length": 8 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "scope_fields": [
+                  { "information_element_id": 137, "field_length": 8 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 7, "field_length": 2 },
+                  { "information_element_id": 11, "field_length": 2 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 256,
+            "records": [
+              {
+                "commonPropertiesId": 1,
+                "sourceTransportPort": 1001,
+                "destinationTransportPort": 80
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 48,
+        "export_time": 1700000000,
+        "sequence_number": 1,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 257,
+                "fields": [
+                  { "information_element_id": 137, "field_length": 8 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [{ "commonPropertiesId": 1, "octetDeltaCount": 100 }]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 32,
+        "export_time": 1700000000,
+        "sequence_number": 2,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [{ "commonPropertiesId": 1, "octetDeltaCount": 100 }]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000599000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "observation_domain_id": 0,
+      "src_port": 1001,
+      "dst_port": 80,
+      "bytes": 100
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000601000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 2,
+      "observation_domain_id": 0,
+      "bytes": 100
+    }
+  ]
+}

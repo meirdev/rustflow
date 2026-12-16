@@ -110,6 +110,7 @@ no change to the cases changes no file.
 | RFC 7012, IPFIX information model | 4 (reserved element 0) |
 | RFC 6313, IPFIX structured data | 4.5.1, 4.5.2, 4.5.3, 5.2, 5.3 |
 | RFC 5610, IPFIX type information | 3, 3.8, 3.9, 3.10 |
+| RFC 5473, IPFIX common properties | 3.2, 5, 6, 6.1, 7.1 (figure 6), 7.2, 8.2, appendices A.1 to A.3 |
 | RFC 5471, IPFIX testing guidelines | the Collecting Process tests over UDP: 3.2.4, 3.4.1, 3.5.3, 3.6.4 and 3.6.8.3.2 in cases of their own, the others in the RFC 7011 cases |
 | RFC 7373, IPFIX text types | 4.4 (float values); the text form of every value |
 | sFlow Version 5 | section 5, every structure the parser reads, extended structures |
@@ -119,6 +120,9 @@ Left out, because a capture cannot show them:
 
 - SCTP and TCP transport (RFC 7011 sections 8.2, 8.3, 9.2 and 10): the
   collector reads UDP.
+
+Left out, because rustflow does not read it: common properties scoped to
+several commonPropertiesIds at once (RFC 5473 figure 7).
 
 Cases marked "(robustness)" in the index cover what the specification
 leaves open, such as a NetFlow v9 FlowSet that runs past its datagram.

@@ -1,3 +1,4 @@
+mod common_properties;
 mod extra;
 mod fields;
 mod ipfix;
@@ -14,7 +15,6 @@ use std::sync::Arc;
 
 pub use self::extra::ExtraFields;
 use self::extra::ExtraRows;
-pub(crate) use self::extra::extend_with_extra;
 pub use self::ipfix::from_ipfix;
 pub use self::netflow_v5::from_netflow_v5;
 pub use self::netflow_v9::from_netflow_v9;

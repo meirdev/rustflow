@@ -1,0 +1,173 @@
+{
+  "reference": "RFC 5473 sections 3.2 and 6, appendix A.1",
+  "description": "The example of appendix A.1: the destination address and port of two flows, sent once each as common properties 101 and 102, and the six flow records of figure 13 that name them. Each flow has the address and port of the set it names (figure 8).",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 214,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 257,
+                "scope_fields": [
+                  { "information_element_id": 137, "field_length": 8 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 28, "field_length": 16 },
+                  { "information_element_id": 11, "field_length": 2 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 257,
+            "records": [
+              {
+                "commonPropertiesId": 101,
+                "destinationIPv6Address": "2001:db8:80ad:5800:58:800:2023:1d71",
+                "destinationTransportPort": 80
+              },
+              {
+                "commonPropertiesId": 102,
+                "destinationIPv6Address": "2001:db8:80ad:5800:58:aa:b7:af2b",
+                "destinationTransportPort": 1932
+              }
+            ]
+          },
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 258,
+                "fields": [
+                  { "information_element_id": 137, "field_length": 8 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 258,
+            "records": [
+              {
+                "commonPropertiesId": 101,
+                "packetDeltaCount": 30,
+                "octetDeltaCount": 6000
+              },
+              {
+                "commonPropertiesId": 101,
+                "packetDeltaCount": 50,
+                "octetDeltaCount": 9500
+              },
+              {
+                "commonPropertiesId": 102,
+                "packetDeltaCount": 60,
+                "octetDeltaCount": 8000
+              },
+              {
+                "commonPropertiesId": 101,
+                "packetDeltaCount": 40,
+                "octetDeltaCount": 6500
+              },
+              {
+                "commonPropertiesId": 101,
+                "packetDeltaCount": 60,
+                "octetDeltaCount": 9500
+              },
+              {
+                "commonPropertiesId": 102,
+                "packetDeltaCount": 54,
+                "octetDeltaCount": 7600
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "dst_addr": "2001:db8:80ad:5800:58:800:2023:1d71",
+      "dst_port": 80,
+      "packets": 30,
+      "bytes": 6000,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "dst_addr": "2001:db8:80ad:5800:58:800:2023:1d71",
+      "dst_port": 80,
+      "packets": 50,
+      "bytes": 9500,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "dst_addr": "2001:db8:80ad:5800:58:aa:b7:af2b",
+      "dst_port": 1932,
+      "packets": 60,
+      "bytes": 8000,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "dst_addr": "2001:db8:80ad:5800:58:800:2023:1d71",
+      "dst_port": 80,
+      "packets": 40,
+      "bytes": 6500,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "dst_addr": "2001:db8:80ad:5800:58:800:2023:1d71",
+      "dst_port": 80,
+      "packets": 60,
+      "bytes": 9500,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "dst_addr": "2001:db8:80ad:5800:58:aa:b7:af2b",
+      "dst_port": 1932,
+      "packets": 54,
+      "bytes": 7600,
+      "etype": 34525
+    }
+  ]
+}

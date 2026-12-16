@@ -20,6 +20,12 @@ The model follows these rules:
   domain agrees on; then the latest rate of a NetFlow v9 System-scoped
   record, which covers the whole exporter. A record scoped to an interface
   or a line card gives only a rate that names a sampler.
+- IPFIX common properties (RFC 5473): an options record scoped to a
+  commonPropertiesId alone defines a set, replacing the one it had, or
+  with nothing else in it withdraws it. A data record holds the elements
+  of the set it names right after the ID; so does a set that names
+  another. An ID that is not known adds nothing, nor does one of a set
+  last sent 600 seconds ago or more.
 - sFlow: each flow sample is one sampled packet; the sampled header is
   read down to the transport header, and the other records fill in or
   overwrite what it gave.
@@ -176,12 +182,15 @@ def netflow_v5(base: dict, sender: str, packet: dict) -> list[dict]:
 
 # NetFlow v9 and IPFIX.
 
+COMMON_PROPERTIES_ID = 137
+COMMON_PROPERTIES_LIFETIME = 600
+
 # Scope fields that cover part of a domain: v9 scope types by the name
 # they print as (an unknown one prints as its number, and may be any part),
 # IPFIX elements by ID. An IPFIX templateId scope is not one of them: it
 # names the data records a rate is for.
 V9_PARTIAL = {"interface", "lineCard", "template"}
-IPFIX_PARTIAL = {10, 14, 141}
+IPFIX_PARTIAL = {10, 14, 141, COMMON_PROPERTIES_ID}
 
 
 def extent(v9: bool, scopes: list[dict]) -> str:
@@ -253,6 +262,8 @@ class Exporter:
         self.rates: dict = {}
         self.init_ms: dict[int, int] = {}
         self.scopes: dict[tuple[int, int], list[dict]] = {}
+        # Each with the second it was received at.
+        self.common: dict[tuple[int, int], tuple[int, dict]] = {}
 
     def learn(self, domain: int, extent: str, record: dict) -> None:
         if extent != "partial":
@@ -283,6 +294,32 @@ class Exporter:
         self.rates["any sampler", domain] = (
             CONFLICT if known not in (None, rate) else rate
         )
+
+    def define(self, domain: int, record: dict, now: int) -> None:
+        """A set of common properties, or its withdrawal."""
+        ids = record["commonPropertiesId"]
+        # The scope, and the sets the definition itself names.
+        scope, *named = ids if isinstance(ids, list) else [ids]
+        key = domain, scope
+        properties = {k: v for k, v in record.items() if k != "commonPropertiesId"}
+        if named:
+            properties = {"commonPropertiesId": named} | properties
+        if properties:
+            self.common[key] = now, self.expand(domain, properties, now)
+        else:
+            self.common.pop(key, None)
+
+    def expand(self, domain: int, record: dict, now: int) -> dict:
+        """The record with the common properties it names."""
+        out = {}
+        for name, value in record.items():
+            out[name] = value
+            if name == "commonPropertiesId":
+                for each in value if isinstance(value, list) else [value]:
+                    sent, properties = self.common.get((domain, each), (now, {}))
+                    if now - sent < COMMON_PROPERTIES_LIFETIME:
+                        out |= {k: v for k, v in properties.items() if k != name}
+        return out
 
     def rate(self, domain: int, template: int, sampler: int | None) -> int | None:
         keys = []
@@ -318,6 +355,7 @@ def templated(
     v9 = protocol == "netflow_v9"
     domain = packet["source_id"] if v9 else packet["observation_domain_id"]
     sets = packet["flow_sets"] if v9 else packet["sets"]
+    now = base["time_received_ns"] // NS
 
     # The packet's options records apply to its data records, wherever
     # they are in it.
@@ -329,8 +367,15 @@ def templated(
                 ]
         elif flow_set["type"] == "options_data":
             scopes = exporter.scopes.get((domain, flow_set["template_id"]), [])
+            common = not v9 and [
+                (s.get("enterprise_number"), s["information_element_id"])
+                for s in scopes
+            ] == [(None, COMMON_PROPERTIES_ID)]
             for record in flow_set["records"]:
-                exporter.learn(domain, extent(v9, scopes), record)
+                if common:
+                    exporter.define(domain, record, now)
+                else:
+                    exporter.learn(domain, extent(v9, scopes), record)
 
     if v9:
         export_secs, uptime = packet["unix_secs"], packet["sys_uptime"]
@@ -353,6 +398,8 @@ def templated(
         if flow_set["type"] != "data":
             continue
         for record in flow_set["records"]:
+            if not v9:
+                record = exporter.expand(domain, record, now)
             flow_record = record_flow(
                 dict(flow),
                 record,

@@ -4,10 +4,10 @@ use jiff::Timestamp;
 
 use super::CommonFlow;
 use super::sampling::SamplingParams;
+use super::sets::Record;
 use crate::information_element::ElementId;
 use crate::mac_address::MacAddress;
 use crate::net::{ETHER_TYPE_IPV4, ETHER_TYPE_IPV6};
-use crate::template::FieldSpecifier;
 use crate::value::Value;
 
 const NANOS_PER_MICRO: i64 = 1_000;
@@ -55,16 +55,14 @@ impl ExportTime {
 pub(super) fn record_flow(
     mut flow: CommonFlow,
     export: &ExportTime,
-    fields: &[FieldSpecifier],
-    record: &[Value],
+    record: Record,
     sampling_rate: impl Fn(Option<u64>) -> Option<u32>,
 ) -> CommonFlow {
     let mut params = SamplingParams::default();
-    for (field, value) in fields.iter().zip(record) {
-        let id = field.element_id();
+    record.visit_elements(|id, value| {
         params.observe(id, value);
         set_field(&mut flow, export, id, value);
-    }
+    });
     flow.sampling_rate = params.rate().or_else(|| sampling_rate(params.sampler()));
     finish(&mut flow);
     flow
