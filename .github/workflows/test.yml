@@ -12,6 +12,28 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  fmt:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # rustfmt.toml uses options only nightly rustfmt has.
+      - name: Install nightly toolchain
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustfmt
+
+      - name: Rust formatting
+        run: cargo +nightly fmt --check
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: JSON formatting
+        run: bun fmt --check './tests/**/*.json'
+
   test:
     runs-on: ubuntu-latest
 
