@@ -1,0 +1,50 @@
+name: Test
+
+on:
+  pull_request:
+
+# A new push to a pull request cancels the run of the one before it.
+concurrency:
+  group: test-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # The `pcap` feature of rustflow_export links libpcap.
+      - name: Install libpcap
+        run: sudo apt-get update && sudo apt-get install -y libpcap-dev
+
+      - name: Install stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Rust tests
+        run: cargo test --workspace --all-features
+
+      - name: Build rustflow
+        run: cargo build --workspace --all-features
+
+      - uses: astral-sh/setup-uv@v6
+
+      # Without tshark installed, the Wireshark checks of the conformance
+      # captures are skipped: their expected values follow the Wireshark
+      # version they were written with.
+      - name: End-to-end tests
+        working-directory: tests
+        run: uv run pytest -q
+        env:
+          RUSTFLOW_BIN: ${{ github.workspace }}/target/debug/rustflow
