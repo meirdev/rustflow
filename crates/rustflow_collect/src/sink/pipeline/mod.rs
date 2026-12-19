@@ -71,17 +71,19 @@ impl Pipeline {
         extra: Vec<Kind>,
         enrichment: EnrichmentEngine,
         metrics: OutputMetrics,
-    ) -> Self {
+    ) -> io::Result<Self> {
         let discard = sink.serialization() == Serialization::Discard;
         let (tx, rx) = mpsc::sync_channel::<Chunk>(PIPELINE_DEPTH);
         // Returns once the channel is closed (ingest ended) and the output
         // is finished; for parquet that includes the footer.
-        let handle = thread::spawn(move || encoder_loop(rx, sink, &extra, &enrichment, &metrics));
-        Self {
+        let handle = thread::Builder::new()
+            .name("encoder".into())
+            .spawn(move || encoder_loop(rx, sink, &extra, &enrichment, &metrics))?;
+        Ok(Self {
             tx,
             handle,
             discard,
-        }
+        })
     }
 
     /// An ingest thread's end of the pipeline.

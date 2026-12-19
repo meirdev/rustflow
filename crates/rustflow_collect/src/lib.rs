@@ -11,8 +11,8 @@ mod sink;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
 use std::time::Duration;
+use std::{io, thread};
 
 use anyhow::{Context, Result, bail};
 pub use args::CollectArgs;
@@ -305,7 +305,8 @@ pub fn run(cli: CollectArgs) -> Result<()> {
     }
 
     let sink = sink::build(&sink_config, schema, &metrics.output)?;
-    let output = Pipeline::spawn(sink, extra_kinds, enrichment, metrics.output.clone());
+    let output = Pipeline::spawn(sink, extra_kinds, enrichment, metrics.output.clone())
+        .context("Failed to start the encoder thread")?;
     let decoding = Decoding {
         format: cli.format,
         registry,
@@ -317,14 +318,18 @@ pub fn run(cli: CollectArgs) -> Result<()> {
 
     let threads: Vec<_> = feeds
         .into_iter()
-        .map(|mut feed| {
+        .enumerate()
+        .map(|(index, mut feed)| {
             let decoding = decoding.clone();
             let metrics = Arc::clone(&metrics);
             let producer = output.producer();
             let shutdown = shutdown.clone();
-            thread::spawn(move || ingest(&mut feed, &decoding, metrics, producer, &shutdown))
+            thread::Builder::new()
+                .name(format!("ingest-{index}"))
+                .spawn(move || ingest(&mut feed, &decoding, metrics, producer, &shutdown))
         })
-        .collect();
+        .collect::<io::Result<_>>()
+        .context("Failed to start an ingest thread")?;
     let mut panicked = false;
     for thread in threads {
         panicked |= thread.join().is_err();

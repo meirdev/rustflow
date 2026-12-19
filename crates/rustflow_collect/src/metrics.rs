@@ -282,19 +282,24 @@ pub fn start_metrics_server(
     let server = Server::http(addr).map_err(io::Error::other)?;
     info!("Metrics server listening on http://{}/metrics", addr);
 
-    Ok(thread::spawn(move || {
-        for request in server.incoming_requests() {
-            let response = if request.url() == "/metrics" {
-                let body = metrics.encode();
-                Response::from_string(body).with_header(
-                    tiny_http::Header::from_bytes(&b"Content-Type"[..], CONTENT_TYPE.as_bytes())
+    thread::Builder::new()
+        .name("metrics".into())
+        .spawn(move || {
+            for request in server.incoming_requests() {
+                let response = if request.url() == "/metrics" {
+                    let body = metrics.encode();
+                    Response::from_string(body).with_header(
+                        tiny_http::Header::from_bytes(
+                            &b"Content-Type"[..],
+                            CONTENT_TYPE.as_bytes(),
+                        )
                         .unwrap(),
-                )
-            } else {
-                Response::from_string("Not Found").with_status_code(404)
-            };
+                    )
+                } else {
+                    Response::from_string("Not Found").with_status_code(404)
+                };
 
-            let _ = request.respond(response);
-        }
-    }))
+                let _ = request.respond(response);
+            }
+        })
 }
