@@ -2,7 +2,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use super::layout::Layout;
 
@@ -39,7 +39,7 @@ pub struct PendingRename {
     tmp: PathBuf,
     final_path: PathBuf,
     /// Start of the window the file holds.
-    window: DateTime<Utc>,
+    window: Timestamp,
     committed: bool,
 }
 
@@ -63,7 +63,7 @@ impl PendingRename {
         })
     }
 
-    pub fn window(&self) -> DateTime<Utc> {
+    pub fn window(&self) -> Timestamp {
         self.window
     }
 }
@@ -130,7 +130,7 @@ fn candidates(wanted: &Path) -> impl Iterator<Item = PathBuf> + '_ {
 
 impl Destination {
     /// Opens the stream for the window containing `now`.
-    pub fn open_for(&self, now: DateTime<Utc>) -> io::Result<Opened> {
+    pub fn open_for(&self, now: Timestamp) -> io::Result<Opened> {
         match self {
             Destination::Stdout => Ok(Opened {
                 writer: Box::new(io::stdout()),
@@ -153,8 +153,8 @@ impl Destination {
             } => {
                 // Windows are aligned to the epoch so file names land on
                 // round boundaries, e.g. the top of every hour for `1h`.
-                let window_start = now.timestamp().div_euclid(*interval_secs) * interval_secs;
-                let stamp = DateTime::from_timestamp(window_start, 0).unwrap_or(now);
+                let window_start = now.as_second().div_euclid(*interval_secs) * interval_secs;
+                let stamp = Timestamp::from_second(window_start).unwrap_or(now);
                 let final_path = layout.path_for(stamp);
                 let tmp = temp_path(&final_path);
                 Ok(Opened {

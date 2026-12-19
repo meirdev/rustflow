@@ -1,6 +1,6 @@
 use std::net::IpAddr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rustflow_core::value::Value;
 
 use crate::capture::Link;
@@ -17,8 +17,8 @@ pub struct FlowData {
     pub octet_count: u64,
     pub packet_count: u64,
     pub tcp_flags: u16,
-    pub flow_start: DateTime<Utc>,
-    pub flow_end: DateTime<Utc>,
+    pub flow_start: Timestamp,
+    pub flow_end: Timestamp,
     pub flow_end_reason: u8,
 }
 
@@ -63,8 +63,8 @@ fn address(ip: IpAddr) -> Value {
 }
 
 /// A time before 1970 cannot be sent, so it is sent as 1970.
-fn unix_millis(time: DateTime<Utc>) -> Value {
-    Value::DateTimeMilliseconds(u64::try_from(time.timestamp_millis()).unwrap_or(0))
+fn unix_millis(time: Timestamp) -> Value {
+    Value::DateTimeMilliseconds(u64::try_from(time.as_millisecond()).unwrap_or(0))
 }
 
 #[derive(Debug, Clone)]

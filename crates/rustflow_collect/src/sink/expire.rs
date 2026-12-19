@@ -6,7 +6,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use std::{fs, io};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use log::{error, info};
 
 use super::OutputMetrics;
@@ -36,8 +36,8 @@ pub struct Outcome {
 
 impl Expiry {
     /// Removes every file whose window started before `now - max_age`.
-    pub fn run(&self, now: DateTime<Utc>) -> Outcome {
-        let cutoff = now.timestamp() - self.max_age.as_secs() as i64;
+    pub fn run(&self, now: Timestamp) -> Outcome {
+        let cutoff = now.as_second() - self.max_age.as_secs() as i64;
         let mut outcome = Outcome::default();
         for entry in self.layout.files(..cutoff) {
             match remove_file(&entry.path) {
@@ -107,7 +107,7 @@ impl Expirer {
 
 fn run(expiry: Expiry, every: Duration, metrics: &OutputMetrics, rx: Receiver<()>) {
     loop {
-        let outcome = expiry.run(Utc::now());
+        let outcome = expiry.run(Timestamp::now());
         metrics.expired_files.inc_by(outcome.removed);
         metrics.expire_errors.inc_by(outcome.failures);
         if outcome.removed > 0 {
@@ -266,7 +266,7 @@ mod tests {
             Path::new("/nonexistent/rustflow-output"),
             Duration::from_secs(3600),
         );
-        let outcome = expiry.run(Utc::now());
+        let outcome = expiry.run(Timestamp::now());
         assert_eq!((outcome.removed, outcome.failures), (0, 0));
     }
 }

@@ -8,8 +8,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use std::{io, thread};
 
-use chrono::Utc;
 pub use errors::SinkErrors;
+use jiff::Timestamp;
 use rustflow_core::common_flow::CommonFlow;
 use serde::Serialize;
 pub use timer::FlushTimer;
@@ -218,7 +218,7 @@ pub fn encoder_loop(
     loop {
         match rx.recv_timeout(timer.remaining()) {
             Ok(chunk) => {
-                errors.rotate(sink.rotate_if_due(Utc::now()));
+                errors.rotate(sink.rotate_if_due(Timestamp::now()));
                 match chunk {
                     Chunk::Flows(flows) => {
                         let tables = enrichment.snapshot();
@@ -243,7 +243,7 @@ pub fn encoder_loop(
             Err(RecvTimeoutError::Disconnected) => break,
         }
         if timer.due() {
-            errors.rotate(sink.rotate_if_due(Utc::now()));
+            errors.rotate(sink.rotate_if_due(Timestamp::now()));
             errors.flush(sink.flush());
         }
     }

@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use log::error;
 
 use super::OutputMetrics;
@@ -33,7 +33,7 @@ pub enum Hook {
 pub struct Job {
     pub path: PathBuf,
     /// Start of the file's window, as in its name.
-    pub window: DateTime<Utc>,
+    pub window: Timestamp,
 }
 
 /// Runs a command for every file handed to it: `-x` for completed files,
@@ -212,8 +212,8 @@ fn expand(word: &str, job: &Job, root: &Path) -> String {
                 let relative = job.path.strip_prefix(root).unwrap_or(&job.path);
                 out.push_str(&relative.display().to_string());
             }
-            Some('t') => out.push_str(&job.window.format(STAMP_FORMAT).to_string()),
-            Some('u') => out.push_str(&job.window.timestamp().to_string()),
+            Some('t') => out.push_str(&job.window.strftime(STAMP_FORMAT).to_string()),
+            Some('u') => out.push_str(&job.window.as_second().to_string()),
             _ => out.push('%'),
         }
     }
@@ -228,7 +228,7 @@ mod tests {
     fn placeholders_expand_per_file() {
         let job = Job {
             path: PathBuf::from("out/2026/08/27/12/flows-20260827T120000Z.parquet"),
-            window: DateTime::from_timestamp(1_787_832_000, 0).unwrap(),
+            window: Timestamp::from_second(1_787_832_000).unwrap(),
         };
         let root = Path::new("out");
         assert_eq!(

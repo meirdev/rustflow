@@ -179,7 +179,7 @@ mod tests {
             meter.observe(&Frame {
                 data,
                 length: 1500,
-                time: chrono::Utc::now(),
+                time: jiff::Timestamp::now(),
             });
         }
     }

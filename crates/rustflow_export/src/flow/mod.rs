@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rustflow_core::information_element::FlowEndReason;
 
 use crate::ipfix::data::FlowData;
@@ -23,7 +23,7 @@ pub struct FlowKey {
 /// clock cannot stall or rush them.
 #[derive(Debug, Clone, Copy)]
 pub struct Seen {
-    pub time: DateTime<Utc>,
+    pub time: Timestamp,
     pub instant: Instant,
 }
 
@@ -31,7 +31,7 @@ pub struct Seen {
 impl Seen {
     pub fn now() -> Self {
         Self {
-            time: Utc::now(),
+            time: Timestamp::now(),
             instant: Instant::now(),
         }
     }
@@ -43,8 +43,8 @@ pub struct Flow {
     pub octet_count: u64,
     pub packet_count: u64,
     pub tcp_flags: u16,
-    pub flow_start: DateTime<Utc>,
-    pub flow_end: DateTime<Utc>,
+    pub flow_start: Timestamp,
+    pub flow_end: Timestamp,
     first_seen: Instant,
     last_seen: Instant,
     pub flow_end_reason: Option<FlowEndReason>,
@@ -279,8 +279,8 @@ mod tests {
         let mut cache = FlowCache::new(60, 15, 16);
         let start = Instant::now();
         // Capture times far before and after the monotonic clock's view.
-        let long_ago = DateTime::UNIX_EPOCH;
-        let tomorrow = Utc::now() + chrono::TimeDelta::days(1);
+        let long_ago = Timestamp::UNIX_EPOCH;
+        let tomorrow = Timestamp::now() + jiff::SignedDuration::from_hours(24);
         for (port, time) in [(1, long_ago), (2, tomorrow)] {
             let seen = Seen {
                 time,

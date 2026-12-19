@@ -6,9 +6,9 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
 use clap::Args as ClapArgs;
 use ipnet::IpNet;
+use jiff::{SignedDuration, Timestamp};
 use rand::Rng;
 use rand::distr::uniform::SampleUniform;
 use rand::seq::IndexedRandom;
@@ -247,13 +247,13 @@ struct Flow {
     dst_port: u16,
     octets: u16,
     packets: u16,
-    flow_start: DateTime<Utc>,
-    flow_end: DateTime<Utc>,
+    flow_start: Timestamp,
+    flow_end: Timestamp,
 }
 
 /// A time before 1970 cannot be sent, so it is sent as 1970.
-fn unix_millis(time: DateTime<Utc>) -> Value {
-    Value::DateTimeMilliseconds(u64::try_from(time.timestamp_millis()).unwrap_or(0))
+fn unix_millis(time: Timestamp) -> Value {
+    Value::DateTimeMilliseconds(u64::try_from(time.as_millisecond()).unwrap_or(0))
 }
 
 fn create_flow_record(flow: &Flow) -> Vec<Value> {
@@ -350,12 +350,12 @@ impl IpfixGenerator {
     }
 
     /// Sends one message with `sets`, stamped `export_time`.
-    fn send_sets(&mut self, export_time: DateTime<Utc>, sets: Vec<Set>) -> std::io::Result<usize> {
+    fn send_sets(&mut self, export_time: Timestamp, sets: Vec<Set>) -> std::io::Result<usize> {
         let packet = Packet {
             header: Header {
                 version: VERSION,
                 length: 0,
-                export_time: export_time.timestamp() as u32,
+                export_time: export_time.as_second() as u32,
                 sequence_number: self.sequence_number,
                 observation_domain_id: self.observation_domain_id,
             },
@@ -372,7 +372,7 @@ impl IpfixGenerator {
             Set::Templates(vec![Arc::clone(&self.flow_template)]),
             Set::OptionsTemplates(vec![Arc::clone(&self.options_template)]),
         ];
-        self.send_sets(Utc::now(), sets)
+        self.send_sets(Timestamp::now(), sets)
     }
 
     fn send_options(&mut self) -> std::io::Result<usize> {
@@ -380,14 +380,14 @@ impl IpfixGenerator {
             template: Arc::clone(&self.options_template),
             records: vec![create_options_record(self.observation_domain_id, 1)],
         })];
-        let sent = self.send_sets(Utc::now(), sets);
+        let sent = self.send_sets(Timestamp::now(), sets);
         self.sequence_number = self.sequence_number.wrapping_add(1);
         sent
     }
 
     fn send_data_packet(&mut self) -> std::io::Result<usize> {
         let mut rng = rand::rng();
-        let now = Utc::now();
+        let now = Timestamp::now();
 
         let records: Vec<Vec<Value>> = (0..self.flows_per_packet)
             .map(|_| {
@@ -404,9 +404,8 @@ impl IpfixGenerator {
                 let octets = self.octet_range.sample(&mut rng);
                 let packets = self.packet_range.sample(&mut rng);
 
-                let flow_start =
-                    now - chrono::Duration::milliseconds(rng.random_range(1000..60000));
-                let flow_end = now - chrono::Duration::milliseconds(rng.random_range(0..1000));
+                let flow_start = now - SignedDuration::from_millis(rng.random_range(1000..60000));
+                let flow_end = now - SignedDuration::from_millis(rng.random_range(0..1000));
 
                 create_flow_record(&Flow {
                     src_ip,

@@ -15,7 +15,7 @@ etherparse.workspace = true
 pcap = { version = "2.3", optional = true }
 anyhow.workspace = true
 clap.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 log.workspace = true
 ctrlc.workspace = true
 

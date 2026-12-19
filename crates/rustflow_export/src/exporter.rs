@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use chrono::Utc;
+use jiff::Timestamp;
 use log::{debug, info};
 use rustflow_core::ipfix::{
     DataSet, HEADER_LENGTH, Header, OptionsTemplate, Packet, SET_HEADER_LENGTH, Set, Template,
@@ -81,7 +81,7 @@ impl Exporter {
             header: Header {
                 version: VERSION,
                 length: 0, // Will be calculated during encoding
-                export_time: Utc::now().timestamp() as u32,
+                export_time: Timestamp::now().as_second() as u32,
                 sequence_number: self.sequence_number.load(Ordering::SeqCst),
                 observation_domain_id: self.args.observation_domain_id,
             },

@@ -307,9 +307,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fac4744fb15ae8337dc853fee7fb3f4e48c0fbaa23d0afe49c447b4fab126118"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
- "wasm-bindgen",
  "windows-link",
 ]
 
@@ -1390,7 +1388,6 @@ dependencies = [
  "arrow-array",
  "arrow-ipc",
  "arrow-schema",
- "chrono",
  "clap",
  "csv",
  "ctrlc",
@@ -1439,10 +1436,10 @@ name = "rustflow_export"
 version = "0.25.0"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
  "ctrlc",
  "etherparse",
+ "jiff",
  "libc",
  "log",
  "pcap",
@@ -1454,9 +1451,9 @@ name = "rustflow_generate"
 version = "0.25.0"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
  "ipnet",
+ "jiff",
  "rand",
  "rustflow_core",
 ]
