@@ -23,7 +23,7 @@ log.workspace = true
 strum.workspace = true
 prefix-trie = "0.10.1"
 ipnet.workspace = true
-maxminddb = "0.30.3"
+maxminddb = "0.34.0"
 notify-debouncer-full = "0.7.0"
 thiserror = "2.0.20"
 parquet = { version = "60.2.0", default-features = false, features = ["arrow", "snap"] }

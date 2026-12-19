@@ -153,7 +153,7 @@ Otherwise the load fails, and on a reload the previous data stays in use.
 
 ## MaxMind DB
 
-MMDB supports only prefix lookups. Use dotted paths for nested fields:
+MMDB supports only prefix lookups. Use dotted paths for nested fields, up to 8 levels deep:
 
 ```bash
 rustflow collect --input netflow://:9995 -f common \
