@@ -1,0 +1,17 @@
+{
+  "description": "An if_tsoffset of 2^63 - 1 seconds, which no clock gives, on the second interface. Its packet is read like the others, at a time that cannot be told and is given as 0, and the packets after it are read at their own time: the collector once stopped reading at such a packet.",
+  "flows": [
+    {
+      "time_received_ns": 1700000000000000000,
+      "bytes": 100
+    },
+    {
+      "time_received_ns": 0,
+      "bytes": 200
+    },
+    {
+      "time_received_ns": 1700000300000000000,
+      "bytes": 300
+    }
+  ]
+}

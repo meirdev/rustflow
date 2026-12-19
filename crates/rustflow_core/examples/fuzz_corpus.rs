@@ -19,7 +19,7 @@ fn captures(directory: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
             captures(&path, found)?;
         } else if path
             .extension()
-            .is_some_and(|extension| extension == "pcap")
+            .is_some_and(|extension| extension == "pcap" || extension == "pcapng")
         {
             found.push(path);
         }

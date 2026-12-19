@@ -26,6 +26,8 @@ RUSTFLOW_BIN=/path/to/rustflow uv run pytest
 fixtures/
   pcap/             one capture per protocol: netflow_v5, netflow_v9, ipfix, sflow_v5
   snapshots/        expected output, <pcap>.<variant>.<ext>
+  conformance/      one capture per section of the protocol specifications
+  edge_cases/       captures of what an exporter does not decide, such as pcapng timestamps
   csv/              networks.csv (prefix lookup), protocols.csv (exact lookup)
   mmdb/             country.mmdb, asn.mmdb (small hand-built databases)
 ```
@@ -79,6 +81,22 @@ apart with it, and shared without it.
 one per section of the protocol specifications, and compares what rustflow
 reads with expected results written from the specifications. See
 [conformance/README.md](conformance/README.md).
+
+## Edge cases
+
+`test_edge_cases.py` replays the captures under `fixtures/edge_cases/`. They hold what the
+conformance cases cannot: those are about the protocols, in classic pcap files. These are pcapng
+files about the capture itself, such as each interface's clock, or a timestamp that once stopped
+the collector. A `<name>.json` beside each capture says what the case is and lists the fields its
+flows must have; other fields are not compared.
+
+`edge_cases/generate.py` writes the captures and the expected results. To add a case, add it
+there and regenerate:
+
+```sh
+python3 tests/edge_cases/generate.py
+make fmt
+```
 
 ## Updating a snapshot
 

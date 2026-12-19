@@ -19,6 +19,11 @@ use crate::net::{self, Protocol};
 /// How a pcapng file starts: its Section Header Block type.
 const PCAPNG_MAGIC: [u8; 4] = [0x0a, 0x0d, 0x0d, 0x0a];
 
+/// The most a capture's clock runs ahead of its first datagram: more than
+/// any capture spans, and little enough that a timestamp no clock gave
+/// overflows neither the `Instant` nor the timeouts later added to it.
+const MAX_ELAPSED: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
+
 /// The UDP datagrams of a pcap or pcapng capture, received when they were
 /// captured.
 pub struct PcapSource<R: Read> {
@@ -198,7 +203,7 @@ impl<R: Read> Source for PcapSource<R> {
                 from,
                 received: Timestamp::new(captured.as_secs() as i64, captured.subsec_nanos() as i32)
                     .unwrap_or(Timestamp::UNIX_EPOCH),
-                now: first_instant + captured.saturating_sub(first_capture),
+                now: first_instant + captured.saturating_sub(first_capture).min(MAX_ELAPSED),
             }));
         }
     }
