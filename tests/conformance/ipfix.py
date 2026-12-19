@@ -49,6 +49,7 @@ NAMES = {
     151: "flowEndSeconds",
     152: "flowStartMilliseconds",
     154: "flowStartMicroseconds",
+    155: "flowEndMicroseconds",
     156: "flowStartNanoseconds",
     158: "flowStartDeltaMicroseconds",
     159: "flowEndDeltaMicroseconds",
@@ -1148,6 +1149,43 @@ def section_6() -> list[Case]:
                 ],
                 "cflow.sampling_probability": ["0.5", "-2.5", "0"],
             },
+        )
+    )
+
+    def micros(micro: int, fraction: int) -> Pair:
+        return ntp(1_700_000_000, fraction, f"2023-11-14T22:13:20.{micro:06}")
+
+    span = [(154, 8), (155, 8)]
+    exact = 123_456 * 2**32 // 10**6
+    out.append(
+        case(
+            "s6_1_9_microsecond_fraction",
+            "RFC 7011 section 6.1.9",
+            "A dateTimeMicroseconds is an NTP timestamp whose fraction "
+            "counts 2^-32 seconds, and the bottom 11 bits of the fraction "
+            "must be ignored. Each record holds one microsecond written "
+            "two ways, which must read the same: with the ignored bits "
+            "clear and set, with the fraction cut and rounded up to a "
+            "whole unit, and with the ignored bits cut off a fraction "
+            "that used them. The last record is the highest fraction, "
+            "which is the last microsecond of its second.",
+            [
+                message(
+                    [
+                        templates(template(256, span)),
+                        data(
+                            256,
+                            names(span),
+                            [
+                                [micros(1, 0x1000), micros(1, 0x17FF)],
+                                [micros(123_456, exact), micros(123_456, exact + 1)],
+                                [micros(123_456, exact), micros(123_456, exact & ~0x7FF)],
+                                [micros(500_000, 0x8000_07FF), micros(999_999, 0xFFFF_FFFF)],
+                            ],
+                        ),
+                    ]
+                )
+            ],
         )
     )
 

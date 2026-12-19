@@ -1,0 +1,91 @@
+{
+  "reference": "RFC 7011 section 6.1.9",
+  "description": "A dateTimeMicroseconds is an NTP timestamp whose fraction counts 2^-32 seconds, and the bottom 11 bits of the fraction must be ignored. Each record holds one microsecond written two ways, which must read the same: with the ignored bits clear and set, with the fraction cut and rounded up to a whole unit, and with the ignored bits cut off a fraction that used them. The last record is the highest fraction, which is the last microsecond of its second.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 100,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 154, "field_length": 8 },
+                  { "information_element_id": 155, "field_length": 8 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "flowStartMicroseconds": "2023-11-14T22:13:20.000001",
+                "flowEndMicroseconds": "2023-11-14T22:13:20.000001"
+              },
+              {
+                "flowStartMicroseconds": "2023-11-14T22:13:20.123456",
+                "flowEndMicroseconds": "2023-11-14T22:13:20.123456"
+              },
+              {
+                "flowStartMicroseconds": "2023-11-14T22:13:20.123456",
+                "flowEndMicroseconds": "2023-11-14T22:13:20.123456"
+              },
+              {
+                "flowStartMicroseconds": "2023-11-14T22:13:20.500000",
+                "flowEndMicroseconds": "2023-11-14T22:13:20.999999"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "time_flow_start_ns": 1700000000000001000,
+      "time_flow_end_ns": 1700000000000001000
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "time_flow_start_ns": 1700000000123456000,
+      "time_flow_end_ns": 1700000000123456000
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "time_flow_start_ns": 1700000000123456000,
+      "time_flow_end_ns": 1700000000123456000
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "time_flow_start_ns": 1700000000500000000,
+      "time_flow_end_ns": 1700000000999999000
+    }
+  ]
+}
