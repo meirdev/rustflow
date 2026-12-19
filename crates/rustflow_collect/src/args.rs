@@ -8,6 +8,7 @@ use clap::builder::PossibleValue;
 use clap::{Args as ClapArgs, ValueEnum};
 use strum::VariantArray;
 
+use crate::duration;
 use crate::extra_field::ExtraFieldArg;
 use crate::sink::{
     LEVEL_3_MINUTES, MAX_PARTITION_LEVEL, OutputFormat, Partitioning, Serialization, SinkConfig,
@@ -51,7 +52,7 @@ pub struct CollectArgs {
         long,
         value_name = "DURATION",
         requires = "output",
-        value_parser = |value: &str| duration_str::parse(value.trim())
+        value_parser = |value: &str| duration::parse(value.trim())
     )]
     pub(crate) interval: Option<Duration>,
 
@@ -94,7 +95,7 @@ pub struct CollectArgs {
         long,
         value_name = "DURATION",
         requires = "interval",
-        value_parser = |value: &str| duration_str::parse(value.trim())
+        value_parser = |value: &str| duration::parse(value.trim())
     )]
     pub(crate) expire: Option<Duration>,
 
@@ -134,7 +135,7 @@ pub struct CollectArgs {
         long,
         default_value = "600",
         value_name = "DURATION",
-        value_parser = |value: &str| duration_str::parse(value.trim())
+        value_parser = |value: &str| duration::parse(value.trim())
     )]
     pub(crate) template_timeout: Duration,
 

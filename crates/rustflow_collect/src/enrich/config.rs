@@ -6,6 +6,7 @@ use std::time::Duration;
 use rustflow_core::common_flow::CommonFlow;
 use rustflow_core::for_each_flow_field;
 
+use crate::duration;
 use crate::enrich::{Error, Key, ReloadPolicy, Result};
 use crate::field::{Field, Kind, Value};
 
@@ -147,7 +148,7 @@ impl FromStr for ReloadPolicy {
                 debounce: DEFAULT_DEBOUNCE,
             },
             _ => {
-                let interval = duration_str::parse(value).map_err(|e| {
+                let interval = duration::parse(value).map_err(|e| {
                     Error::Config(format!("Invalid reload duration '{value}': {e}"))
                 })?;
                 if interval < MIN_INTERVAL {
@@ -469,7 +470,7 @@ pub fn parse_enrich_arg(arg: &str, extra: &[Field]) -> Result<EnrichmentConfig> 
         (None, Some(program)) => Origin::Command {
             program: PathBuf::from(program),
             timeout: match params.get("timeout") {
-                Some(value) => duration_str::parse(value)
+                Some(value) => duration::parse(value)
                     .map_err(|e| Error::Config(format!("Invalid timeout '{value}': {e}")))?,
                 None => DEFAULT_TIMEOUT,
             },

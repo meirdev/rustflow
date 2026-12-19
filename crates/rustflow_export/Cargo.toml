@@ -17,7 +17,6 @@ anyhow.workspace = true
 clap.workspace = true
 chrono.workspace = true
 log.workspace = true
-env_logger.workspace = true
 ctrlc.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

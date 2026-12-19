@@ -1,4 +1,5 @@
 mod args;
+mod duration;
 mod enrich;
 mod extra_field;
 mod field;

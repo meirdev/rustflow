@@ -15,8 +15,8 @@ tokio = ["dep:tokio", "dep:futures-core"]
 bytes = "1.12.1"
 futures-core = { version = "0.3.34", optional = true }
 hex = { version = "0.4.3", features = ["serde"], optional = true }
-jiff = "0.2.41"
-num_enum = "0.7.6"
+jiff.workspace = true
+num_enum = { version = "0.7.6", default-features = false }
 pcap-file = { workspace = true, optional = true }
 rustc-hash.workspace = true
 serde = { workspace = true, features = ["rc"], optional = true }
