@@ -1,7 +1,7 @@
 use std::ops::{AddAssign, SubAssign};
 
 use jiff::Timestamp;
-use log::{info, warn};
+use log::{Level, debug, info, log_enabled, warn};
 use serde::Serialize;
 
 use crate::{Rule, Threshold};
@@ -305,7 +305,21 @@ impl Detector {
             packets: hit.packets,
             records: 1,
         };
-        if !track.add(hit.second, traffic) && !self.warned_late {
+        let counted = track.add(hit.second, traffic);
+        if counted && log_enabled!(Level::Debug) {
+            let rates = Rates::over(track.window, rule.timing.window);
+            debug!(
+                "Rule {}: flow record of {} bytes, {} packets; over the last {}s: {} bps, {} pps, {} fps",
+                rule.name,
+                hit.bytes,
+                hit.packets,
+                rule.timing.window,
+                rates.bps,
+                rates.pps,
+                rates.fps
+            );
+        }
+        if !counted && !self.warned_late {
             self.warned_late = true;
             warn!(
                 "Flow records for rule {} arrive with receive times older than its window, and are not counted; inputs are out of step",

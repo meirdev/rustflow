@@ -119,6 +119,14 @@ exporter timeouts, about 10 to 15 seconds with a `window` to match, detect soone
 
 The clock is the time flows are received; replaying a capture uses the capture's times.
 
+To see what each rule counts, log at debug level for the detector. Every flow record a rule
+matches is logged, with its bytes and packets after sampling and the rule's rates over its
+window, so keep it to troubleshooting:
+
+```bash
+RUST_LOG=info,rustflow_detect=debug rustflow collect ...
+```
+
 ## Alerts
 
 An alert is raised and later cleared; both events carry its `id`.
