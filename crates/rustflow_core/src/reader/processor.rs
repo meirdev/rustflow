@@ -6,8 +6,8 @@ use jiff::Timestamp;
 use super::sequence::{Sequence, Sequences};
 use super::{ReadError, nanoseconds};
 use crate::common_flow::{
-    CommonFlow, ExporterOptions, ExtraFields, FlowType, extend_with_extra, from_ipfix,
-    from_netflow_v5, from_netflow_v9, from_sflow_v5,
+    CommonFlow, ExporterOptions, ExtraFields, FlowType, add_extra, from_ipfix, from_netflow_v5,
+    from_netflow_v9, from_sflow_v5,
 };
 use crate::information_element::Registry;
 use crate::set::Set;
@@ -37,7 +37,7 @@ pub trait Processor {
         packet: &Self::Packet,
         received_ns: i64,
         now: Instant,
-        flows: &mut impl Extend<CommonFlow>,
+        flows: &mut Vec<CommonFlow>,
     );
 
     /// What a packet holds. Its [`Summary::sequence`] is not known here;
@@ -57,7 +57,7 @@ pub trait Processor {
         payload: &[u8],
         received: Timestamp,
         now: Instant,
-        flows: &mut impl Extend<CommonFlow>,
+        flows: &mut Vec<CommonFlow>,
     ) -> Result<Summary, ReadError> {
         let packet = self.parse(from, payload, now)?;
         self.convert(from, &packet, nanoseconds(received), now, flows);
@@ -351,7 +351,7 @@ impl Processor for NetflowProcessor {
         packet: &NetflowPacket,
         received_ns: i64,
         now: Instant,
-        flows: &mut impl Extend<CommonFlow>,
+        flows: &mut Vec<CommonFlow>,
     ) {
         let Self {
             registry,
@@ -367,13 +367,15 @@ impl Processor for NetflowProcessor {
             NetflowPacket::V5(packet) => flows.extend(from_netflow_v5(packet, from, received_ns)),
             NetflowPacket::V9(packet) => {
                 let options = &mut exporter(exporters, registry, *template_ttl, key, now).options;
-                let converted = from_netflow_v9(packet, from, received_ns, options, now);
-                extend_with_extra(flows, converted, &packet.flow_sets, extra_fields);
+                let start = flows.len();
+                from_netflow_v9(packet, from, received_ns, options, now, flows);
+                add_extra(&mut flows[start..], &packet.flow_sets, extra_fields);
             }
             NetflowPacket::Ipfix(packet) => {
                 let options = &mut exporter(exporters, registry, *template_ttl, key, now).options;
-                let converted = from_ipfix(packet, from, received_ns, options, now);
-                extend_with_extra(flows, converted, &packet.sets, extra_fields);
+                let start = flows.len();
+                from_ipfix(packet, from, received_ns, options, now, flows);
+                add_extra(&mut flows[start..], &packet.sets, extra_fields);
             }
         }
     }
@@ -466,7 +468,7 @@ impl Processor for SflowProcessor {
         packet: &SflowPacket,
         received_ns: i64,
         _now: Instant,
-        flows: &mut impl Extend<CommonFlow>,
+        flows: &mut Vec<CommonFlow>,
     ) {
         match packet {
             SflowPacket::V5(packet) => flows.extend(from_sflow_v5(packet, received_ns)),

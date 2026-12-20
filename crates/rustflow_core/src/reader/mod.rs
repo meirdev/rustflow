@@ -358,14 +358,16 @@ fn queue_flows<P: Processor>(
         received,
         now,
     } = datagram;
-    processor
-        .process(from, payload, received, now, pending)
-        .err()
-        .map(|error| Read::Malformed {
-            from,
-            length: payload.len(),
-            error,
-        })
+    // Called once every pending flow is read, so the buffer moves over
+    // without a copy.
+    let mut flows = Vec::from(std::mem::take(pending));
+    let processed = processor.process(from, payload, received, now, &mut flows);
+    *pending = VecDeque::from(flows);
+    processed.err().map(|error| Read::Malformed {
+        from,
+        length: payload.len(),
+        error,
+    })
 }
 
 fn nanoseconds(time: Timestamp) -> i64 {

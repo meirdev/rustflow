@@ -160,12 +160,22 @@ fn signed(data: &[u8], size: usize) -> Option<Value> {
 }
 
 fn read_unsigned(data: &[u8]) -> Option<u64> {
-    if data.is_empty() || data.len() > 8 {
-        return None;
-    }
-    let mut bytes = [0u8; 8];
-    bytes[8 - data.len()..].copy_from_slice(data);
-    Some(u64::from_be_bytes(bytes))
+    // A copy of a length known only at run time is a call to memcpy, so the
+    // usual sizes are read directly.
+    Some(match *data {
+        [a] => a.into(),
+        [a, b] => u16::from_be_bytes([a, b]).into(),
+        [a, b, c, d] => u32::from_be_bytes([a, b, c, d]).into(),
+        [a, b, c, d, e, f, g, h] => u64::from_be_bytes([a, b, c, d, e, f, g, h]),
+        _ => {
+            if data.is_empty() || data.len() > 8 {
+                return None;
+            }
+            let mut bytes = [0u8; 8];
+            bytes[8 - data.len()..].copy_from_slice(data);
+            u64::from_be_bytes(bytes)
+        }
+    })
 }
 
 fn read_signed(data: &[u8]) -> Option<i64> {

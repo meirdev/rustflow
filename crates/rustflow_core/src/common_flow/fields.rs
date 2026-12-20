@@ -52,22 +52,53 @@ impl ExportTime {
     }
 }
 
+/// How the records of a data set find their sampling rate.
+pub(super) struct Sampling<F> {
+    /// The rate of records that state no rate and no sampler.
+    common: Option<u32>,
+    /// Set when the template has elements that state a rate or a sampler,
+    /// so that each record may have its own.
+    per_record: Option<F>,
+}
+
+impl<F: Fn(Option<u64>) -> Option<u32>> Sampling<F> {
+    /// Asks `rate_of` once for the set, and for each record only when
+    /// `fields` may state the record's own.
+    pub(super) fn new(fields: &[FieldSpecifier], rate_of: F) -> Self {
+        let per_record = fields
+            .iter()
+            .any(|field| SamplingParams::reads(field.element_id()));
+        Self {
+            common: rate_of(None),
+            per_record: per_record.then_some(rate_of),
+        }
+    }
+}
+
 pub(super) fn record_flow(
-    mut flow: CommonFlow,
+    flow: &mut CommonFlow,
     export: &ExportTime,
     fields: &[FieldSpecifier],
     record: &[Value],
-    sampling_rate: impl Fn(Option<u64>) -> Option<u32>,
-) -> CommonFlow {
-    let mut params = SamplingParams::default();
+    sampling: &Sampling<impl Fn(Option<u64>) -> Option<u32>>,
+) {
     for (field, value) in fields.iter().zip(record) {
-        let id = field.element_id();
-        params.observe(id, value);
-        set_field(&mut flow, export, id, value);
+        set_field(flow, export, field.element_id(), value);
     }
-    flow.sampling_rate = params.rate().or_else(|| sampling_rate(params.sampler()));
-    finish(&mut flow);
-    flow
+    flow.sampling_rate = match &sampling.per_record {
+        None => sampling.common,
+        Some(rate_of) => {
+            let mut params = SamplingParams::default();
+            for (field, value) in fields.iter().zip(record) {
+                params.observe(field.element_id(), value);
+            }
+            params.rate().or_else(|| match params.sampler() {
+                None => sampling.common,
+                sampler => rate_of(sampler),
+            })
+        }
+    };
+    finish(flow);
 }
 
 fn set_field(flow: &mut CommonFlow, export: &ExportTime, id: ElementId, value: &Value) {
