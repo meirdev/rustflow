@@ -19,12 +19,14 @@ pub use args::CollectArgs;
 use args::{FlowType, Input, InputOptions};
 use enrich::{EnrichmentEngine, parse_enrich_arg};
 use field::Field;
+use jiff::Timestamp;
 use log::{error, info, warn};
 use rustflow_core::common_flow::ExtraFields;
 use rustflow_core::information_element::Registry;
 use rustflow_core::reader::{
     NetflowProcessor, PcapSource, Processor, ReadError, Recv, SflowProcessor, Source, UdpSource,
 };
+use rustflow_detect::{Detection, Probe, Rules};
 use schema::Schema;
 use serde::Serialize;
 use sink::OutputFormat;
@@ -69,6 +71,7 @@ fn ingest(
     decoding: &Decoding,
     metrics: Arc<metrics::Metrics>,
     output: Producer,
+    probe: Option<Probe>,
     shutdown: &Shutdown,
 ) {
     let result = match feed.flow_type {
@@ -83,6 +86,7 @@ fn ingest(
                 decoding.format,
                 metrics,
                 output,
+                probe,
                 shutdown,
             )
         }
@@ -92,6 +96,7 @@ fn ingest(
             decoding.format,
             metrics,
             output,
+            probe,
             shutdown,
         ),
     };
@@ -108,6 +113,7 @@ fn collect<P: Processor>(
     format: OutputFormat,
     metrics: Arc<metrics::Metrics>,
     mut output: Producer,
+    mut probe: Option<Probe>,
     shutdown: &Shutdown,
 ) -> Result<(), EncoderGone>
 where
@@ -119,6 +125,9 @@ where
         let datagram = match feed.source.recv() {
             Ok(Recv::Datagram(datagram)) => datagram,
             Ok(Recv::Timeout) => {
+                if let Some(probe) = &mut probe {
+                    probe.idle(Timestamp::now());
+                }
                 output.flush()?;
                 continue;
             }
@@ -148,7 +157,13 @@ where
                 Err(error) => Err(error),
             },
             OutputFormat::Common => output.push(|flows| {
-                processor.process(from, payload, datagram.received, datagram.now, flows)
+                let start = flows.len();
+                let processed =
+                    processor.process(from, payload, datagram.received, datagram.now, flows);
+                if let Some(probe) = &mut probe {
+                    probe.observe(&flows[start..]);
+                }
+                processed
             })?,
         };
 
@@ -222,6 +237,23 @@ fn load_ie_registry(path: Option<&Path>) -> Result<Registry> {
         );
     }
     Ok(registry)
+}
+
+fn load_rules(path: &Path) -> Result<Rules> {
+    let rules = Rules::load(path)
+        .with_context(|| format!("Failed to load rules from {}", path.display()))?;
+    info!(
+        "Loaded {} rules from {}",
+        rules.rules().len(),
+        path.display()
+    );
+    if rules.unindexed() > 0 {
+        info!(
+            "{} rules have neither dst_addr nor src_addr, so every flow is tested against them",
+            rules.unindexed()
+        );
+    }
+    Ok(rules)
 }
 
 /// Loads the tables of the `--enrich` arguments. Their lookup keys are the
@@ -304,6 +336,11 @@ pub fn run(cli: CollectArgs) -> Result<()> {
             .context("Failed to start the metrics server")?;
     }
 
+    let detection = cli.detect.as_deref().map(load_rules).transpose()?;
+    let detection = detection
+        .map(|rules| Detection::spawn(rules, &cli.alert))
+        .transpose()?;
+
     let sink = sink::build(&sink_config, schema, &metrics.output)?;
     let output = Pipeline::spawn(sink, extra_kinds, enrichment, metrics.output.clone())
         .context("Failed to start the encoder thread")?;
@@ -323,10 +360,11 @@ pub fn run(cli: CollectArgs) -> Result<()> {
             let decoding = decoding.clone();
             let metrics = Arc::clone(&metrics);
             let producer = output.producer();
+            let probe = detection.as_ref().map(Detection::probe);
             let shutdown = shutdown.clone();
             thread::Builder::new()
                 .name(format!("ingest-{index}"))
-                .spawn(move || ingest(&mut feed, &decoding, metrics, producer, &shutdown))
+                .spawn(move || ingest(&mut feed, &decoding, metrics, producer, probe, &shutdown))
         })
         .collect::<io::Result<_>>()
         .context("Failed to start an ingest thread")?;
@@ -336,6 +374,9 @@ pub fn run(cli: CollectArgs) -> Result<()> {
     }
 
     output.drain().context("Failed to finalize output")?;
+    if let Some(detection) = detection {
+        detection.finish().context("Failed to finish detection")?;
+    }
     if panicked {
         bail!("An ingest thread panicked");
     }

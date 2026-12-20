@@ -1,0 +1,174 @@
+# Detection
+
+RustFlow can raise an alert when the traffic matching a rule crosses a threshold, such as
+UDP traffic to a DNS server above 20,000 packets per second. Detection runs inside
+`collect`, on the same flows it writes, so the flows behind an alert are in its output.
+
+Use `-f common`, a rules file, and where alerts should go:
+
+```bash
+rustflow collect -I netflow://:2055 -f common -s parquet -o /var/lib/flows -i 5m \
+  --detect rules.yaml --alert exec:///etc/rustflow/on-alert.sh
+```
+
+Alerts are always logged. `--alert` sends them on as well, and can be repeated:
+
+| `--alert`        | Alerts go to                                                                |
+| ---------------- | --------------------------------------------------------------------------- |
+| `stdout`         | Standard output, one JSON object per line. The flows must go elsewhere.     |
+| `exec://COMMAND` | A command run for each alert, with the alert as JSON on its standard input. |
+
+Use `-s discard` to detect without writing flows.
+
+## Rules
+
+```yaml
+defaults:
+  window: 60s
+  raise: 3s
+  clear: 60s
+
+rules:
+  - name: acme-web-total
+    match: { dst_addr: 192.0.2.0/24 }
+    threshold: { bps: 1g, pps: 300k }
+
+  - name: acme-web-syn
+    match: { dst_addr: 192.0.2.0/24, proto: tcp, tcp_flags: syn !ack }
+    threshold: { pps: 50k }
+
+  - name: acme-dns-udp
+    match: { dst_addr: 192.0.2.53, proto: udp, dst_port: 53 }
+    threshold: { pps: 20k }
+    clear: 2m
+
+  - name: acme-v6-icmp
+    match: { dst_addr: 2001:db8:10::/48, proto: icmp6 }
+    threshold: { pps: 10k }
+```
+
+Each rule has a unique `name`, a `match`, and a `threshold`. It may also set its own
+`window`, `raise` and `clear`; see [Timing](#timing).
+
+### Match
+
+A flow matches a rule when it matches every field of the rule's `match`. A field takes one
+value or a list, `[53, 853]`, and matches any of them. A flow without the field does not
+match. A rule with no `match` counts all traffic.
+
+| Field                  | Values                                                                    |
+| ---------------------- | ------------------------------------------------------------------------- |
+| `dst_addr`, `src_addr` | A prefix, `192.0.2.0/24`, or an address                                   |
+| `proto`                | A number, or `tcp`, `udp`, `icmp`, `icmp6`, `gre`, `esp`, `ah`, `sctp`    |
+| `dst_port`, `src_port` | A port, or a range: `1024-65535`                                          |
+| `tcp_flags`            | Flags that must be set, and with `!` flags that must be clear: `syn !ack` |
+| `icmp_type`            | A number                                                                  |
+| `in_if`, `out_if`      | An interface index                                                        |
+| `src_as`, `dst_as`     | An AS number                                                              |
+| `sampler_address`      | The exporter's address or prefix                                          |
+
+TCP flags in a flow record are those of all its packets together, so every flow of an
+ordinary connection has SYN set. A SYN flood is `syn !ack`: SYN without ACK. In YAML, a
+value starting with `!` has to be quoted: `tcp_flags: "!ack"`.
+
+### Threshold
+
+| Field | Rate                    |
+| ----- | ----------------------- |
+| `bps` | Bits per second         |
+| `pps` | Packets per second      |
+| `fps` | Flow records per second |
+
+A rate is a number with an optional decimal unit, `k`, `m`, `g` or `t`: `300k`, `1.5g`.
+Give one or more; the alert is raised when any of them is reached. Bytes and packets are
+multiplied by each flow's sampling rate.
+
+A long flow is reported again at every active timeout, so `fps` counts flow records, not
+distinct flows.
+
+## Timing
+
+| Setting  | Default | Meaning                                                                    |
+| -------- | ------- | -------------------------------------------------------------------------- |
+| `window` | `60s`   | Rates are averaged over this span. At least the exporters' active timeout. |
+| `raise`  | `3s`    | Seconds in a row at or over the threshold before an alert is raised.       |
+| `clear`  | `60s`   | Seconds in a row under the threshold before an alert is cleared.           |
+
+Each is whole seconds, up to an hour: `60s`, `2m`, or a number of seconds.
+
+### How traffic is counted
+
+Each flow record counts in the second it arrives, and a rule's rate is what arrived over the
+last `window` seconds, divided by `window`. It is a moving average, judged every second: the
+same as summing a minute of flows and dividing by 60, but sliding by a second rather than a
+minute.
+
+The flows' own start and end times are not used. They come from the exporter's clock, and
+many exporters keep a long flow's first packet as its start across reports, while its
+counters hold only the traffic since the last one.
+
+An exporter reports a long flow once per active timeout, with that timeout's traffic at
+once. A `window` at least as long as the active timeout averages each report out; a shorter
+one turns it into a spike, and can raise false alerts on ordinary large transfers. Keep
+`window` at the exporters' active timeout or more.
+
+Detection cannot be faster than the exporters report. A flood of short flows shows up after
+their inactive timeout. Traffic in long flows, such as an amplification attack from a fixed
+set of reflectors, shows up over the first active timeout, as its reports arrive. Short
+exporter timeouts, about 10 to 15 seconds with a `window` to match, detect sooner.
+
+The clock is the time flows are received; replaying a capture uses the capture's times.
+
+## Alerts
+
+An alert is raised and later cleared; both events carry its `id`.
+
+```json
+{"event":"raised","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","start":"2027-01-15T08:00:26Z","detected":"2027-01-15T08:00:32Z","rates":{"bps":48000000,"pps":60000,"fps":0},"exceeded":["pps"]}
+{"event":"cleared","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","start":"2027-01-15T08:00:26Z","end":"2027-01-15T08:01:03Z","detected":"2027-01-15T08:01:13Z","peak":{"bps":80000000,"pps":100000,"fps":1}}
+```
+
+| Field      | Meaning                                                       |
+| ---------- | ------------------------------------------------------------- |
+| `start`    | Start of the first window over the threshold.                 |
+| `end`      | End of the last window over the threshold. Only when cleared. |
+| `detected` | The second the event came at.                                 |
+| `rates`    | The highest rates over a window when raised.                  |
+| `exceeded` | Which thresholds those rates reach.                           |
+| `peak`     | The highest rates over a window for the whole alert.          |
+
+Times are when flows arrived, as in their `time_received_ns`. The flows behind an alert are
+those received from `start` to `end` that match the rule, in `collect`'s output.
+
+### Alert commands
+
+An `exec://` command is split on whitespace and run without a shell, so anything more than
+a program and its arguments belongs in a script: `exec:///usr/local/bin/notify --to ops`.
+It runs once per alert, one alert at a time, so it sees an alert's `raised` before its
+`cleared`. For example, to post alerts to a
+chat webhook:
+
+```sh
+#!/bin/sh
+curl -fsS -m 10 -H 'Content-Type: application/json' --data-binary @- "$ALERT_URL"
+```
+
+- Its standard output and standard error go to `collect`'s standard error, never among the
+  flows.
+- A command that exits unsuccessfully is logged; it is not retried.
+- A command still running after 30 seconds is killed, so the alerts after it are not held
+  up.
+- Alerts wait for the command in a queue of 1,024; when it is full, new ones are dropped and
+  an error is logged.
+
+## Many rules
+
+Rules are filed under their `dst_addr` prefixes, or `src_addr` when they have no
+`dst_addr`, in a hash table per prefix length. A flow is tested only against the rules of
+the prefixes holding its addresses, so matching costs about the same with 100,000 rules as
+with 1,000. It grows with the number of distinct prefix lengths the rules use. Rules with
+neither address are tested against every flow; their number is logged at startup.
+
+```bash
+cargo bench -p rustflow_detect --bench matcher
+```

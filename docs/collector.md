@@ -230,6 +230,22 @@ rustflow collect \
 
 See [Enrichment](enrichment.md) for configuration and examples.
 
+## Detection
+
+`--detect` raises an alert when the traffic matching a rule crosses a threshold.
+`--alert stdout` writes alerts to stdout, and `--alert exec://COMMAND` runs a command for
+each:
+
+```bash
+rustflow collect \
+  --input netflow://:9995 \
+  -f common \
+  --detect rules.yaml \
+  --alert exec:///etc/rustflow/on-alert.sh
+```
+
+See [Detection](detect.md) for rules, timing and alerts.
+
 ## Prometheus Metrics
 
 The collector exposes Prometheus metrics over HTTP, in the OpenMetrics text format.

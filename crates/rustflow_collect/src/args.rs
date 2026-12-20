@@ -6,6 +6,7 @@ use std::time::Duration;
 use anyhow::{Result, bail};
 use clap::builder::PossibleValue;
 use clap::{Args as ClapArgs, ValueEnum};
+use rustflow_detect::AlertTarget;
 use strum::VariantArray;
 
 use crate::duration;
@@ -152,6 +153,21 @@ pub struct CollectArgs {
     /// in_if_name
     #[arg(long = "enrich")]
     pub(crate) enrich: Vec<String>,
+
+    /// Raise an alert when the traffic matching a rule crosses its
+    /// threshold. FILE holds the rules, in YAML; see docs/detect.md.
+    /// Alerts are logged, and also go wherever --alert says. Requires
+    /// `--format common`
+    #[arg(long, value_name = "FILE")]
+    pub(crate) detect: Option<PathBuf>,
+
+    /// Where alerts go besides the log: `stdout`, one JSON object per
+    /// line, or `exec://COMMAND`, a command run for each alert with the
+    /// alert as JSON on its standard input. The command is split on
+    /// whitespace, without a shell: `exec:///usr/local/bin/notify --to
+    /// ops`. Repeat for several
+    #[arg(long, value_name = "stdout|exec://COMMAND", requires = "detect")]
+    pub(crate) alert: Vec<AlertTarget>,
 }
 
 impl ValueEnum for OutputFormat {
@@ -299,6 +315,17 @@ impl CollectArgs {
         }
         if self.format == OutputFormat::Raw && !self.fields.is_empty() {
             bail!("--fields requires --format common");
+        }
+        if self.format == OutputFormat::Raw && self.detect.is_some() {
+            bail!("--detect requires --format common");
+        }
+        if self.alert.contains(&AlertTarget::Stdout)
+            && self.output.is_none()
+            && serialization != Serialization::Discard
+        {
+            bail!(
+                "--alert stdout needs the flows written elsewhere: give --output, or --serialization discard"
+            );
         }
         if let Some(interval) = self.interval {
             check_interval(interval, self.level)?;
