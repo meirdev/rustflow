@@ -183,7 +183,9 @@ impl Parser {
         }
 
         let mut input = body;
-        let mut records = Vec::new();
+        // Variable-length fields can make records longer than the least
+        // they can be, so this is a guess, and a bounded one.
+        let mut records = Vec::with_capacity((body.len() / min_length).min(64));
         // Fewer octets than the smallest record are padding (RFC 7011 §3.3.1).
         while input.len() >= min_length {
             match self.parse_record(&mut input, domain, resolved, 0) {

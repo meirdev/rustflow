@@ -1,21 +1,23 @@
 use std::net::IpAddr;
 use std::time::Instant;
 
-use super::fields::{ExportTime, record_flow};
+use super::fields::{ExportTime, Sampling, record_flow};
 use super::options::ExporterOptions;
-use super::sets::{data_records, learn_options};
+use super::sets::{data_sets, learn_options};
 use super::{CommonFlow, FlowType};
 use crate::information_element::ElementId;
 use crate::net::ETHER_TYPE_IPV4;
 use crate::netflow_v9::Packet;
 
-pub fn from_netflow_v9<'a>(
-    packet: &'a Packet,
+/// Adds a flow to `flows` for each data record of `packet`.
+pub fn from_netflow_v9(
+    packet: &Packet,
     sampler_address: IpAddr,
     time_received_ns: i64,
-    options: &'a mut ExporterOptions,
+    options: &mut ExporterOptions,
     now: Instant,
-) -> impl Iterator<Item = CommonFlow> + 'a {
+    flows: &mut Vec<CommonFlow>,
+) {
     let header = &packet.header;
     let domain = header.source_id;
 
@@ -23,7 +25,7 @@ pub fn from_netflow_v9<'a>(
     let options = &*options;
 
     let export = ExportTime::new(header.unix_time(), Some(header.sys_uptime));
-    let flow = CommonFlow {
+    let base = CommonFlow {
         observation_domain_id: Some(domain),
         ..CommonFlow::new(
             FlowType::NetflowV9,
@@ -32,19 +34,21 @@ pub fn from_netflow_v9<'a>(
             header.sequence_number,
         )
     };
-    data_records(&packet.flow_sets).map(move |(template, fields, record)| {
-        let mut flow = record_flow(flow.clone(), &export, fields, record, |sampler| {
+    for (template, fields, records) in data_sets(&packet.flow_sets) {
+        let sampling = Sampling::new(fields, |sampler| {
             options.sampling_rate(domain, template, sampler, now)
         });
         // "If not present in the template, then version 4 is assumed"
         // (RFC 3954 §8, IP_PROTOCOL_VERSION).
-        if flow.etype.is_none()
-            && !fields
-                .iter()
-                .any(|f| f.element_id() == ElementId::IP_VERSION)
-        {
-            flow.etype = Some(ETHER_TYPE_IPV4);
+        let version_stated = fields
+            .iter()
+            .any(|f| f.element_id() == ElementId::IP_VERSION);
+        for record in records {
+            let flow = flows.push_mut(base.clone());
+            record_flow(flow, &export, fields, record, &sampling);
+            if flow.etype.is_none() && !version_stated {
+                flow.etype = Some(ETHER_TYPE_IPV4);
+            }
         }
-        flow
-    })
+    }
 }

@@ -154,7 +154,7 @@ impl Parser {
         }
 
         let mut input = body;
-        let mut records = Vec::new();
+        let mut records = Vec::with_capacity(body.len() / record_length);
         while input.len() >= record_length {
             match self.parse_record(&mut input, resolved) {
                 Ok(record) => records.push(record),

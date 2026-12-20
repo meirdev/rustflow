@@ -63,17 +63,17 @@ fn extent<S: Scope>(scopes: &[S]) -> Extent {
     }
 }
 
-/// Each data record with its template's ID and fields.
-pub(super) fn data_records<S>(
+/// Each data set's records with their template's ID and fields.
+pub(super) fn data_sets<S>(
     sets: &[Set<S>],
-) -> impl Iterator<Item = (u16, &[FieldSpecifier], &[Value])> {
-    sets.iter().filter_map(Set::as_data).flat_map(|data_set| {
+) -> impl Iterator<Item = (u16, &[FieldSpecifier], &[Vec<Value>])> {
+    sets.iter().filter_map(Set::as_data).map(|data_set| {
         let template = &data_set.template;
-        let fields = template.fields.as_slice();
-        data_set
-            .records
-            .iter()
-            .map(move |record| (template.template_id, fields, record.as_slice()))
+        (
+            template.template_id,
+            template.fields.as_slice(),
+            data_set.records.as_slice(),
+        )
     })
 }
 

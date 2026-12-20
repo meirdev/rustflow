@@ -60,16 +60,10 @@ impl CommonFlow {
     }
 }
 
-/// Adds `converted`, the flows of the data records of `sets`, to `flows`,
-/// each with the values of `extra` from its record.
-pub(crate) fn extend_with_extra<S>(
-    flows: &mut impl Extend<CommonFlow>,
-    converted: impl Iterator<Item = CommonFlow>,
-    sets: &[Set<S>],
-    extra: &ExtraFields,
-) {
+/// Gives `flows`, the flows of the data records of `sets`, the values of
+/// `extra` from their records.
+pub(crate) fn add_extra<S>(flows: &mut [CommonFlow], sets: &[Set<S>], extra: &ExtraFields) {
     if extra.is_empty() {
-        flows.extend(converted);
         return;
     }
     // The conversions give one flow for each data record, in order.
@@ -77,11 +71,10 @@ pub(crate) fn extend_with_extra<S>(
         width: extra.ids().len(),
         values: extra_values(sets, extra),
     });
-    flows.extend((0..).zip(converted).map(|(row, mut flow)| {
+    for (row, flow) in (0..).zip(flows) {
         flow.extra_rows = Some(Arc::clone(&rows));
         flow.extra_row = row;
-        flow
-    }));
+    }
 }
 
 fn extra_values<S>(sets: &[Set<S>], extra: &ExtraFields) -> Vec<Option<Value>> {

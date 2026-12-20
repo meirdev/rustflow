@@ -13,6 +13,23 @@ pub(super) struct SamplingParams {
 }
 
 impl SamplingParams {
+    /// Whether [`observe`](Self::observe) reads `id`. A template with none
+    /// of these has the same sampling rate for all its records.
+    pub(super) fn reads(id: ElementId) -> bool {
+        matches!(
+            id,
+            ElementId::SAMPLING_INTERVAL
+                | ElementId::SAMPLER_RANDOM_INTERVAL
+                | ElementId::SAMPLING_PACKET_INTERVAL
+                | ElementId::SAMPLING_PACKET_SPACE
+                | ElementId::SAMPLING_SIZE
+                | ElementId::SAMPLING_POPULATION
+                | ElementId::SAMPLER_ID
+                | ElementId::SELECTOR_ID
+                | ElementId::TEMPLATE_ID
+        )
+    }
+
     pub(super) fn observe(&mut self, id: ElementId, value: &Value) {
         let number = || value.as_u64().and_then(|n| u32::try_from(n).ok());
         match id {

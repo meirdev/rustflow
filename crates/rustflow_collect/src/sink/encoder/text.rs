@@ -46,13 +46,28 @@ impl Text for IpAddr {
     }
 }
 
+/// Built on the stack and copied once: an octet's digits copied one at a
+/// time are each a call to memcpy, which dominates writing an address.
 fn write_ipv4(ip: Ipv4Addr, out: &mut Vec<u8>) {
-    let [a, b, c, d] = ip.octets();
-    a.write_text(out);
-    for octet in [b, c, d] {
-        out.push(b'.');
-        octet.write_text(out);
+    let mut text = [0; 15];
+    let mut len = 0;
+    for (i, octet) in ip.octets().into_iter().enumerate() {
+        if i > 0 {
+            text[len] = b'.';
+            len += 1;
+        }
+        if octet >= 100 {
+            text[len] = b'0' + octet / 100;
+            len += 1;
+        }
+        if octet >= 10 {
+            text[len] = b'0' + octet / 10 % 10;
+            len += 1;
+        }
+        text[len] = b'0' + octet % 10;
+        len += 1;
     }
+    out.extend_from_slice(&text[..len]);
 }
 
 fn write_ipv6(ip: Ipv6Addr, out: &mut Vec<u8>) {
@@ -130,6 +145,14 @@ mod tests {
         assert_eq!(text(mac), mac.to_string());
         assert_eq!(text(FlowType::NetflowV9), FlowType::NetflowV9.to_string());
         assert_eq!(text(i64::MIN), i64::MIN.to_string());
+    }
+
+    #[test]
+    fn ipv4_matches_display_for_every_octet() {
+        for octet in 0..=u8::MAX {
+            let ip = IpAddr::from([octet, 9, octet, 10]);
+            assert_eq!(text(ip), ip.to_string());
+        }
     }
 
     #[test]
