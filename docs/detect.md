@@ -169,6 +169,20 @@ curl -fsS -m 10 -H 'Content-Type: application/json' --data-binary @- "$ALERT_URL
 - Alerts wait for the command in a queue of 1,024; when it is full, new ones are dropped and
   an error is logged.
 
+## Reloading the rules
+
+`collect` watches the rules file and loads it again whenever it changes, without stopping.
+Rules are known by their `name`:
+
+- A rule that keeps its name keeps its traffic and its alert, even when its match,
+  threshold or timing changed. A new `window` keeps the seconds both windows hold.
+- A rule that is gone has its active alert cleared right away, with `detected` the second
+  of the reload.
+- A new rule starts with no traffic.
+
+A file that fails to load is logged, and the rules in use stay until the file is fixed.
+Renaming a rule is removing it and adding another.
+
 ## Many rules
 
 Rules are filed under their `dst_addr` prefixes, or `src_addr` when they have no

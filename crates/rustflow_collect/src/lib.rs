@@ -17,6 +17,8 @@ use std::{io, thread};
 use anyhow::{Context, Result, bail};
 pub use args::CollectArgs;
 use args::{FlowType, Input, InputOptions};
+use enrich::config::DEFAULT_DEBOUNCE;
+use enrich::table::reload::{ReloadDriver, ReloadEvent, ReloadGuard, ReloadPolicy};
 use enrich::{EnrichmentEngine, parse_enrich_arg};
 use field::Field;
 use jiff::Timestamp;
@@ -26,7 +28,7 @@ use rustflow_core::information_element::Registry;
 use rustflow_core::reader::{
     NetflowProcessor, PcapSource, Processor, ReadError, Recv, SflowProcessor, Source, UdpSource,
 };
-use rustflow_detect::{Detection, Probe, Rules};
+use rustflow_detect::{Detection, Probe, Reloader, Rules};
 use schema::Schema;
 use serde::Serialize;
 use sink::OutputFormat;
@@ -256,6 +258,27 @@ fn load_rules(path: &Path) -> Result<Rules> {
     Ok(rules)
 }
 
+/// Reloads the `--detect` rules whenever their file changes. When the new
+/// rules fail to load, the ones in use stay.
+fn watch_rules(path: &Path, reloader: Reloader) -> Result<ReloadGuard> {
+    let policy = ReloadPolicy::Watch {
+        debounce: DEFAULT_DEBOUNCE,
+    };
+    let driver = ReloadDriver::new(path, policy)
+        .with_context(|| format!("Failed to watch {}", path.display()))?;
+    let path = path.to_path_buf();
+    let guard = driver.start("rules-reload", move |event| match event {
+        ReloadEvent::Reload => match load_rules(&path) {
+            Ok(rules) => reloader.reload(rules),
+            Err(e) => error!("{e:#}; keeping the rules in use"),
+        },
+        ReloadEvent::WatcherError(message) => {
+            error!("Watcher error on {}: {message}", path.display());
+        }
+    })?;
+    Ok(guard)
+}
+
 /// Loads the tables of the `--enrich` arguments. Their lookup keys are the
 /// flow's fields and `extra`, the extra fields.
 fn load_enrichment(
@@ -340,6 +363,10 @@ pub fn run(cli: CollectArgs) -> Result<()> {
     let detection = detection
         .map(|rules| Detection::spawn(rules, &cli.alert))
         .transpose()?;
+    let rules_watch = match (&cli.detect, &detection) {
+        (Some(path), Some(detection)) => Some(watch_rules(path, detection.reloader())?),
+        _ => None,
+    };
 
     let sink = sink::build(&sink_config, schema, &metrics.output)?;
     let output = Pipeline::spawn(sink, extra_kinds, enrichment, metrics.output.clone())
@@ -375,6 +402,8 @@ pub fn run(cli: CollectArgs) -> Result<()> {
 
     output.drain().context("Failed to finalize output")?;
     if let Some(detection) = detection {
+        // The watcher holds a reloader, which keeps detection running.
+        drop(rules_watch);
         detection.finish().context("Failed to finish detection")?;
     }
     if panicked {

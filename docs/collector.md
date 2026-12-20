@@ -244,7 +244,8 @@ rustflow collect \
   --alert exec:///etc/rustflow/on-alert.sh
 ```
 
-See [Detection](detect.md) for rules, timing and alerts.
+The rules file is reloaded when it changes. See [Detection](detect.md) for rules, timing
+and alerts.
 
 ## Prometheus Metrics
 

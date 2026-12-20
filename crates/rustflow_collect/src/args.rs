@@ -156,7 +156,8 @@ pub struct CollectArgs {
 
     /// Raise an alert when the traffic matching a rule crosses its
     /// threshold. FILE holds the rules, in YAML; see docs/detect.md.
-    /// Alerts are logged, and also go wherever --alert says. Requires
+    /// The file is reloaded when it changes. Alerts are logged, and also go
+    /// wherever --alert says. Requires
     /// `--format common`
     #[arg(long, value_name = "FILE")]
     pub(crate) detect: Option<PathBuf>,

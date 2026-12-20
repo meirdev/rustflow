@@ -6,13 +6,18 @@ add a flood to 192.0.2.53, UDP port 53.
 """
 
 import json
+import queue
+import signal
 import socket
 import struct
 import subprocess
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from test_per_port import free_port
 
 T0 = 1_800_000_000
 SECONDS = 120
@@ -58,12 +63,12 @@ def record(dst: str, proto: int, port: int, packets: int, second: int) -> bytes:
     )
 
 
-def datagram(second: int) -> bytes:
+def datagram(second: int, template: bool = False) -> bytes:
     records = record("192.0.2.9", 6, 443, 50, second)
     if second in FLOOD:
         records += record("192.0.2.53", 17, 53, FLOOD_PPS, second)
     sets = a_set(TEMPLATE, records)
-    if second == 0:
+    if second == 0 or template:
         template = struct.pack("!HH", TEMPLATE, len(SPECS))
         template += b"".join(struct.pack("!HH", *spec) for spec in SPECS)
         sets = a_set(2, template) + sets
@@ -172,3 +177,96 @@ def test_stdout_cannot_hold_both_flows_and_alerts(rustflow_bin, capture, rules):
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     assert result.returncode != 0
     assert "--alert stdout" in result.stderr
+
+
+LIVE_RULES = """
+defaults:
+  window: 1s
+  raise: 1s
+  clear: 60s
+
+rules:
+  - name: acme-web-total
+    match: { dst_addr: 192.0.2.0/24, proto: tcp }
+    threshold: { pps: 1g }
+"""
+
+LIVE_DNS_RULE = """
+  - name: acme-dns-udp
+    match: { dst_addr: 192.0.2.53/32, proto: udp, dst_port: 53 }
+    threshold: { pps: 1k }
+"""
+
+
+def replace(path: Path, text: str) -> None:
+    """Writes `path` the way editors and deploy tools do: a new file renamed
+    over the old one."""
+    staged = path.with_suffix(".new")
+    staged.write_text(text)
+    staged.rename(path)
+
+
+def test_rules_reload_while_collecting(rustflow_bin, tmp_path):
+    rules = tmp_path / "rules.yaml"
+    rules.write_text(LIVE_RULES)
+    port = free_port(socket.SOCK_DGRAM)
+    collector = subprocess.Popen(
+        [
+            rustflow_bin, "collect", "--input", f"netflow://127.0.0.1:{port}",
+            "--format", "common", "--serialization", "discard",
+            "--detect", rules, "--alert", "stdout",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )  # fmt: skip
+    alerts: queue.Queue = queue.Queue()
+    threading.Thread(
+        target=lambda: [alerts.put(json.loads(line)) for line in collector.stdout],
+        daemon=True,
+    ).start()
+    sending = threading.Event()
+    sending.set()
+
+    def flood():
+        # Every datagram carries the template: the collector may start
+        # listening after the first.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            second = 0
+            while sending.is_set():
+                sock.sendto(datagram(30 + second % 30, template=True), ("127.0.0.1", port))
+                second += 1
+                time.sleep(0.02)
+
+    def next_alert() -> dict:
+        try:
+            return alerts.get(timeout=10)
+        except queue.Empty:
+            pytest.fail("timed out waiting for an alert")
+
+    sender = threading.Thread(target=flood, daemon=True)
+    try:
+        sender.start()
+        time.sleep(1)
+        replace(rules, LIVE_RULES + LIVE_DNS_RULE)
+        raised = next_alert()
+        assert (raised["event"], raised["rule"]) == ("raised", "acme-dns-udp")
+
+        # A broken file leaves the rules in use, and the alert up.
+        replace(rules, LIVE_RULES + LIVE_DNS_RULE.replace("1k", "lots"))
+        time.sleep(1)
+        assert alerts.empty()
+
+        # The rule's alert goes with the rule, without waiting for `clear`.
+        replace(rules, LIVE_RULES)
+        cleared = next_alert()
+        assert (cleared["event"], cleared["id"]) == ("cleared", raised["id"])
+    finally:
+        sending.clear()
+        sender.join()
+        collector.send_signal(signal.SIGTERM)
+        _, stderr = collector.communicate(timeout=10)
+    assert collector.returncode == 0, stderr
+    assert "keeping the rules in use" in stderr
+    assert "Rules reloaded: 1 kept, 1 added, 0 removed" in stderr
+    assert "Rules reloaded: 1 kept, 0 added, 1 removed" in stderr

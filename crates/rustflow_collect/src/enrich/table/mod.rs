@@ -82,7 +82,7 @@ impl Table {
         });
         shared.record_load(shared.source().len());
         let worker_shared = Arc::clone(&shared);
-        let guard = driver.start(move |event| match event {
+        let guard = driver.start("enrichment-reload", move |event| match event {
             // A failed reload is already counted and reported.
             ReloadEvent::Reload => {
                 let _ = worker_shared.reload();

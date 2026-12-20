@@ -11,8 +11,9 @@ mod notify;
 
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use anyhow::{Context, Result};
@@ -96,20 +97,47 @@ impl Rules {
     }
 }
 
-/// A batch of hits, and the time of the data they came with.
+/// A batch of hits, the time of the data they came with, and the version
+/// of the rules they were matched against.
 struct Batch {
     now: i64,
+    version: u64,
     hits: Vec<Hit>,
+}
+
+enum Message {
+    Batch(Batch),
+    Reload(Rules),
 }
 
 fn second(nanos: i64) -> i64 {
     nanos.div_euclid(1_000_000_000)
 }
 
+/// The matcher the probes use, published by the detection thread once it
+/// counts by the same rules.
+struct Published {
+    /// The version in `current`, for probes to check without locking.
+    version: AtomicU64,
+    current: Mutex<(u64, Arc<Matcher>)>,
+}
+
+impl Published {
+    fn current(&self) -> (u64, Arc<Matcher>) {
+        let (version, matcher) = &*self.current.lock().unwrap_or_else(|e| e.into_inner());
+        (*version, Arc::clone(matcher))
+    }
+
+    fn publish(&self, version: u64, matcher: Matcher) {
+        *self.current.lock().unwrap_or_else(|e| e.into_inner()) = (version, Arc::new(matcher));
+        self.version.store(version, Ordering::Release);
+    }
+}
+
 /// The detection thread, counting what the probes match.
 pub struct Detection {
-    matcher: Arc<Matcher>,
-    tx: SyncSender<Batch>,
+    published: Arc<Published>,
+    tx: SyncSender<Message>,
     thread: JoinHandle<()>,
 }
 
@@ -117,13 +145,18 @@ impl Detection {
     pub fn spawn(rules: Rules, targets: &[AlertTarget]) -> Result<Self> {
         let notify = Notify::new(targets)?;
         let detector = Detector::new(rules.rules);
+        let published = Arc::new(Published {
+            version: AtomicU64::new(0),
+            current: Mutex::new((0, Arc::new(rules.matcher))),
+        });
         let (tx, rx) = mpsc::sync_channel(QUEUE_BATCHES);
+        let thread_published = Arc::clone(&published);
         let thread = thread::Builder::new()
             .name("detect".into())
-            .spawn(move || run(detector, notify, rx))
+            .spawn(move || run(detector, notify, &thread_published, rx))
             .context("Failed to start the detection thread")?;
         Ok(Self {
-            matcher: Arc::new(rules.matcher),
+            published,
             tx,
             thread,
         })
@@ -131,8 +164,11 @@ impl Detection {
 
     /// A probe for one ingest thread.
     pub fn probe(&self) -> Probe {
+        let (version, matcher) = self.published.current();
         Probe {
-            matcher: Arc::clone(&self.matcher),
+            published: Arc::clone(&self.published),
+            version,
+            matcher,
             tx: self.tx.clone(),
             hits: Vec::new(),
             now: i64::MIN,
@@ -140,8 +176,13 @@ impl Detection {
         }
     }
 
+    /// A handle to replace the rules while detection runs.
+    pub fn reloader(&self) -> Reloader {
+        Reloader(self.tx.clone())
+    }
+
     /// Waits for the detection thread to count what every probe sent and
-    /// deliver its alerts; drop the probes first.
+    /// deliver its alerts; drop the probes and reloaders first.
     pub fn finish(self) -> io::Result<()> {
         drop(self.tx);
         self.thread
@@ -150,15 +191,37 @@ impl Detection {
     }
 }
 
-fn run(mut detector: Detector, notify: Notify, rx: Receiver<Batch>) {
+/// Replaces the rules of a running [`Detection`]. A rule that keeps its
+/// name keeps its traffic and its alert; the alert of a rule that is gone
+/// is cleared.
+#[derive(Clone)]
+pub struct Reloader(SyncSender<Message>);
+
+impl Reloader {
+    pub fn reload(&self, rules: Rules) {
+        // Gone only if the detection thread panicked, which `finish`
+        // reports.
+        let _ = self.0.send(Message::Reload(rules));
+    }
+}
+
+fn run(mut detector: Detector, notify: Notify, published: &Published, rx: Receiver<Message>) {
     let mut events = Vec::new();
-    for batch in rx {
-        detector.advance(second(batch.now), &mut events);
+    for message in rx {
+        match message {
+            Message::Batch(batch) => {
+                detector.advance(second(batch.now), &mut events);
+                for hit in batch.hits {
+                    detector.add(batch.version, hit);
+                }
+            }
+            Message::Reload(rules) => {
+                let version = detector.reload(rules.rules, &mut events);
+                published.publish(version, rules.matcher);
+            }
+        }
         for event in events.drain(..) {
             notify.send(&event);
-        }
-        for hit in batch.hits {
-            detector.add(hit);
         }
     }
     notify.finish();
@@ -167,8 +230,11 @@ fn run(mut detector: Detector, notify: Notify, rx: Receiver<Batch>) {
 /// Matches flows against the rules in an ingest thread and sends what they
 /// hit to the detection thread.
 pub struct Probe {
+    published: Arc<Published>,
+    /// The version of `matcher`.
+    version: u64,
     matcher: Arc<Matcher>,
-    tx: SyncSender<Batch>,
+    tx: SyncSender<Message>,
     hits: Vec<Hit>,
     /// The latest receive time seen, in nanoseconds: the detection clock.
     now: i64,
@@ -178,6 +244,11 @@ pub struct Probe {
 
 impl Probe {
     pub fn observe(&mut self, flows: &[CommonFlow]) {
+        if self.published.version.load(Ordering::Acquire) != self.version {
+            // Hits go out with the version they were matched by.
+            self.send();
+            (self.version, self.matcher) = self.published.current();
+        }
         for flow in flows {
             self.now = self.now.max(flow.time_received_ns);
             let hits = &mut self.hits;
@@ -209,10 +280,11 @@ impl Probe {
         let hits = std::mem::take(&mut self.hits);
         // Gone only if the detection thread panicked, which `finish`
         // reports.
-        let _ = self.tx.send(Batch {
+        let _ = self.tx.send(Message::Batch(Batch {
             now: self.now,
+            version: self.version,
             hits,
-        });
+        }));
     }
 }
 

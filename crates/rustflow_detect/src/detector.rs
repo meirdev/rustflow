@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ops::{AddAssign, SubAssign};
 
 use jiff::Timestamp;
@@ -177,6 +178,22 @@ impl Track {
         true
     }
 
+    /// The same track with a window of `window` seconds, keeping the
+    /// seconds both windows hold.
+    fn resized(mut self: Box<Self>, window: u32) -> Box<Self> {
+        if self.buckets.len() == window as usize {
+            return self;
+        }
+        let mut resized = Box::new(Self::new(window, self.current));
+        let kept = self.buckets.len().min(window as usize) as i64;
+        for second in self.current - kept + 1..=self.current {
+            let traffic = *self.bucket(second);
+            resized.add(second, traffic);
+        }
+        resized.state = self.state;
+        resized
+    }
+
     fn is_quiet(&self) -> bool {
         self.window == Bucket::default() && matches!(self.state, State::Idle { run: 0, .. })
     }
@@ -253,6 +270,11 @@ pub(crate) struct Detector {
     rules: Vec<Rule>,
     /// Only rules with traffic in their window, or an alert, have one.
     tracks: Vec<Option<Box<Track>>>,
+    /// The version of `rules`, one more on every reload.
+    version: u64,
+    /// The rule each rule of the version before is now, if any: probes
+    /// still send hits matched by it until they see the new one.
+    previous: Vec<Option<u32>>,
     now: i64,
     warned_late: bool,
 }
@@ -263,9 +285,64 @@ impl Detector {
         Self {
             rules,
             tracks,
+            version: 0,
+            previous: Vec::new(),
             now: i64::MIN,
             warned_late: false,
         }
+    }
+
+    /// Replaces the rules, and returns their version. A rule that keeps
+    /// its name keeps its traffic and its alert; the alert of a rule that
+    /// is gone is cleared.
+    pub fn reload(&mut self, rules: Vec<Rule>, events: &mut Vec<Event>) -> u64 {
+        let first = events.len();
+        let index: HashMap<&str, u32> = (0..)
+            .zip(&rules)
+            .map(|(i, rule)| (rule.name.as_str(), i))
+            .collect();
+        let previous: Vec<Option<u32>> = self
+            .rules
+            .iter()
+            .map(|rule| index.get(rule.name.as_str()).copied())
+            .collect();
+        let mut tracks: Vec<Option<Box<Track>>> = rules.iter().map(|_| None).collect();
+        for ((old, track), new) in self.rules.iter().zip(self.tracks.drain(..)).zip(&previous) {
+            let Some(track) = track else {
+                continue;
+            };
+            match new {
+                Some(new) => {
+                    let window = rules[*new as usize].timing.window;
+                    tracks[*new as usize] = Some(track.resized(window));
+                }
+                None => {
+                    if let State::Active(alert) = track.state {
+                        events.push(Event::Cleared {
+                            id: alert.id,
+                            rule: old.name.clone(),
+                            start: timestamp(alert.start),
+                            end: timestamp(alert.last_over),
+                            detected: timestamp(track.current),
+                            peak: alert.peak,
+                        });
+                    }
+                }
+            }
+        }
+        let kept = previous.iter().flatten().count();
+        info!(
+            "Rules reloaded: {} kept, {} added, {} removed",
+            kept,
+            rules.len() - kept,
+            self.rules.len() - kept
+        );
+        self.rules = rules;
+        self.tracks = tracks;
+        self.previous = previous;
+        self.version += 1;
+        log_events(&events[first..]);
+        self.version
     }
 
     /// Moves the clock on to `now`, a Unix second, ending every second
@@ -295,7 +372,21 @@ impl Detector {
         log_events(&events[first..]);
     }
 
-    pub fn add(&mut self, hit: Hit) {
+    /// Counts `hit`, matched by the rules of `version`.
+    pub fn add(&mut self, version: u64, hit: Hit) {
+        let rule = if version == self.version {
+            Some(hit.rule)
+        } else if version + 1 == self.version {
+            self.previous[hit.rule as usize]
+        } else {
+            // Matched by rules two reloads old: only a probe that sent
+            // nothing through both can hold such hits.
+            None
+        };
+        let Some(rule) = rule else {
+            return;
+        };
+        let hit = Hit { rule, ..hit };
         let now = self.now;
         let rule = &self.rules[hit.rule as usize];
         let track = self.tracks[hit.rule as usize]
@@ -389,12 +480,15 @@ mod tests {
             out.extend(events.into_iter().map(|event| (second, event)));
             let packets = arrivals(second);
             if packets > 0 {
-                detector.add(Hit {
-                    rule: 0,
-                    second: T0 + second,
-                    bytes: packets * 100,
-                    packets,
-                });
+                detector.add(
+                    0,
+                    Hit {
+                        rule: 0,
+                        second: T0 + second,
+                        bytes: packets * 100,
+                        packets,
+                    },
+                );
             }
         }
         out
@@ -513,16 +607,79 @@ mod tests {
     }
 
     #[test]
+    fn reload_keeps_rules_by_name_and_clears_the_alerts_of_removed_ones() {
+        let named = |name: &str, window| Rule {
+            name: name.into(),
+            ..rule(1000.0, window)
+        };
+        let mut detector = Detector::new(vec![named("a", 10), named("b", 10)]);
+        let mut events = Vec::new();
+        for second in 0..20 {
+            detector.advance(T0 + second, &mut events);
+            for rule in 0..2 {
+                detector.add(
+                    0,
+                    Hit {
+                        rule,
+                        second: T0 + second,
+                        bytes: 0,
+                        packets: 20_000,
+                    },
+                );
+            }
+        }
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| raised(event).is_some())
+                .count(),
+            2
+        );
+        events.clear();
+
+        // b goes, c comes, and a moves to second place with a longer window.
+        let version = detector.reload(vec![named("c", 10), named("a", 20)], &mut events);
+        assert_eq!(version, 1);
+        assert!(
+            matches!(&events[..], [Event::Cleared { rule, .. }] if rule == "b"),
+            "{events:?}"
+        );
+
+        // Hits matched before the reload count for a, under its new place,
+        // and for nothing when their rule is gone.
+        for rule in 0..2 {
+            detector.add(
+                0,
+                Hit {
+                    rule,
+                    second: T0 + 19,
+                    bytes: 0,
+                    packets: 20_000,
+                },
+            );
+        }
+        assert!(detector.tracks[0].is_none());
+        let a = detector.tracks[1].as_ref().unwrap();
+        assert!(matches!(a.state, State::Active(_)));
+        assert_eq!(a.buckets.len(), 20);
+        // The 10 seconds a's window held, and the hit after the reload.
+        assert_eq!(a.window.packets, 11 * 20_000);
+    }
+
+    #[test]
     fn records_from_before_the_window_are_not_counted() {
         let mut detector = Detector::new(vec![rule(1000.0, 10)]);
         let mut events = Vec::new();
         detector.advance(T0, &mut events);
-        detector.add(Hit {
-            rule: 0,
-            second: T0 - 20,
-            bytes: 0,
-            packets: 1_000_000,
-        });
+        detector.add(
+            0,
+            Hit {
+                rule: 0,
+                second: T0 - 20,
+                bytes: 0,
+                packets: 1_000_000,
+            },
+        );
         assert!(detector.warned_late);
     }
 }
