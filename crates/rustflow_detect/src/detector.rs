@@ -1,5 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::{AddAssign, SubAssign};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
 use log::{Level, debug, info, log_enabled, warn};
@@ -118,6 +120,8 @@ pub enum Event {
     Raised {
         id: String,
         rule: String,
+        /// The rule's labels.
+        labels: BTreeMap<String, String>,
         /// Start of the first window over the threshold.
         start: Timestamp,
         /// The second the alert was raised at.
@@ -130,6 +134,7 @@ pub enum Event {
     Cleared {
         id: String,
         rule: String,
+        labels: BTreeMap<String, String>,
         start: Timestamp,
         /// End of the last window over the threshold.
         end: Timestamp,
@@ -157,6 +162,34 @@ enum State {
     Active(Alert),
 }
 
+/// What the detector tells about itself, for [`crate::Stats`] to read from
+/// other threads.
+#[derive(Debug)]
+pub(crate) struct Counters {
+    /// Rule matches handed to the detector.
+    pub matches: AtomicU64,
+    /// Those not counted, older than their rule's window.
+    pub late: AtomicU64,
+    /// The detector's clock, a Unix second; `i64::MIN` before it starts.
+    pub clock: AtomicI64,
+    pub set_back: AtomicU64,
+    pub reloads: AtomicU64,
+    /// The rules, and the state of those with traffic or an alert, as of
+    /// the last second that ended.
+    pub rules: Mutex<(Arc<[Rule]>, Vec<RuleState>)>,
+}
+
+#[derive(Debug)]
+pub(crate) struct RuleState {
+    /// The rule's index.
+    pub rule: usize,
+    /// The rates last judged.
+    pub rates: Rates,
+    pub alert: bool,
+    /// Alerts raised so far.
+    pub raised: u64,
+}
+
 /// A rule's traffic over its last `window` seconds, and its alert.
 struct Track {
     /// What arrived in each second of the window, and of the `MAX_LAG`
@@ -166,6 +199,8 @@ struct Track {
     window: Bucket,
     /// The second to end next: every input has passed the ones before.
     current: i64,
+    /// The rates of the last window judged.
+    judged: Rates,
     state: State,
 }
 
@@ -176,6 +211,7 @@ impl Track {
             buckets: vec![Bucket::default(); seconds].into_boxed_slice(),
             window: Bucket::default(),
             current: now,
+            judged: Rates::default(),
             state: State::Idle {
                 run: 0,
                 peak: Rates::default(),
@@ -223,6 +259,7 @@ impl Track {
             let traffic = *self.bucket(second);
             resized.add(second, traffic);
         }
+        resized.judged = self.judged;
         resized.state = self.state;
         resized
     }
@@ -240,6 +277,7 @@ impl Track {
         self.buckets.fill(Bucket::default());
         self.window = Bucket::default();
         self.current = now;
+        self.judged = Rates::default();
         match &mut self.state {
             State::Idle { run, peak } => {
                 *run = 0;
@@ -257,6 +295,7 @@ impl Track {
     fn close(&mut self, rule: &Rule, events: &mut Vec<Event>) {
         let second = self.current;
         let rates = Rates::over(self.window, rule.timing.window);
+        self.judged = rates;
         let over = rule.threshold.crossed(rates);
         match &mut self.state {
             State::Idle { run, peak } if over => {
@@ -269,6 +308,7 @@ impl Track {
                     events.push(Event::Raised {
                         id: id.clone(),
                         rule: rule.name.clone(),
+                        labels: rule.labels.clone(),
                         start: timestamp(start),
                         detected: timestamp(second),
                         rates: *peak,
@@ -295,6 +335,7 @@ impl Track {
                     events.push(Event::Cleared {
                         id: alert.id.clone(),
                         rule: rule.name.clone(),
+                        labels: rule.labels.clone(),
                         start: timestamp(alert.start),
                         end: timestamp(alert.last_over),
                         detected: timestamp(second),
@@ -323,9 +364,11 @@ fn timestamp(second: i64) -> Timestamp {
 /// Counts each rule's traffic and raises and clears its alerts, by the
 /// time flows arrive rather than the wall clock.
 pub(crate) struct Detector {
-    rules: Vec<Rule>,
+    rules: Arc<[Rule]>,
     /// Only rules with traffic in their window, or an alert, have one.
     tracks: Vec<Option<Box<Track>>>,
+    /// The alerts each rule has raised.
+    raised: Vec<u64>,
     /// The version of `rules`, one more on every reload.
     version: u64,
     /// The rule each rule of the version before is now, if any: probes
@@ -336,20 +379,65 @@ pub(crate) struct Detector {
     /// The second to end next.
     now: i64,
     warned_late: bool,
+    matches: u64,
+    counters: Arc<Counters>,
 }
 
 impl Detector {
     pub fn new(rules: Vec<Rule>) -> Self {
         let tracks = rules.iter().map(|_| None).collect();
+        let raised = vec![0; rules.len()];
+        let rules: Arc<[Rule]> = rules.into();
+        let counters = Arc::new(Counters {
+            matches: AtomicU64::new(0),
+            late: AtomicU64::new(0),
+            clock: AtomicI64::new(i64::MIN),
+            set_back: AtomicU64::new(0),
+            reloads: AtomicU64::new(0),
+            rules: Mutex::new((Arc::clone(&rules), Vec::new())),
+        });
         Self {
             rules,
             tracks,
+            raised,
             version: 0,
             previous: Vec::new(),
             clocks: Vec::new(),
             now: i64::MIN,
             warned_late: false,
+            matches: 0,
+            counters,
         }
+    }
+
+    pub fn counters(&self) -> Arc<Counters> {
+        Arc::clone(&self.counters)
+    }
+
+    /// Lets other threads see the rules as they stand.
+    fn publish(&self) {
+        let states = (self.tracks.iter().zip(&self.raised).enumerate())
+            .filter(|(_, (track, raised))| track.is_some() || **raised > 0)
+            .map(|(rule, (track, &raised))| RuleState {
+                rule,
+                rates: track.as_ref().map_or_else(Rates::default, |t| t.judged),
+                alert: matches!(
+                    track.as_deref(),
+                    Some(Track {
+                        state: State::Active(_),
+                        ..
+                    })
+                ),
+                raised,
+            })
+            .collect();
+        let mut rules = self
+            .counters
+            .rules
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *rules = (Arc::clone(&self.rules), states);
+        self.counters.clock.store(self.now, Ordering::Relaxed);
     }
 
     /// Replaces the rules, and returns their version. A rule that keeps
@@ -367,6 +455,12 @@ impl Detector {
             .map(|rule| index.get(rule.name.as_str()).copied())
             .collect();
         let mut tracks: Vec<Option<Box<Track>>> = rules.iter().map(|_| None).collect();
+        let mut raised = vec![0; rules.len()];
+        for (new, count) in previous.iter().zip(&self.raised) {
+            if let Some(new) = new {
+                raised[*new as usize] = *count;
+            }
+        }
         for ((old, track), new) in self.rules.iter().zip(self.tracks.drain(..)).zip(&previous) {
             let Some(track) = track else {
                 continue;
@@ -381,6 +475,7 @@ impl Detector {
                         events.push(Event::Cleared {
                             id: alert.id,
                             rule: old.name.clone(),
+                            labels: old.labels.clone(),
                             start: timestamp(alert.start),
                             end: timestamp(alert.last_over),
                             detected: timestamp(track.current),
@@ -397,10 +492,13 @@ impl Detector {
             rules.len() - kept,
             self.rules.len() - kept
         );
-        self.rules = rules;
+        self.rules = rules.into();
         self.tracks = tracks;
+        self.raised = raised;
         self.previous = previous;
         self.version += 1;
+        self.counters.reloads.fetch_add(1, Ordering::Relaxed);
+        self.publish();
         log_events(&events[first..]);
         self.version
     }
@@ -412,6 +510,7 @@ impl Detector {
             self.clocks.resize(probe + 1, None);
         }
         self.clocks[probe] = Some(now);
+        self.counters.matches.store(self.matches, Ordering::Relaxed);
         self.settle(events);
     }
 
@@ -451,31 +550,47 @@ impl Detector {
                 }
             }
             self.now = now;
+            self.counters.set_back.fetch_add(1, Ordering::Relaxed);
+            self.publish();
             return;
         }
         if now <= self.now {
             return;
         }
         let first = events.len();
-        for (rule, slot) in self.rules.iter().zip(&mut self.tracks) {
+        let tracked = self
+            .rules
+            .iter()
+            .zip(&mut self.tracks)
+            .zip(&mut self.raised);
+        for ((rule, slot), raised) in tracked {
             let Some(track) = slot else {
                 continue;
             };
+            let before = events.len();
             while track.current < now {
-                track.close(rule, events);
-                // Nothing more can happen until traffic arrives.
+                // Nothing more can happen until traffic arrives. A track
+                // goes a step after its window empties, so that the
+                // rates just judged are still there to publish.
                 if track.is_quiet() {
                     *slot = None;
                     break;
                 }
+                track.close(rule, events);
             }
+            let alerts = events[before..].iter();
+            *raised += alerts
+                .filter(|event| matches!(event, Event::Raised { .. }))
+                .count() as u64;
         }
         self.now = now;
+        self.publish();
         log_events(&events[first..]);
     }
 
     /// Counts `hit`, matched by the rules of `version`.
     pub fn add(&mut self, version: u64, hit: Hit) {
+        self.matches += 1;
         let rule = if version == self.version {
             Some(hit.rule)
         } else if version + 1 == self.version {
@@ -511,6 +626,9 @@ impl Detector {
                 rates.pps,
                 rates.fps
             );
+        }
+        if !counted {
+            self.counters.late.fetch_add(1, Ordering::Relaxed);
         }
         if !counted && !self.warned_late {
             self.warned_late = true;
@@ -555,6 +673,7 @@ mod tests {
     fn rule(pps: f64, window: u32) -> Rule {
         Rule {
             name: "r".into(),
+            labels: BTreeMap::new(),
             threshold: Threshold {
                 bps: None,
                 pps: Some(pps),

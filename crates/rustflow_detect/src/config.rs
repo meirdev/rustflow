@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::net::IpAddr;
 use std::ops::RangeInclusive;
@@ -41,6 +42,8 @@ struct Defaults {
 #[serde(deny_unknown_fields)]
 struct RuleConfig {
     name: String,
+    #[serde(default)]
+    labels: BTreeMap<String, Scalar>,
     #[serde(rename = "match", default)]
     conditions: MatchConfig,
     threshold: ThresholdConfig,
@@ -175,10 +178,32 @@ fn parse_rule(rule: &RuleConfig, defaults: Timing) -> Result<(Rule, Conditions)>
     );
     let rule_out = Rule {
         name: rule.name.clone(),
+        labels: labels(&rule.labels).context("labels")?,
         threshold,
         timing,
     };
     Ok((rule_out, parse_match(&rule.conditions)?))
+}
+
+/// Labels by the rules Prometheus has for their names. `rule` and `rate`
+/// are the labels the metrics have already.
+fn labels(labels: &BTreeMap<String, Scalar>) -> Result<BTreeMap<String, String>> {
+    let named = labels.iter().map(|(name, value)| {
+        let mut rest = name.chars();
+        let first = rest.next();
+        ensure!(
+            first.is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && rest.all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !name.starts_with("__"),
+            "'{name}' is not a label name: use letters, digits and underscores, starting with a letter"
+        );
+        ensure!(
+            name != "rule" && name != "rate",
+            "'{name}' is a label the metrics have already"
+        );
+        Ok((name.clone(), value.to_string()))
+    });
+    named.collect()
 }
 
 fn parse_match(config: &MatchConfig) -> Result<Conditions> {
@@ -428,6 +453,37 @@ rules:
             Some(vec!["2001:db8:10::/48".parse().unwrap()])
         );
         assert_eq!(parsed.conditions[2].dst_port.as_ref().unwrap()[0], 53..=53);
+    }
+
+    #[test]
+    fn reads_labels() {
+        let rule = |labels: &str| {
+            let text = format!(
+                "rules:\n  - name: r\n    labels: {labels}\n    threshold: {{ pps: 1k }}\n"
+            );
+            parse(&text).map(|parsed| parsed.rules[0].labels.clone())
+        };
+        let label = |name: &str, value: &str| (name.to_string(), value.to_string());
+        assert_eq!(
+            rule("{ service: dns, customer: acme, tier: 1 }").unwrap(),
+            BTreeMap::from([
+                label("customer", "acme"),
+                label("service", "dns"),
+                label("tier", "1")
+            ])
+        );
+        assert!(parse(EXAMPLE).unwrap().rules[0].labels.is_empty());
+
+        for labels in [
+            "{ 1st: a }",
+            "{ a-b: c }",
+            "{ __name__: a }",
+            "{ rule: a }",
+            "{ rate: a }",
+        ] {
+            let error = format!("{:#}", rule(labels).err().unwrap());
+            assert!(error.contains("rule 'r': labels"), "{error}");
+        }
     }
 
     #[test]

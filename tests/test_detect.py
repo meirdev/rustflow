@@ -14,6 +14,7 @@ import struct
 import subprocess
 import threading
 import time
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -41,6 +42,7 @@ defaults:
 
 rules:
   - name: acme-dns-udp
+    labels: { customer: acme, service: dns }
     match: { dst_addr: 192.0.2.53/32, proto: udp, dst_port: 53 }
     threshold: { pps: 20k }
 
@@ -106,6 +108,7 @@ EXPECTED = [
         "event": "raised",
         "id": f"acme-dns-udp@{at(26)}",
         "rule": "acme-dns-udp",
+        "labels": {"customer": "acme", "service": "dns"},
         "start": at(26),
         "detected": at(32),
         "rates": {"bps": 48_000_000, "pps": 60_000, "fps": 2},
@@ -115,6 +118,7 @@ EXPECTED = [
         "event": "cleared",
         "id": f"acme-dns-udp@{at(26)}",
         "rule": "acme-dns-udp",
+        "labels": {"customer": "acme", "service": "dns"},
         "start": at(26),
         "end": at(63),
         "detected": at(73),
@@ -203,6 +207,7 @@ rules:
 
 LIVE_DNS_RULE = """
   - name: acme-dns-udp
+    labels: { service: dns, customer: acme }
     match: { dst_addr: 192.0.2.53/32, proto: udp, dst_port: 53 }
     threshold: { pps: 1k }
 """
@@ -220,10 +225,12 @@ def test_rules_reload_while_collecting(rustflow_bin, tmp_path):
     rules = tmp_path / "rules.yaml"
     rules.write_text(LIVE_RULES)
     port = free_port(socket.SOCK_DGRAM)
+    metrics_port = free_port(socket.SOCK_STREAM)
     collector = subprocess.Popen(
         [
             rustflow_bin, "collect", "--input", f"netflow://127.0.0.1:{port}",
             "--format", "common", "--serialization", "discard",
+            "--metrics-host", "127.0.0.1", "--metrics-port", str(metrics_port),
             "--detect", rules, "--alert", "stdout",
         ],
         stdout=subprocess.PIPE,
@@ -248,6 +255,10 @@ def test_rules_reload_while_collecting(rustflow_bin, tmp_path):
                 second += 1
                 time.sleep(0.02)
 
+    def metrics() -> list[str]:
+        url = f"http://127.0.0.1:{metrics_port}/metrics"
+        return urllib.request.urlopen(url, timeout=5).read().decode().splitlines()
+
     def next_alert() -> dict:
         try:
             return alerts.get(timeout=10)
@@ -261,6 +272,21 @@ def test_rules_reload_while_collecting(rustflow_bin, tmp_path):
         replace(rules, LIVE_RULES + LIVE_DNS_RULE)
         raised = next_alert()
         assert (raised["event"], raised["rule"]) == ("raised", "acme-dns-udp")
+        assert raised["labels"] == {"customer": "acme", "service": "dns"}
+        scraped = metrics()
+        assert "detect_rules 2" in scraped
+        # The rule's labels follow its name, in the order of their names.
+        dns = 'rule="acme-dns-udp",customer="acme",service="dns"'
+        assert f"detect_alert_active{{{dns}}} 1" in scraped
+        assert f"detect_alerts_raised_total{{{dns}}} 1" in scraped
+        # A rule under its threshold has rates, and no alert.
+        assert 'detect_alert_active{rule="acme-web-total"} 0' in scraped
+        over = [line for line in scraped if line.startswith("detect_threshold_ratio")]
+        assert [line.split(" ")[0] for line in over] == [
+            'detect_threshold_ratio{rule="acme-web-total",rate="pps"}',
+            f'detect_threshold_ratio{{{dns},rate="pps"}}',
+        ]
+        assert float(over[1].split(" ")[1]) >= 1
 
         # A broken file leaves the rules in use, and the alert up.
         replace(rules, LIVE_RULES + LIVE_DNS_RULE.replace("1k", "lots"))
@@ -271,6 +297,12 @@ def test_rules_reload_while_collecting(rustflow_bin, tmp_path):
         replace(rules, LIVE_RULES)
         cleared = next_alert()
         assert (cleared["event"], cleared["id"]) == ("cleared", raised["id"])
+        assert cleared["labels"] == raised["labels"]
+        scraped = metrics()
+        assert "detect_rules 1" in scraped
+        assert "detect_rules_reloads_total 2" in scraped
+        assert "detect_rules_reload_failures_total 1" in scraped
+        assert not [line for line in scraped if "acme-dns-udp" in line]
     finally:
         sending.clear()
         sender.join()

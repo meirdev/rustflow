@@ -38,6 +38,7 @@ rules:
     threshold: { pps: 50k }
 
   - name: acme-dns-udp
+    labels: { customer: acme, service: dns }
     match: { dst_addr: 192.0.2.53, proto: udp, dst_port: 53 }
     threshold: { pps: 20k }
     clear: 2m
@@ -49,6 +50,10 @@ rules:
 
 Each rule has a unique `name`, a `match`, and a `threshold`. It may also set its own
 `window`, `raise` and `clear`; see [Timing](#timing).
+
+A rule's `labels` are added to its [alerts](#alerts) and [metrics](#metrics), to route
+alerts and to group rules by: a customer, a service, a severity. Their names are letters, digits and underscores, starting
+with a letter; `rule` and `rate` are taken.
 
 ### Match
 
@@ -138,12 +143,13 @@ RUST_LOG=info,rustflow_detect=debug rustflow collect ...
 An alert is raised and later cleared; both events carry its `id`.
 
 ```json
-{"event":"raised","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","start":"2027-01-15T08:00:26Z","detected":"2027-01-15T08:00:32Z","rates":{"bps":48000000,"pps":60000,"fps":0},"exceeded":["pps"]}
-{"event":"cleared","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","start":"2027-01-15T08:00:26Z","end":"2027-01-15T08:01:03Z","detected":"2027-01-15T08:01:13Z","peak":{"bps":80000000,"pps":100000,"fps":1}}
+{"event":"raised","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","labels":{"customer":"acme","service":"dns"},"start":"2027-01-15T08:00:26Z","detected":"2027-01-15T08:00:32Z","rates":{"bps":48000000,"pps":60000,"fps":0},"exceeded":["pps"]}
+{"event":"cleared","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","labels":{"customer":"acme","service":"dns"},"start":"2027-01-15T08:00:26Z","end":"2027-01-15T08:01:03Z","detected":"2027-01-15T08:01:13Z","peak":{"bps":80000000,"pps":100000,"fps":1}}
 ```
 
 | Field      | Meaning                                                       |
 | ---------- | ------------------------------------------------------------- |
+| `labels`   | The rule's `labels`; empty when it has none.                  |
 | `start`    | Start of the first window over the threshold.                 |
 | `end`      | End of the last window over the threshold. Only when cleared. |
 | `detected` | The second the event came at.                                 |
@@ -182,6 +188,59 @@ alerts rather than stopping `collect`.
 
 When `collect` stops, alerts still waiting are given 30 seconds; after that it logs how many
 were not delivered, and exits.
+
+## Metrics
+
+`collect` exports what detection is doing with its other [Prometheus
+metrics](collector.md#prometheus-metrics). A rule has series of its own only while it has
+traffic in its window, or once it has raised an alert, so their number follows the traffic
+rather than the size of the rules file.
+
+| Metric                                         | Meaning                                                                    |
+| ---------------------------------------------- | -------------------------------------------------------------------------- |
+| `detect_bits_per_second{rule}`                 | The rule's rate over its window, as last judged.                           |
+| `detect_packets_per_second{rule}`              | The same, in packets.                                                      |
+| `detect_flow_records_per_second{rule}`         | The same, in flow records.                                                 |
+| `detect_threshold_ratio{rule,rate}`            | The rate over its threshold, for each threshold set: 1 or more is over it. |
+| `detect_alert_active{rule}`                    | 1 while the rule's alert is raised.                                        |
+| `detect_alerts_raised_total{rule}`             | Alerts the rule has raised.                                                |
+| `detect_rules`                                 | Rules loaded.                                                              |
+| `detect_rules_reloads_total`                   | Times the rules were reloaded.                                             |
+| `detect_rules_reload_failures_total`           | Reloads that failed and left the rules as they were.                       |
+| `detect_clock_timestamp_seconds`               | The time up to which the traffic has been judged.                          |
+| `detect_clock_set_back_total`                  | Times the clock went back and rates were counted over.                     |
+| `detect_matches_total`                         | Flow records counted for a rule, once per rule matched.                    |
+| `detect_matches_late_total`                    | Matches left out, received before their rule's window.                     |
+| `detect_alerts_dropped_total{target}`          | Alerts dropped because `stdout` or a command was not keeping up.           |
+| `detect_alerts_failed_total{target}`           | Alerts a command failed on, or that could not be written to `stdout`.      |
+
+A rule's `labels` follow `rule` on each of its series:
+
+```text
+detect_packets_per_second{rule="acme-dns-udp",customer="acme",service="dns"} 60000
+```
+
+The rules closest to a threshold, whatever it is set in:
+
+```promql
+topk(10, max by (rule) (detect_threshold_ratio))
+```
+
+The alerts raised now, by customer:
+
+```promql
+sum by (customer) (detect_alert_active)
+```
+
+Detection that has stopped judging, with live inputs:
+
+```promql
+time() - detect_clock_timestamp_seconds > 30
+```
+
+Alerts are raised and cleared by `collect`, every second. A scrape can miss a short one, so
+alert on `detect_alert_active` or `increase(detect_alerts_raised_total[5m])` rather than on
+the rates.
 
 ## Reloading the rules
 

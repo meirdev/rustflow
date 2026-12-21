@@ -23,6 +23,7 @@ use enrich::{EnrichmentEngine, parse_enrich_arg};
 use field::Field;
 use jiff::Timestamp;
 use log::{error, info, warn};
+use prometheus_client::metrics::counter::Counter;
 use rustflow_core::common_flow::ExtraFields;
 use rustflow_core::information_element::Registry;
 use rustflow_core::reader::{
@@ -280,7 +281,7 @@ fn load_rules(path: &Path) -> Result<Rules> {
 
 /// Reloads the `--detect` rules whenever their file changes. When the new
 /// rules fail to load, the ones in use stay.
-fn watch_rules(path: &Path, reloader: Reloader) -> Result<ReloadGuard> {
+fn watch_rules(path: &Path, reloader: Reloader, failures: Counter) -> Result<ReloadGuard> {
     let policy = ReloadPolicy::Watch {
         debounce: DEFAULT_DEBOUNCE,
     };
@@ -290,7 +291,10 @@ fn watch_rules(path: &Path, reloader: Reloader) -> Result<ReloadGuard> {
     let guard = driver.start("rules-reload", move |event| match event {
         ReloadEvent::Reload => match load_rules(&path) {
             Ok(rules) => reloader.reload(rules),
-            Err(e) => error!("{e:#}; keeping the rules in use"),
+            Err(e) => {
+                failures.inc();
+                error!("{e:#}; keeping the rules in use");
+            }
         },
         ReloadEvent::WatcherError(message) => {
             error!("Watcher error on {}: {message}", path.display());
@@ -384,7 +388,11 @@ pub fn run(cli: CollectArgs) -> Result<()> {
         .map(|rules| Detection::spawn(rules, &cli.alert))
         .transpose()?;
     let rules_watch = match (&cli.detect, &detection) {
-        (Some(path), Some(detection)) => Some(watch_rules(path, detection.reloader())?),
+        (Some(path), Some(detection)) => {
+            metrics.detect.attach(detection.stats());
+            let failures = metrics.detect.reload_failures.clone();
+            Some(watch_rules(path, detection.reloader(), failures)?)
+        }
         _ => None,
     };
 

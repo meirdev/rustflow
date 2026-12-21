@@ -2,7 +2,7 @@ use std::io::{self, Write};
 use std::process::{Command, Stdio};
 use std::str::FromStr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -55,6 +55,17 @@ pub(crate) struct Notify {
     targets: Vec<Target>,
 }
 
+/// What a target tells about itself, for [`crate::Stats`] to read from
+/// other threads.
+#[derive(Debug)]
+pub(crate) struct TargetCounters {
+    pub name: String,
+    /// Alerts dropped because the target was not keeping up.
+    pub dropped: AtomicU64,
+    /// Alerts the target took and failed to deliver.
+    pub failed: AtomicU64,
+}
+
 impl Notify {
     pub fn new(targets: &[AlertTarget]) -> Result<Self> {
         let targets = targets
@@ -69,7 +80,7 @@ impl Notify {
                     );
                     let words = words.clone();
                     Target::spawn("alert-exec", words[0].clone(), move |alert| {
-                        run(&words, alert);
+                        run(&words, alert)
                     })
                 }
             })
@@ -79,11 +90,22 @@ impl Notify {
 
     /// Alerts handed to `deliver` as they would be written to stdout.
     #[cfg(test)]
-    pub fn to(deliver: impl FnMut(&str) + Send + 'static) -> Self {
+    pub fn to(mut deliver: impl FnMut(&str) + Send + 'static) -> Self {
+        let deliver = move |alert: &str| {
+            deliver(alert);
+            true
+        };
         let target = Target::spawn("alert-test", "test".into(), deliver).unwrap();
         Self {
             targets: vec![target],
         }
+    }
+
+    pub fn counters(&self) -> Vec<Arc<TargetCounters>> {
+        let counters = self.targets.iter();
+        counters
+            .map(|target| Arc::clone(&target.counters))
+            .collect()
     }
 
     pub fn send(&self, event: &Event) {
@@ -103,9 +125,10 @@ impl Notify {
         let waiting: Vec<_> = self
             .targets
             .into_iter()
-            .map(|target| (target.name, target.pending, target.thread))
+            .map(|target| (target.counters, target.pending, target.thread))
             .collect();
-        for (name, pending, thread) in waiting {
+        for (counters, pending, thread) in waiting {
+            let name = &counters.name;
             while !thread.is_finished() && Instant::now() < deadline {
                 thread::sleep(POLL);
             }
@@ -122,7 +145,7 @@ impl Notify {
 /// Delivers alerts one at a time and in order, from a thread of its own,
 /// so a slow command or a reader that stopped never holds up detection.
 struct Target {
-    name: String,
+    counters: Arc<TargetCounters>,
     tx: SyncSender<String>,
     /// Alerts sent and not delivered yet.
     pending: Arc<AtomicUsize>,
@@ -130,25 +153,33 @@ struct Target {
 }
 
 impl Target {
+    /// `deliver` tells whether it delivered the alert; it logs why not.
     fn spawn(
         thread: &str,
         name: String,
-        mut deliver: impl FnMut(&str) + Send + 'static,
+        mut deliver: impl FnMut(&str) -> bool + Send + 'static,
     ) -> Result<Self> {
         let (tx, rx) = mpsc::sync_channel::<String>(QUEUE);
+        let counters = Arc::new(TargetCounters {
+            name,
+            dropped: AtomicU64::new(0),
+            failed: AtomicU64::new(0),
+        });
         let pending = Arc::new(AtomicUsize::new(0));
-        let delivered = Arc::clone(&pending);
+        let (counted, delivered) = (Arc::clone(&counters), Arc::clone(&pending));
         let thread = thread::Builder::new()
             .name(thread.into())
             .spawn(move || {
                 for alert in rx {
-                    deliver(&alert);
+                    if !deliver(&alert) {
+                        counted.failed.fetch_add(1, Ordering::Relaxed);
+                    }
                     delivered.fetch_sub(1, Ordering::Relaxed);
                 }
             })
             .context("Failed to start an alert thread")?;
         Ok(Self {
-            name,
+            counters,
             tx,
             pending,
             thread,
@@ -159,9 +190,10 @@ impl Target {
         self.pending.fetch_add(1, Ordering::Relaxed);
         if let Err(TrySendError::Full(_)) = self.tx.try_send(alert) {
             self.pending.fetch_sub(1, Ordering::Relaxed);
+            self.counters.dropped.fetch_add(1, Ordering::Relaxed);
             error!(
                 "Alerts to {} are not keeping up; one was dropped",
-                self.name
+                self.counters.name
             );
         }
     }
@@ -192,14 +224,17 @@ fn is_runnable(_program: &str) -> bool {
     true
 }
 
-fn write(alert: &str) {
+fn write(alert: &str) -> bool {
     let mut out = io::stdout().lock();
-    if let Err(e) = writeln!(out, "{alert}").and_then(|()| out.flush()) {
+    let written = writeln!(out, "{alert}").and_then(|()| out.flush());
+    if let Err(e) = &written {
         error!("Failed to write an alert to stdout: {e}");
     }
+    written.is_ok()
 }
 
-fn run(words: &[String], alert: &str) {
+/// Runs the command for `alert`; false unless it ran and succeeded.
+fn run(words: &[String], alert: &str) -> bool {
     let program = &words[0];
     // The command's output goes to stderr, where it cannot mix with flows
     // written to stdout.
@@ -212,7 +247,7 @@ fn run(words: &[String], alert: &str) {
         Ok(child) => child,
         Err(e) => {
             error!("Alert command {program} could not run: {e}");
-            return;
+            return false;
         }
     };
     if let Some(mut stdin) = child.stdin.take() {
@@ -226,18 +261,18 @@ fn run(words: &[String], alert: &str) {
                 if !status.success() {
                     error!("Alert command {program} failed: {status}");
                 }
-                return;
+                return status.success();
             }
             Ok(None) if Instant::now() < deadline => thread::sleep(POLL),
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
                 error!("Alert command {program} ran over {TIMEOUT:?} and was killed");
-                return;
+                return false;
             }
             Err(e) => {
                 error!("Alert command {program} was lost: {e}");
-                return;
+                return false;
             }
         }
     }
@@ -294,6 +329,7 @@ mod tests {
             notify.send(&Event::Cleared {
                 id: "dns@0".into(),
                 rule: "dns".into(),
+                labels: Default::default(),
                 start: Timestamp::UNIX_EPOCH,
                 end: Timestamp::UNIX_EPOCH,
                 detected: Timestamp::UNIX_EPOCH,

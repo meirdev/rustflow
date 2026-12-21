@@ -8,7 +8,9 @@ mod config;
 mod detector;
 mod matcher;
 mod notify;
+mod stats;
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -24,6 +26,7 @@ use matcher::Matcher;
 pub use notify::AlertTarget;
 use notify::Notify;
 use rustflow_core::common_flow::CommonFlow;
+pub use stats::{RuleSnapshot, Snapshot, Stats, TargetSnapshot};
 
 /// Hits a probe collects before it hands them over, unless their second
 /// ends first.
@@ -56,6 +59,8 @@ pub struct Timing {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rule {
     pub name: String,
+    /// Names and values the rule's alerts and metrics carry.
+    pub labels: BTreeMap<String, String>,
     pub threshold: Threshold,
     pub timing: Timing,
 }
@@ -143,6 +148,7 @@ impl Published {
 /// The detection thread, counting what the probes match.
 pub struct Detection {
     published: Arc<Published>,
+    stats: Stats,
     tx: SyncSender<Message>,
     thread: JoinHandle<()>,
 }
@@ -154,6 +160,10 @@ impl Detection {
 
     fn start(rules: Rules, notify: Notify) -> Result<Self> {
         let detector = Detector::new(rules.rules);
+        let stats = Stats {
+            detector: detector.counters(),
+            targets: notify.counters().into(),
+        };
         let published = Arc::new(Published {
             version: AtomicU64::new(0),
             current: Mutex::new((0, Arc::new(rules.matcher))),
@@ -167,9 +177,15 @@ impl Detection {
             .context("Failed to start the detection thread")?;
         Ok(Self {
             published,
+            stats,
             tx,
             thread,
         })
+    }
+
+    /// What detection is doing, to export as metrics.
+    pub fn stats(&self) -> Stats {
+        self.stats.clone()
     }
 
     /// A probe for one ingest thread.
@@ -350,10 +366,14 @@ mod tests {
 defaults: { window: 1s, raise: 1s, clear: 3s }
 rules:
   - name: dns
+    labels: { customer: acme }
     match: { dst_addr: 192.0.2.53 }
     threshold: { pps: 1000 }
   - name: web
     match: { dst_addr: 192.0.2.80 }
+    threshold: { pps: 1000 }
+  - name: idle
+    match: { dst_addr: 192.0.2.99 }
     threshold: { pps: 1000 }
 ";
 
@@ -487,6 +507,36 @@ rules:
                 cleared("dns", 3 - hour, 1000),
             ]
         );
+    }
+
+    #[test]
+    fn stats_show_the_rules_with_traffic() {
+        let detection = Detection::start(Rules::parse(RULES).unwrap(), Notify::to(|_| {})).unwrap();
+        let stats = detection.stats();
+        let mut probe = detection.probe();
+        for tenth in 0..30 {
+            let flows = [flow("192.0.2.53", 100), flow("192.0.2.80", 10)];
+            probe.observe(at(tenth * 100), &flows).unwrap();
+        }
+        drop(probe);
+        detection.finish().unwrap();
+
+        let snapshot = stats.snapshot();
+        assert_eq!((snapshot.rules, snapshot.reloads), (3, 0));
+        assert_eq!((snapshot.matches, snapshot.late), (60, 0));
+        assert_eq!(snapshot.clock, Some(T0 + 2));
+        assert_eq!(snapshot.targets[0].name, "test");
+        // `idle` has no traffic, and is left out.
+        let [dns, web] = &snapshot.active[..] else {
+            panic!("{:?}", snapshot.active);
+        };
+        assert_eq!((dns.rule.name.as_str(), dns.rates.pps), ("dns", 1000));
+        assert!(dns.alert);
+        assert_eq!(dns.raised, 1);
+        // Under its threshold: rates, and no alert.
+        assert_eq!((web.rule.name.as_str(), web.rates.pps), ("web", 100));
+        assert!(!web.alert);
+        assert_eq!(web.raised, 0);
     }
 
     #[test]
