@@ -19,7 +19,7 @@ const DEFAULT_TIMING: Timing = Timing {
 };
 
 /// An hour, far past any useful window, keeps a rule's history small.
-const MAX_SECONDS: u32 = 3600;
+pub(crate) const MAX_SECONDS: u32 = 3600;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

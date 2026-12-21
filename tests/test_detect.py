@@ -1,10 +1,11 @@
 """`collect --detect`: alerts when the traffic matching a rule crosses its
 threshold, replayed from a capture so the timing is exact.
 
-One IPFIX datagram a second carries a second of traffic; seconds 30 to 59
-add a flood to 192.0.2.53, UDP port 53.
+A second of traffic comes in several IPFIX datagrams spread over it;
+seconds 30 to 59 add a flood to 192.0.2.53, UDP port 53.
 """
 
+import itertools
 import json
 import queue
 import signal
@@ -23,6 +24,8 @@ T0 = 1_800_000_000
 SECONDS = 120
 FLOOD = range(30, 60)
 FLOOD_PPS = 100_000
+# Datagrams a second: a rate is right only if all of them are counted.
+PARTS = 4
 
 TEMPLATE = 256
 # destinationIPv4Address, protocolIdentifier, destinationTransportPort,
@@ -63,12 +66,12 @@ def record(dst: str, proto: int, port: int, packets: int, second: int) -> bytes:
     )
 
 
-def datagram(second: int, template: bool = False) -> bytes:
-    records = record("192.0.2.9", 6, 443, 50, second)
+def datagram(second: int, part: int = 0, template: bool = False) -> bytes:
+    records = record("192.0.2.9", 6, 443, 50, second) if part == 0 else b""
     if second in FLOOD:
-        records += record("192.0.2.53", 17, 53, FLOOD_PPS, second)
-    sets = a_set(TEMPLATE, records)
-    if second == 0 or template:
+        records += record("192.0.2.53", 17, 53, FLOOD_PPS // PARTS, second)
+    sets = a_set(TEMPLATE, records) if records else b""
+    if (second, part) == (0, 0) or template:
         template = struct.pack("!HH", TEMPLATE, len(SPECS))
         template += b"".join(struct.pack("!HH", *spec) for spec in SPECS)
         sets = a_set(2, template) + sets
@@ -78,13 +81,14 @@ def datagram(second: int, template: bool = False) -> bytes:
 
 def write_pcap(path: Path) -> None:
     out = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
-    for second in range(SECONDS):
-        payload = datagram(second)
+    for second, part in itertools.product(range(SECONDS), range(PARTS)):
+        payload = datagram(second, part)
         udp = struct.pack("!HHHH", 40000, 2055, 8 + len(payload), 0) + payload
         addresses = socket.inet_aton("198.51.100.7") + socket.inet_aton("198.51.100.9")
         ip = struct.pack("!BBHHHBBH", 0x45, 0, 20 + len(udp), 0, 0, 64, 17, 0)
         frame = bytes(12) + b"\x08\x00" + ip + addresses + udp
-        out += struct.pack("<IIII", T0 + second, 0, len(frame), len(frame))
+        micros = part * 1_000_000 // PARTS
+        out += struct.pack("<IIII", T0 + second, micros, len(frame), len(frame))
         out += frame
     path.write_bytes(out)
 
@@ -104,7 +108,7 @@ EXPECTED = [
         "rule": "acme-dns-udp",
         "start": at(26),
         "detected": at(32),
-        "rates": {"bps": 48_000_000, "pps": 60_000, "fps": 0},
+        "rates": {"bps": 48_000_000, "pps": 60_000, "fps": 2},
         "exceeded": ["pps"],
     },
     {
@@ -114,7 +118,7 @@ EXPECTED = [
         "start": at(26),
         "end": at(63),
         "detected": at(73),
-        "peak": {"bps": 80_000_000, "pps": 100_000, "fps": 1},
+        "peak": {"bps": 80_000_000, "pps": 100_000, "fps": 4},
     },
 ]
 
@@ -158,6 +162,12 @@ def test_alerts_to_a_command(rustflow_bin, capture, rules, tmp_path):
     assert result.stdout == ""
     assert result.stderr.count("handled") == len(EXPECTED)
     assert [json.loads(line) for line in received.read_text().splitlines()] == EXPECTED
+
+
+def test_an_alert_command_that_cannot_run_stops_the_start(rustflow_bin, capture, rules):
+    result = run(rustflow_bin, capture, "--detect", rules, "--alert", "exec:///no/such/program")
+    assert result.returncode != 0
+    assert "/no/such/program was not found, or is not executable" in result.stderr
 
 
 def test_a_bad_rule_is_named(rustflow_bin, capture, tmp_path):

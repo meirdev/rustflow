@@ -28,7 +28,7 @@ use rustflow_core::information_element::Registry;
 use rustflow_core::reader::{
     NetflowProcessor, PcapSource, Processor, ReadError, Recv, SflowProcessor, Source, UdpSource,
 };
-use rustflow_detect::{Detection, Probe, Reloader, Rules};
+use rustflow_detect::{Detection, DetectionGone, Probe, Reloader, Rules};
 use schema::Schema;
 use serde::Serialize;
 use sink::OutputFormat;
@@ -102,10 +102,25 @@ fn ingest(
             shutdown,
         ),
     };
-    // Without an encoder nothing more can be written; stop the other
-    // sources too.
-    if let Err(EncoderGone) = result {
+    // Without the encoder nothing more is written, and without detection
+    // no alert is raised; stop the other sources too.
+    if let Err(Downstream) = result {
         shutdown.request();
+    }
+}
+
+/// A thread the ingest threads feed is gone.
+struct Downstream;
+
+impl From<EncoderGone> for Downstream {
+    fn from(_: EncoderGone) -> Self {
+        Self
+    }
+}
+
+impl From<DetectionGone> for Downstream {
+    fn from(_: DetectionGone) -> Self {
+        Self
     }
 }
 
@@ -117,7 +132,7 @@ fn collect<P: Processor>(
     mut output: Producer,
     mut probe: Option<Probe>,
     shutdown: &Shutdown,
-) -> Result<(), EncoderGone>
+) -> Result<(), Downstream>
 where
     P::Packet: Serialize,
 {
@@ -128,7 +143,7 @@ where
             Ok(Recv::Datagram(datagram)) => datagram,
             Ok(Recv::Timeout) => {
                 if let Some(probe) = &mut probe {
-                    probe.idle(Timestamp::now());
+                    probe.idle(Timestamp::now())?;
                 }
                 output.flush()?;
                 continue;
@@ -158,15 +173,20 @@ where
                 }
                 Err(error) => Err(error),
             },
-            OutputFormat::Common => output.push(|flows| {
-                let start = flows.len();
-                let processed =
-                    processor.process(from, payload, datagram.received, datagram.now, flows);
-                if let Some(probe) = &mut probe {
-                    probe.observe(&flows[start..]);
-                }
+            OutputFormat::Common => {
+                let mut observed = Ok(());
+                let processed = output.push(|flows| {
+                    let start = flows.len();
+                    let processed =
+                        processor.process(from, payload, datagram.received, datagram.now, flows);
+                    if let Some(probe) = &mut probe {
+                        observed = probe.observe(datagram.received, &flows[start..]);
+                    }
+                    processed
+                })?;
+                observed?;
                 processed
-            })?,
+            }
         };
 
         match processed {

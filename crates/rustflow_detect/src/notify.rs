@@ -1,6 +1,8 @@
 use std::io::{self, Write};
 use std::process::{Command, Stdio};
 use std::str::FromStr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -10,11 +12,12 @@ use log::error;
 
 use crate::Event;
 
-/// Alerts waiting for a command before new ones are dropped.
+/// Alerts waiting for a target before new ones are dropped.
 const QUEUE: usize = 1024;
 
 /// How long a command may run before it is killed, so that one stuck
-/// command cannot hold up the alerts after it.
+/// command cannot hold up the alerts after it; and how long alerts still
+/// waiting are given once detection stops.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How often a running command is checked for completion.
@@ -49,79 +52,150 @@ impl FromStr for AlertTarget {
 }
 
 pub(crate) struct Notify {
-    stdout: bool,
-    commands: Vec<Exec>,
+    targets: Vec<Target>,
 }
 
 impl Notify {
     pub fn new(targets: &[AlertTarget]) -> Result<Self> {
-        let mut stdout = false;
-        let mut commands = Vec::new();
-        for target in targets {
-            match target {
-                AlertTarget::Stdout => stdout = true,
-                AlertTarget::Exec(words) => commands.push(Exec::spawn(words.clone())?),
-            }
+        let targets = targets
+            .iter()
+            .map(|target| match target {
+                AlertTarget::Stdout => Target::spawn("alert-stdout", "stdout".into(), write),
+                AlertTarget::Exec(words) => {
+                    ensure!(
+                        is_runnable(&words[0]),
+                        "Alert command {} was not found, or is not executable",
+                        words[0]
+                    );
+                    let words = words.clone();
+                    Target::spawn("alert-exec", words[0].clone(), move |alert| {
+                        run(&words, alert);
+                    })
+                }
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self { targets })
+    }
+
+    /// Alerts handed to `deliver` as they would be written to stdout.
+    #[cfg(test)]
+    pub fn to(deliver: impl FnMut(&str) + Send + 'static) -> Self {
+        let target = Target::spawn("alert-test", "test".into(), deliver).unwrap();
+        Self {
+            targets: vec![target],
         }
-        Ok(Self { stdout, commands })
     }
 
     pub fn send(&self, event: &Event) {
         let json = serde_json::to_string(event).expect("an event serializes");
-        if self.stdout {
-            let mut out = io::stdout().lock();
-            if let Err(e) = writeln!(out, "{json}").and_then(|()| out.flush()) {
-                error!("Failed to write an alert to stdout: {e}");
-            }
-        }
-        for command in &self.commands {
-            command.send(json.clone());
+        for target in &self.targets {
+            target.send(json.clone());
         }
     }
 
-    /// Waits for the commands to run for every alert queued.
+    /// Waits for the alerts queued to be delivered, for `TIMEOUT` at most.
     pub fn finish(self) {
-        for command in self.commands {
-            drop(command.tx);
-            let _ = command.thread.join();
+        self.finish_within(TIMEOUT);
+    }
+
+    fn finish_within(self, limit: Duration) {
+        let deadline = Instant::now() + limit;
+        let waiting: Vec<_> = self
+            .targets
+            .into_iter()
+            .map(|target| (target.name, target.pending, target.thread))
+            .collect();
+        for (name, pending, thread) in waiting {
+            while !thread.is_finished() && Instant::now() < deadline {
+                thread::sleep(POLL);
+            }
+            if !thread.is_finished() {
+                error!(
+                    "Gave up on {} alerts to {name}, undelivered {limit:?} after detection stopped",
+                    pending.load(Ordering::Relaxed)
+                );
+            }
         }
     }
 }
 
-/// Runs a command for each alert, one at a time and in order, from a
-/// thread of its own, so a slow command never holds up detection.
-struct Exec {
-    program: String,
+/// Delivers alerts one at a time and in order, from a thread of its own,
+/// so a slow command or a reader that stopped never holds up detection.
+struct Target {
+    name: String,
     tx: SyncSender<String>,
+    /// Alerts sent and not delivered yet.
+    pending: Arc<AtomicUsize>,
     thread: JoinHandle<()>,
 }
 
-impl Exec {
-    fn spawn(words: Vec<String>) -> Result<Self> {
-        let program = words[0].clone();
+impl Target {
+    fn spawn(
+        thread: &str,
+        name: String,
+        mut deliver: impl FnMut(&str) + Send + 'static,
+    ) -> Result<Self> {
         let (tx, rx) = mpsc::sync_channel::<String>(QUEUE);
+        let pending = Arc::new(AtomicUsize::new(0));
+        let delivered = Arc::clone(&pending);
         let thread = thread::Builder::new()
-            .name("alert-exec".into())
+            .name(thread.into())
             .spawn(move || {
                 for alert in rx {
-                    run(&words, &alert);
+                    deliver(&alert);
+                    delivered.fetch_sub(1, Ordering::Relaxed);
                 }
             })
-            .context("Failed to start the alert command thread")?;
+            .context("Failed to start an alert thread")?;
         Ok(Self {
-            program,
+            name,
             tx,
+            pending,
             thread,
         })
     }
 
     fn send(&self, alert: String) {
+        self.pending.fetch_add(1, Ordering::Relaxed);
         if let Err(TrySendError::Full(_)) = self.tx.try_send(alert) {
+            self.pending.fetch_sub(1, Ordering::Relaxed);
             error!(
-                "Alert command {} is behind; an alert was dropped",
-                self.program
+                "Alerts to {} are not keeping up; one was dropped",
+                self.name
             );
         }
+    }
+}
+
+/// Whether `program` is there to run, found the way running it finds it:
+/// as a path when it has a slash, in `PATH` otherwise.
+#[cfg(unix)]
+fn is_runnable(program: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    let is_executable = |path: &Path| {
+        path.metadata()
+            .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
+    };
+    if program.contains('/') {
+        return is_executable(Path::new(program));
+    }
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|dir| is_executable(&dir.join(program)))
+    })
+}
+
+/// Not checked: what runs depends on more than the file being there.
+#[cfg(not(unix))]
+fn is_runnable(_program: &str) -> bool {
+    true
+}
+
+fn write(alert: &str) {
+    let mut out = io::stdout().lock();
+    if let Err(e) = writeln!(out, "{alert}").and_then(|()| out.flush()) {
+        error!("Failed to write an alert to stdout: {e}");
     }
 }
 
@@ -171,6 +245,8 @@ fn run(words: &[String], alert: &str) {
 
 #[cfg(test)]
 mod tests {
+    use jiff::Timestamp;
+
     use super::*;
 
     #[test]
@@ -191,5 +267,42 @@ mod tests {
         );
         assert!("exec://  ".parse::<AlertTarget>().is_err());
         assert!("/usr/local/bin/notify".parse::<AlertTarget>().is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_must_be_there_to_run() {
+        assert!(is_runnable("sh"));
+        assert!(is_runnable("/bin/sh"));
+        assert!(!is_runnable("/no/such/program"));
+        assert!(!is_runnable("no-such-program"));
+        // There, and not executable.
+        assert!(!is_runnable("/etc/passwd"));
+
+        let missing = AlertTarget::Exec(vec!["/no/such/program".into()]);
+        let error = Notify::new(&[missing]).err().unwrap();
+        assert!(error.to_string().contains("/no/such/program"), "{error}");
+    }
+
+    #[test]
+    fn finish_gives_up_on_a_target_that_is_stuck() {
+        let (hold, stuck) = mpsc::channel::<()>();
+        let notify = Notify::to(move |_| {
+            let _ = stuck.recv();
+        });
+        for _ in 0..3 {
+            notify.send(&Event::Cleared {
+                id: "dns@0".into(),
+                rule: "dns".into(),
+                start: Timestamp::UNIX_EPOCH,
+                end: Timestamp::UNIX_EPOCH,
+                detected: Timestamp::UNIX_EPOCH,
+                peak: crate::Rates::default(),
+            });
+        }
+        let started = Instant::now();
+        notify.finish_within(Duration::from_millis(100));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        drop(hold);
     }
 }

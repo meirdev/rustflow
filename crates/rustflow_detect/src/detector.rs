@@ -5,7 +5,16 @@ use jiff::Timestamp;
 use log::{Level, debug, info, log_enabled, warn};
 use serde::Serialize;
 
+use crate::config::MAX_SECONDS;
 use crate::{Rule, Threshold};
+
+/// Seconds an input's clock may be behind the latest before the others
+/// stop waiting for it, and may go back before it counts as set back.
+pub(crate) const MAX_LAG: i64 = 2;
+
+/// The most a second counts of each of bytes, packets and records, so that
+/// no sum of a rule's seconds overflows whatever the exporters report.
+const SECOND_MAX: u64 = u64::MAX / (MAX_SECONDS as u64 + MAX_LAG as u64);
 
 /// One flow record's traffic for a rule.
 #[derive(Clone, Copy, Debug)]
@@ -23,6 +32,17 @@ struct Bucket {
     bytes: u64,
     packets: u64,
     records: u64,
+}
+
+impl Bucket {
+    /// As much of `more` as a second that holds `self` still counts.
+    fn room_for(self, more: Self) -> Self {
+        Self {
+            bytes: more.bytes.min(SECOND_MAX - self.bytes),
+            packets: more.packets.min(SECOND_MAX - self.packets),
+            records: more.records.min(SECOND_MAX - self.records),
+        }
+    }
 }
 
 impl AddAssign for Bucket {
@@ -139,19 +159,21 @@ enum State {
 
 /// A rule's traffic over its last `window` seconds, and its alert.
 struct Track {
-    /// What arrived in each second of the window.
+    /// What arrived in each second of the window, and of the `MAX_LAG`
+    /// seconds after `current`, where the inputs ahead of it are.
     buckets: Box<[Bucket]>,
-    /// The sum of `buckets`.
+    /// The sum of the window that ends with `current`.
     window: Bucket,
-    /// The second arrivals are counted in now.
+    /// The second to end next: every input has passed the ones before.
     current: i64,
     state: State,
 }
 
 impl Track {
     fn new(window: u32, now: i64) -> Self {
+        let seconds = window as usize + MAX_LAG as usize;
         Self {
-            buckets: vec![Bucket::default(); window as usize].into_boxed_slice(),
+            buckets: vec![Bucket::default(); seconds].into_boxed_slice(),
             window: Bucket::default(),
             current: now,
             state: State::Idle {
@@ -161,32 +183,43 @@ impl Track {
         }
     }
 
+    /// The window's length, in seconds.
+    fn span(&self) -> i64 {
+        self.buckets.len() as i64 - MAX_LAG
+    }
+
+    fn index(&self, second: i64) -> usize {
+        second.rem_euclid(self.buckets.len() as i64) as usize
+    }
+
     fn bucket(&mut self, second: i64) -> &mut Bucket {
-        let len = self.buckets.len() as i64;
-        &mut self.buckets[second.rem_euclid(len) as usize]
+        &mut self.buckets[self.index(second)]
     }
 
     /// Counts a record in the second it arrived; false when that second
     /// has left the window.
     fn add(&mut self, second: i64, traffic: Bucket) -> bool {
-        let second = second.min(self.current);
-        if second <= self.current - self.buckets.len() as i64 {
+        let second = second.min(self.current + MAX_LAG);
+        if second <= self.current - self.span() {
             return false;
         }
+        let traffic = self.bucket(second).room_for(traffic);
         *self.bucket(second) += traffic;
-        self.window += traffic;
+        if second <= self.current {
+            self.window += traffic;
+        }
         true
     }
 
     /// The same track with a window of `window` seconds, keeping the
     /// seconds both windows hold.
     fn resized(mut self: Box<Self>, window: u32) -> Box<Self> {
-        if self.buckets.len() == window as usize {
+        if self.span() == i64::from(window) {
             return self;
         }
         let mut resized = Box::new(Self::new(window, self.current));
-        let kept = self.buckets.len().min(window as usize) as i64;
-        for second in self.current - kept + 1..=self.current {
+        let kept = self.span().min(i64::from(window));
+        for second in self.current - kept + 1..=self.current + MAX_LAG {
             let traffic = *self.bucket(second);
             resized.add(second, traffic);
         }
@@ -195,7 +228,28 @@ impl Track {
     }
 
     fn is_quiet(&self) -> bool {
-        self.window == Bucket::default() && matches!(self.state, State::Idle { run: 0, .. })
+        let waiting = |ahead| self.buckets[self.index(self.current + ahead)] != Bucket::default();
+        self.window == Bucket::default()
+            && matches!(self.state, State::Idle { run: 0, .. })
+            && !(1..=MAX_LAG).any(waiting)
+    }
+
+    /// Starts counting over at `now`, after the clock was set back. An
+    /// alert stays up, to clear by the new clock.
+    fn restart(&mut self, now: i64) {
+        self.buckets.fill(Bucket::default());
+        self.window = Bucket::default();
+        self.current = now;
+        match &mut self.state {
+            State::Idle { run, peak } => {
+                *run = 0;
+                *peak = Rates::default();
+            }
+            State::Active(alert) => {
+                alert.start = alert.start.min(now);
+                alert.last_over = now;
+            }
+        }
     }
 
     /// Ends the current second: judges the window that ends with it, then
@@ -255,8 +309,10 @@ impl Track {
         }
 
         self.current += 1;
-        let expired = std::mem::take(self.bucket(self.current));
+        let expired = std::mem::take(self.bucket(self.current - self.span()));
         self.window -= expired;
+        let arrived = *self.bucket(self.current);
+        self.window += arrived;
     }
 }
 
@@ -275,6 +331,9 @@ pub(crate) struct Detector {
     /// The rule each rule of the version before is now, if any: probes
     /// still send hits matched by it until they see the new one.
     previous: Vec<Option<u32>>,
+    /// Each probe's clock, in Unix seconds, while it has one.
+    clocks: Vec<Option<i64>>,
+    /// The second to end next.
     now: i64,
     warned_late: bool,
 }
@@ -287,6 +346,7 @@ impl Detector {
             tracks,
             version: 0,
             previous: Vec::new(),
+            clocks: Vec::new(),
             now: i64::MIN,
             warned_late: false,
         }
@@ -345,11 +405,53 @@ impl Detector {
         self.version
     }
 
+    /// Sets `probe`'s clock, a Unix second it has handed over every hit
+    /// from before, and ends the seconds every probe has passed.
+    pub fn tick(&mut self, probe: usize, now: i64, events: &mut Vec<Event>) {
+        if self.clocks.len() <= probe {
+            self.clocks.resize(probe + 1, None);
+        }
+        self.clocks[probe] = Some(now);
+        self.settle(events);
+    }
+
+    /// Stops waiting for `probe`, which is gone.
+    pub fn leave(&mut self, probe: usize, events: &mut Vec<Event>) {
+        if let Some(clock) = self.clocks.get_mut(probe) {
+            *clock = None;
+        }
+        self.settle(events);
+    }
+
+    fn settle(&mut self, events: &mut Vec<Event>) {
+        let clocks = self.clocks.iter().flatten();
+        if let (Some(&earliest), Some(&latest)) = (clocks.clone().min(), clocks.max()) {
+            // A probe further behind is stalled, or replays a capture.
+            self.advance(earliest.max(latest - MAX_LAG), events);
+        }
+    }
+
     /// Moves the clock on to `now`, a Unix second, ending every second
     /// before it.
     pub fn advance(&mut self, now: i64, events: &mut Vec<Event>) {
         if self.now == i64::MIN {
             self.now = now;
+        }
+        if now < self.now - MAX_LAG {
+            warn!(
+                "The clock flows are received by went back {} seconds; rates are counted over from there",
+                self.now - now
+            );
+            for slot in &mut self.tracks {
+                if let Some(track) = slot {
+                    track.restart(now);
+                    if track.is_quiet() {
+                        *slot = None;
+                    }
+                }
+            }
+            self.now = now;
+            return;
         }
         if now <= self.now {
             return;
@@ -661,9 +763,33 @@ mod tests {
         assert!(detector.tracks[0].is_none());
         let a = detector.tracks[1].as_ref().unwrap();
         assert!(matches!(a.state, State::Active(_)));
-        assert_eq!(a.buckets.len(), 20);
+        assert_eq!(a.span(), 20);
         // The 10 seconds a's window held, and the hit after the reload.
         assert_eq!(a.window.packets, 11 * 20_000);
+    }
+
+    #[test]
+    fn counters_no_exporter_could_mean_do_not_overflow() {
+        let mut detector = Detector::new(vec![rule(1000.0, 10)]);
+        let mut events = Vec::new();
+        for second in 0..30 {
+            detector.advance(T0 + second, &mut events);
+            for _ in 0..2 {
+                detector.add(
+                    0,
+                    Hit {
+                        rule: 0,
+                        second: T0 + second,
+                        bytes: u64::MAX,
+                        packets: u64::MAX,
+                    },
+                );
+            }
+        }
+        // Raised with 3 full seconds in the window of 10.
+        let (_, _, rates) = raised(&events[0]).unwrap();
+        assert_eq!(rates.pps, 3 * SECOND_MAX / 10);
+        assert_eq!(rates.bps, 3 * SECOND_MAX * 8 / 10);
     }
 
     #[test]

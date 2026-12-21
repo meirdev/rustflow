@@ -117,7 +117,13 @@ their inactive timeout. Traffic in long flows, such as an amplification attack f
 set of reflectors, shows up over the first active timeout, as its reports arrive. Short
 exporter timeouts, about 10 to 15 seconds with a `window` to match, detect sooner.
 
-The clock is the time flows are received; replaying a capture uses the capture's times.
+The clock is the time datagrams are received; replaying a capture uses the capture's times.
+A second is judged once every input has passed it, so several inputs are counted together.
+An input more than 2 seconds behind the others, such as a capture replayed next to live
+traffic, is not waited for, and what it brings from before a rule's window is not counted.
+
+If the clock is set back by more than 2 seconds, a warning is logged and rates are counted
+over from the new time. Alerts stay raised, and clear by the new clock.
 
 To see what each rule counts, log at debug level for the detector. Every flow record a rule
 matches is logged, with its bytes and packets after sampling and the rule's rates over its
@@ -161,6 +167,8 @@ chat webhook:
 curl -fsS -m 10 -H 'Content-Type: application/json' --data-binary @- "$ALERT_URL"
 ```
 
+- The program must be there when `collect` starts: one that is missing or not executable
+  is an error then, not at the first alert.
 - Its standard output and standard error go to `collect`'s standard error, never among the
   flows.
 - A command that exits unsuccessfully is logged; it is not retried.
@@ -168,6 +176,12 @@ curl -fsS -m 10 -H 'Content-Type: application/json' --data-binary @- "$ALERT_URL
   up.
 - Alerts wait for the command in a queue of 1,024; when it is full, new ones are dropped and
   an error is logged.
+
+Alerts to `stdout` wait in a queue of the same size, so a reader that stops reading loses
+alerts rather than stopping `collect`.
+
+When `collect` stops, alerts still waiting are given 30 seconds; after that it logs how many
+were not delivered, and exits.
 
 ## Reloading the rules
 

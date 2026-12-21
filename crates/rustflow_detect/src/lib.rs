@@ -11,13 +11,13 @@ mod notify;
 
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use anyhow::{Context, Result};
-use detector::{Detector, Hit};
+use detector::{Detector, Hit, MAX_LAG};
 pub use detector::{Event, Rates};
 use jiff::Timestamp;
 use matcher::Matcher;
@@ -25,8 +25,8 @@ pub use notify::AlertTarget;
 use notify::Notify;
 use rustflow_core::common_flow::CommonFlow;
 
-/// Hits a probe collects before it hands them over, unless a new second
-/// starts first.
+/// Hits a probe collects before it hands them over, unless their second
+/// ends first.
 const BATCH_HITS: usize = 4096;
 
 /// Batches waiting for the detection thread before probes block.
@@ -97,9 +97,16 @@ impl Rules {
     }
 }
 
-/// A batch of hits, the time of the data they came with, and the version
-/// of the rules they were matched against.
+/// The detection thread is gone, having panicked: no alert can be raised
+/// or cleared any more. [`Detection::finish`] reports it.
+#[derive(Debug)]
+pub struct DetectionGone;
+
+/// A probe's hits, the version of the rules they were matched against,
+/// and the probe's clock once they are counted.
 struct Batch {
+    probe: usize,
+    /// A Unix second: no hit from before it is still to come.
     now: i64,
     version: u64,
     hits: Vec<Hit>,
@@ -107,11 +114,9 @@ struct Batch {
 
 enum Message {
     Batch(Batch),
+    /// A probe is gone.
+    Left(usize),
     Reload(Rules),
-}
-
-fn second(nanos: i64) -> i64 {
-    nanos.div_euclid(1_000_000_000)
 }
 
 /// The matcher the probes use, published by the detection thread once it
@@ -120,6 +125,7 @@ struct Published {
     /// The version in `current`, for probes to check without locking.
     version: AtomicU64,
     current: Mutex<(u64, Arc<Matcher>)>,
+    probes: AtomicUsize,
 }
 
 impl Published {
@@ -143,11 +149,15 @@ pub struct Detection {
 
 impl Detection {
     pub fn spawn(rules: Rules, targets: &[AlertTarget]) -> Result<Self> {
-        let notify = Notify::new(targets)?;
+        Self::start(rules, Notify::new(targets)?)
+    }
+
+    fn start(rules: Rules, notify: Notify) -> Result<Self> {
         let detector = Detector::new(rules.rules);
         let published = Arc::new(Published {
             version: AtomicU64::new(0),
             current: Mutex::new((0, Arc::new(rules.matcher))),
+            probes: AtomicUsize::new(0),
         });
         let (tx, rx) = mpsc::sync_channel(QUEUE_BATCHES);
         let thread_published = Arc::clone(&published);
@@ -166,13 +176,13 @@ impl Detection {
     pub fn probe(&self) -> Probe {
         let (version, matcher) = self.published.current();
         Probe {
+            id: self.published.probes.fetch_add(1, Ordering::Relaxed),
             published: Arc::clone(&self.published),
             version,
             matcher,
             tx: self.tx.clone(),
             hits: Vec::new(),
             now: i64::MIN,
-            sent: i64::MIN,
         }
     }
 
@@ -199,8 +209,8 @@ pub struct Reloader(SyncSender<Message>);
 
 impl Reloader {
     pub fn reload(&self, rules: Rules) {
-        // Gone only if the detection thread panicked, which `finish`
-        // reports.
+        // Gone only if the detection thread panicked, which the probes
+        // report.
         let _ = self.0.send(Message::Reload(rules));
     }
 }
@@ -210,11 +220,13 @@ fn run(mut detector: Detector, notify: Notify, published: &Published, rx: Receiv
     for message in rx {
         match message {
             Message::Batch(batch) => {
-                detector.advance(second(batch.now), &mut events);
+                // A second ends only after the hits that arrived in it.
                 for hit in batch.hits {
                     detector.add(batch.version, hit);
                 }
+                detector.tick(batch.probe, batch.now, &mut events);
             }
+            Message::Left(probe) => detector.leave(probe, &mut events),
             Message::Reload(rules) => {
                 let version = detector.reload(rules.rules, &mut events);
                 published.publish(version, rules.matcher);
@@ -230,103 +242,272 @@ fn run(mut detector: Detector, notify: Notify, published: &Published, rx: Receiv
 /// Matches flows against the rules in an ingest thread and sends what they
 /// hit to the detection thread.
 pub struct Probe {
+    id: usize,
     published: Arc<Published>,
     /// The version of `matcher`.
     version: u64,
     matcher: Arc<Matcher>,
     tx: SyncSender<Message>,
+    /// The hits of the second `now`, not handed over yet.
     hits: Vec<Hit>,
-    /// The latest receive time seen, in nanoseconds: the detection clock.
+    /// The probe's clock, a Unix second: when its latest datagram arrived.
     now: i64,
-    /// The second of the last batch sent.
-    sent: i64,
 }
 
 impl Probe {
-    pub fn observe(&mut self, flows: &[CommonFlow]) {
+    /// Counts the flows of a datagram received at `received`. A datagram
+    /// without flows still moves the clock, so alerts can clear.
+    pub fn observe(
+        &mut self,
+        received: Timestamp,
+        flows: &[CommonFlow],
+    ) -> Result<(), DetectionGone> {
         if self.published.version.load(Ordering::Acquire) != self.version {
             // Hits go out with the version they were matched by.
-            self.send();
+            self.send(self.now)?;
             (self.version, self.matcher) = self.published.current();
         }
+        self.tick(received)?;
+        let second = self.now;
         for flow in flows {
-            self.now = self.now.max(flow.time_received_ns);
             let hits = &mut self.hits;
             let mut traffic = None;
             self.matcher.for_each_match(flow, |rule| {
-                let traffic = *traffic.get_or_insert_with(|| traffic_of(flow));
-                hits.push(Hit { rule, ..traffic });
+                let (bytes, packets) = *traffic.get_or_insert_with(|| traffic_of(flow));
+                hits.push(Hit {
+                    rule,
+                    second,
+                    bytes,
+                    packets,
+                });
             });
         }
-        if self.hits.len() >= BATCH_HITS || second(self.now) > self.sent {
-            self.send();
+        if self.hits.len() >= BATCH_HITS {
+            self.send(self.now)?;
         }
+        Ok(())
     }
 
-    /// Moves the clock on while no flows arrive, so alerts can clear.
-    pub fn idle(&mut self, now: Timestamp) {
-        let now = i64::try_from(now.as_nanosecond()).unwrap_or(i64::MAX);
-        self.now = self.now.max(now);
-        if second(self.now) > self.sent {
-            self.send();
-        }
+    /// Moves the clock on while no datagrams arrive.
+    pub fn idle(&mut self, now: Timestamp) -> Result<(), DetectionGone> {
+        self.tick(now)
     }
 
-    fn send(&mut self) {
-        if self.now == i64::MIN {
-            return;
+    fn tick(&mut self, now: Timestamp) -> Result<(), DetectionGone> {
+        let now = now.as_second();
+        // A clock a little behind holds still; further back, it was set
+        // back, and detection follows it.
+        if now > self.now || now.saturating_add(MAX_LAG) < self.now {
+            self.send(now)?;
         }
-        self.sent = second(self.now);
-        let hits = std::mem::take(&mut self.hits);
-        // Gone only if the detection thread panicked, which `finish`
-        // reports.
-        let _ = self.tx.send(Message::Batch(Batch {
-            now: self.now,
+        Ok(())
+    }
+
+    /// Hands over the hits so far, and moves the clock to `now`.
+    fn send(&mut self, now: i64) -> Result<(), DetectionGone> {
+        if self.hits.is_empty() && now == self.now {
+            return Ok(());
+        }
+        self.now = now;
+        let batch = Batch {
+            probe: self.id,
+            now,
             version: self.version,
-            hits,
-        }));
+            hits: std::mem::take(&mut self.hits),
+        };
+        self.tx
+            .send(Message::Batch(batch))
+            .map_err(|_| DetectionGone)
     }
 }
 
 impl Drop for Probe {
     fn drop(&mut self) {
-        self.send();
+        let _ = self.send(self.now);
+        let _ = self.tx.send(Message::Left(self.id));
     }
 }
 
-/// A flow's traffic, for any rule. It counts when it arrived: the flow's
-/// own times depend on the exporter's clock, and its start may be the
-/// flow's first packet long before the traffic its counters hold.
-fn traffic_of(flow: &CommonFlow) -> Hit {
+/// A flow's bytes and packets, scaled by its sampling rate.
+fn traffic_of(flow: &CommonFlow) -> (u64, u64) {
     let scale = u64::from(flow.sampling_rate.filter(|&rate| rate > 0).unwrap_or(1));
-    Hit {
-        rule: 0,
-        second: second(flow.time_received_ns),
-        bytes: flow.bytes.unwrap_or(0).saturating_mul(scale),
-        packets: flow.packets.unwrap_or(0).saturating_mul(scale),
-    }
+    (
+        flow.bytes.unwrap_or(0).saturating_mul(scale),
+        flow.packets.unwrap_or(0).saturating_mul(scale),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use rustflow_core::common_flow::FlowType;
+    use serde_json::Value;
 
     use super::*;
 
+    const T0: i64 = 1_800_000_000;
+
+    const RULES: &str = "
+defaults: { window: 1s, raise: 1s, clear: 3s }
+rules:
+  - name: dns
+    match: { dst_addr: 192.0.2.53 }
+    threshold: { pps: 1000 }
+  - name: web
+    match: { dst_addr: 192.0.2.80 }
+    threshold: { pps: 1000 }
+";
+
+    fn flow(dst: &str, packets: u64) -> CommonFlow {
+        let mut flow = CommonFlow::new(FlowType::Ipfix, 0, [198, 51, 100, 1].into(), 0);
+        flow.dst_addr = Some(dst.parse().unwrap());
+        flow.packets = Some(packets);
+        flow
+    }
+
+    /// A time `millis` after T0.
+    fn at(millis: i64) -> Timestamp {
+        Timestamp::from_millisecond(T0 * 1000 + millis).unwrap()
+    }
+
+    fn second(second: i64) -> String {
+        at(second * 1000).to_string()
+    }
+
+    /// The alerts of what `feed` gives the probes of a detection, as
+    /// (event, rule, time detected, pps).
+    fn alerts(feed: impl FnOnce(&Detection)) -> Vec<(String, String, String, u64)> {
+        let (tx, rx) = mpsc::channel();
+        let notify = Notify::to(move |alert| tx.send(alert.to_string()).unwrap());
+        let detection = Detection::start(Rules::parse(RULES).unwrap(), notify).unwrap();
+        feed(&detection);
+        detection.finish().unwrap();
+        rx.iter()
+            .map(|alert| {
+                let alert: Value = serde_json::from_str(&alert).unwrap();
+                let text = |field: &str| alert[field].as_str().unwrap().to_string();
+                let rates = alert.get("rates").unwrap_or(&alert["peak"]);
+                (
+                    text("event"),
+                    text("rule"),
+                    text("detected"),
+                    rates["pps"].as_u64().unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    fn raised(rule: &str, detected: i64, pps: u64) -> (String, String, String, u64) {
+        ("raised".into(), rule.into(), second(detected), pps)
+    }
+
+    fn cleared(rule: &str, detected: i64, pps: u64) -> (String, String, String, u64) {
+        ("cleared".into(), rule.into(), second(detected), pps)
+    }
+
     #[test]
-    fn traffic_counts_when_it_arrives_scaled_by_sampling() {
-        let second = 1_000_000_000;
-        let mut flow = CommonFlow::new(FlowType::Ipfix, 100 * second, [192, 0, 2, 1].into(), 0);
+    fn a_second_is_judged_with_all_that_arrived_in_it() {
+        let events = alerts(|detection| {
+            let mut probe = detection.probe();
+            for tenth in 0..30 {
+                probe
+                    .observe(at(tenth * 100), &[flow("192.0.2.53", 100)])
+                    .unwrap();
+            }
+        });
+        assert_eq!(events, [raised("dns", 0, 1000)]);
+    }
+
+    #[test]
+    fn a_second_waits_for_every_input() {
+        let events = alerts(|detection| {
+            let mut a = detection.probe();
+            let mut b = detection.probe();
+            for tenth in 0..30 {
+                // `a` enters each second before `b` hands over the last.
+                a.observe(at(tenth * 100), &[flow("192.0.2.53", 50)])
+                    .unwrap();
+                b.observe(at(tenth * 100 + 50), &[flow("192.0.2.53", 50)])
+                    .unwrap();
+            }
+        });
+        assert_eq!(events, [raised("dns", 0, 1000)]);
+    }
+
+    #[test]
+    fn an_input_far_behind_is_not_waited_for() {
+        let events = alerts(|detection| {
+            let mut stalled = detection.probe();
+            stalled.observe(at(0), &[]).unwrap();
+            let mut probe = detection.probe();
+            for tenth in 0..60 {
+                probe
+                    .observe(at(tenth * 100), &[flow("192.0.2.53", 100)])
+                    .unwrap();
+            }
+        });
+        assert_eq!(events, [raised("dns", 0, 1000)]);
+    }
+
+    #[test]
+    fn datagrams_without_flows_move_the_clock() {
+        let events = alerts(|detection| {
+            let mut probe = detection.probe();
+            for tenth in 0..20 {
+                probe
+                    .observe(at(tenth * 100), &[flow("192.0.2.53", 100)])
+                    .unwrap();
+            }
+            for tenth in 20..100 {
+                probe.observe(at(tenth * 100), &[]).unwrap();
+            }
+        });
+        assert_eq!(events, [raised("dns", 0, 1000), cleared("dns", 4, 1000)]);
+    }
+
+    #[test]
+    fn detection_follows_a_clock_set_back() {
+        let hour = 3600;
+        let events = alerts(|detection| {
+            let mut probe = detection.probe();
+            for tenth in 0..20 {
+                probe
+                    .observe(at(tenth * 100), &[flow("192.0.2.53", 100)])
+                    .unwrap();
+            }
+            for tenth in 0..100 {
+                let now = at(tenth * 100 - hour * 1000);
+                probe.observe(now, &[flow("192.0.2.80", 100)]).unwrap();
+            }
+        });
+        assert_eq!(
+            events,
+            [
+                raised("dns", 0, 1000),
+                raised("web", -hour, 1000),
+                cleared("dns", 3 - hour, 1000),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_probe_reports_detection_gone() {
+        let detection = Detection::start(Rules::parse(RULES).unwrap(), Notify::to(|_| {})).unwrap();
+        let mut probe = detection.probe();
+        let (tx, rx) = mpsc::sync_channel(1);
+        drop(rx);
+        probe.tx = tx;
+        assert!(probe.observe(at(0), &[]).is_err());
+        assert!(probe.idle(at(1000)).is_err());
+    }
+
+    #[test]
+    fn traffic_is_scaled_by_sampling() {
+        let mut flow = flow("192.0.2.53", 10);
         flow.bytes = Some(1000);
-        flow.packets = Some(10);
         flow.sampling_rate = Some(100);
-        flow.time_flow_start_ns = Some(20 * second);
-        flow.time_flow_end_ns = Some(130 * second);
-        let hit = traffic_of(&flow);
-        assert_eq!(hit.second, 100);
-        assert_eq!((hit.bytes, hit.packets), (100_000, 1000));
+        assert_eq!(traffic_of(&flow), (100_000, 1000));
 
         flow.sampling_rate = Some(0);
-        assert_eq!(traffic_of(&flow).packets, 10);
+        assert_eq!(traffic_of(&flow), (1000, 10));
     }
 }
