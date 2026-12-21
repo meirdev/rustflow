@@ -30,6 +30,12 @@ pub struct Snapshot {
     pub matches: u64,
     /// Those of `matches` left out, received before their rule's window.
     pub late: u64,
+    /// Those of `matches` whose record carried no sampling rate, scaled
+    /// by the one the rules file gives for its exporter.
+    pub assumed: u64,
+    /// Those whose record carried none and the rules file gives none,
+    /// counted as if unsampled.
+    pub unscaled: u64,
     pub targets: Vec<TargetSnapshot>,
     /// The rules with traffic in their window, or an alert now or before.
     pub active: Vec<RuleSnapshot>,
@@ -68,6 +74,8 @@ impl Stats {
             set_back: detector.set_back.load(Ordering::Relaxed),
             matches: detector.matches.load(Ordering::Relaxed),
             late: detector.late.load(Ordering::Relaxed),
+            assumed: detector.assumed.load(Ordering::Relaxed),
+            unscaled: detector.unscaled.load(Ordering::Relaxed),
             targets: (self.targets.iter())
                 .map(|target| TargetSnapshot {
                     name: target.name.clone(),

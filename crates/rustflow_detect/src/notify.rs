@@ -334,6 +334,7 @@ mod tests {
                 end: Timestamp::UNIX_EPOCH,
                 detected: Timestamp::UNIX_EPOCH,
                 peak: crate::Rates::default(),
+                exceeded: Vec::new(),
             });
         }
         let started = Instant::now();

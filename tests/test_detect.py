@@ -44,7 +44,7 @@ rules:
   - name: acme-dns-udp
     labels: { customer: acme, service: dns }
     match: { dst_addr: 192.0.2.53/32, proto: udp, dst_port: 53 }
-    threshold: { pps: 20k }
+    threshold: { pps: 20k, bps: 70m }
 
   - name: acme-web-total
     match: { dst_addr: 192.0.2.0/24 }
@@ -102,7 +102,8 @@ def at(second: int) -> str:
 # A 5 s window averages 20k pps from the one holding the flood's first
 # second to the one holding only its last; the alert starts with the first
 # of them, and `raised` gives the highest of the 3 windows that raised it.
-# It clears 10 s after the last.
+# Only a window full of the flood reaches 70 Mbps, which updates the alert.
+# It clears 10 s after the last window over.
 EXPECTED = [
     {
         "event": "raised",
@@ -115,6 +116,16 @@ EXPECTED = [
         "exceeded": ["pps"],
     },
     {
+        "event": "updated",
+        "id": f"acme-dns-udp@{at(26)}",
+        "rule": "acme-dns-udp",
+        "labels": {"customer": "acme", "service": "dns"},
+        "start": at(26),
+        "detected": at(34),
+        "rates": {"bps": 80_000_000, "pps": 100_000, "fps": 4},
+        "exceeded": ["bps", "pps"],
+    },
+    {
         "event": "cleared",
         "id": f"acme-dns-udp@{at(26)}",
         "rule": "acme-dns-udp",
@@ -123,6 +134,7 @@ EXPECTED = [
         "end": at(63),
         "detected": at(73),
         "peak": {"bps": 80_000_000, "pps": 100_000, "fps": 4},
+        "exceeded": ["bps", "pps"],
     },
 ]
 
@@ -166,6 +178,27 @@ def test_alerts_to_a_command(rustflow_bin, capture, rules, tmp_path):
     assert result.stdout == ""
     assert result.stderr.count("handled") == len(EXPECTED)
     assert [json.loads(line) for line in received.read_text().splitlines()] == EXPECTED
+
+
+@pytest.mark.parametrize(
+    "given",
+    ["defaults:\n  sampling: 10", "exporters:\n  - address: 198.51.100.7\n    sampling: 10\ndefaults:"],
+    ids=["for every exporter", "for the exporter"],
+)
+def test_records_without_a_sampling_rate_take_the_one_of_the_rules(
+    rustflow_bin, capture, tmp_path, given
+):
+    # The capture's records carry no rate: at 1 in 10, the rates are 10
+    # times what they hold, and over both thresholds from the start.
+    rules = tmp_path / "rules.yaml"
+    rules.write_text(RULES.replace("defaults:", given))
+    result = run(rustflow_bin, capture, "--detect", rules, "--alert", "stdout")
+    assert result.returncode == 0, result.stderr
+    events = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [(e["event"], e["exceeded"], e.get("rates", e.get("peak"))) for e in events] == [
+        ("raised", ["bps", "pps"], {"bps": 480_000_000, "pps": 600_000, "fps": 2}),
+        ("cleared", ["bps", "pps"], {"bps": 800_000_000, "pps": 1_000_000, "fps": 4}),
+    ]
 
 
 def test_an_alert_command_that_cannot_run_stops_the_start(rustflow_bin, capture, rules):
@@ -275,6 +308,10 @@ def test_rules_reload_while_collecting(rustflow_bin, tmp_path):
         assert raised["labels"] == {"customer": "acme", "service": "dns"}
         scraped = metrics()
         assert "detect_rules 2" in scraped
+        # The flood's records carry no sampling rate, and the rules give none.
+        assert "detect_matches_assumed_rate_total 0" in scraped
+        unscaled = [line for line in scraped if line.startswith("detect_matches_unscaled_total ")]
+        assert int(unscaled[0].split(" ")[1]) > 0
         # The rule's labels follow its name, in the order of their names.
         dns = 'rule="acme-dns-udp",customer="acme",service="dns"'
         assert f"detect_alert_active{{{dns}}} 1" in scraped

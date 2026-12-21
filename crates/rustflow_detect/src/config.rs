@@ -9,6 +9,7 @@ use jiff::SignedDuration;
 use serde::Deserialize;
 
 use crate::matcher::{ByteSet, Conditions, TcpFlags};
+use crate::sampling::Sampling;
 use crate::{Rule, Threshold, Timing};
 
 /// A minute's window is at least the usual active timeout, so the reports
@@ -27,6 +28,8 @@ pub(crate) const MAX_SECONDS: u32 = 3600;
 struct File {
     /// Empty when every setting under it is left out.
     defaults: Option<Defaults>,
+    #[serde(default)]
+    exporters: Vec<ExporterConfig>,
     rules: Vec<RuleConfig>,
 }
 
@@ -36,6 +39,14 @@ struct Defaults {
     window: Option<Scalar>,
     raise: Option<Scalar>,
     clear: Option<Scalar>,
+    sampling: Option<Scalar>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExporterConfig {
+    address: Values,
+    sampling: Scalar,
 }
 
 #[derive(Deserialize)]
@@ -121,6 +132,7 @@ impl Values {
 pub(crate) struct Parsed {
     pub rules: Vec<Rule>,
     pub conditions: Vec<Conditions>,
+    pub sampling: Sampling,
 }
 
 pub(crate) fn parse(text: &str) -> Result<Parsed> {
@@ -151,7 +163,30 @@ pub(crate) fn parse(text: &str) -> Result<Parsed> {
         rules.push(parsed);
         conditions.push(matching);
     }
-    Ok(Parsed { rules, conditions })
+    let default = file_defaults.sampling.as_ref().map(sampling_rate);
+    let default = default.transpose().context("defaults: sampling")?;
+    let mut exporters = Vec::new();
+    for (index, exporter) in file.exporters.iter().enumerate() {
+        let entry = || format!("exporters: entry {}", index + 1);
+        let nets = networks(&exporter.address)
+            .context("address")
+            .with_context(entry)?;
+        let rate = sampling_rate(&exporter.sampling)
+            .context("sampling")
+            .with_context(entry)?;
+        exporters.extend(nets.into_iter().map(|net| (net, rate)));
+    }
+    Ok(Parsed {
+        rules,
+        conditions,
+        sampling: Sampling::new(exporters, default),
+    })
+}
+
+fn sampling_rate(value: &Scalar) -> Result<u32> {
+    let rate = number::<u32>(value)?;
+    ensure!(rate >= 1, "a sampling rate is 1 or more");
+    Ok(rate)
 }
 
 fn parse_rule(rule: &RuleConfig, defaults: Timing) -> Result<(Rule, Conditions)> {
@@ -484,6 +519,24 @@ rules:
             let error = format!("{:#}", rule(labels).err().unwrap());
             assert!(error.contains("rule 'r': labels"), "{error}");
         }
+    }
+
+    #[test]
+    fn reads_sampling_rates_for_exporters() {
+        let rules = "rules:\n  - name: r\n    threshold: { pps: 1k }\n";
+        let parsed = parse(&format!(
+            "defaults: {{ sampling: 1000 }}\nexporters:\n  - address: [192.0.2.1, 2001:db8::/32]\n    sampling: 2000\n{rules}"
+        ))
+        .unwrap();
+        let net = |text: &str| text.parse::<IpNet>().unwrap();
+        let exporters = vec![(net("192.0.2.1/32"), 2000), (net("2001:db8::/32"), 2000)];
+        assert_eq!(parsed.sampling, Sampling::new(exporters, Some(1000)));
+        assert_eq!(parse(rules).unwrap().sampling, Sampling::default());
+
+        let error = |text: &str| format!("{:#}", parse(&format!("{text}{rules}")).err().unwrap());
+        assert!(error("defaults: { sampling: 0 }\n").contains("defaults: sampling"));
+        let entry = error("exporters:\n  - address: 192.0.2.1\n    sampling: many\n");
+        assert!(entry.contains("exporters: entry 1: sampling"), "{entry}");
     }
 
     #[test]

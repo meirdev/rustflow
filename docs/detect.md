@@ -13,10 +13,10 @@ rustflow collect -I netflow://:2055 -f common -s parquet -o /var/lib/flows -i 5m
 
 Alerts are always logged. `--alert` sends them on as well, and can be repeated:
 
-| `--alert`        | Alerts go to                                                                |
-| ---------------- | --------------------------------------------------------------------------- |
-| `stdout`         | Standard output, one JSON object per line. The flows must go elsewhere.     |
-| `exec://COMMAND` | A command run for each alert, with the alert as JSON on its standard input. |
+| `--alert`        | Alerts go to                                                                 |
+| ---------------- | ---------------------------------------------------------------------------- |
+| `stdout`         | Standard output, one JSON object per line. The flows must go elsewhere.      |
+| `exec://COMMAND` | A command run for each event of an alert, with it as JSON on standard input. |
 
 Use `-s discard` to detect without writing flows.
 
@@ -86,10 +86,38 @@ value starting with `!` has to be quoted: `tcp_flags: "!ack"`.
 
 A rate is a number with an optional decimal unit, `k`, `m`, `g` or `t`: `300k`, `1.5g`.
 Give one or more; the alert is raised when any of them is reached. Bytes and packets are
-multiplied by each flow's sampling rate.
+multiplied by each flow's [sampling rate](#sampling).
 
 A long flow is reported again at every active timeout, so `fps` counts flow records, not
 distinct flows.
+
+### Sampling
+
+A flow record's bytes and packets are multiplied by its sampling rate. A record may carry
+none: NetFlow v9 and IPFIX exporters send their rate apart from the flows, every few
+minutes, so the first records after `collect` starts have none, and some exporters never
+send it. Such a record counts as unsampled, which reads a 1-in-1,000 exporter at a
+thousandth of its traffic.
+
+Give the rate to count those records by, for every exporter or for some:
+
+```yaml
+defaults:
+  sampling: 1000
+
+exporters:
+  - address: 192.0.2.1
+    sampling: 2000
+  - address: [198.51.100.0/24, 2001:db8::/48]
+    sampling: 500
+```
+
+An exporter takes the rate of the longest prefix holding its address, and `defaults:
+sampling` when none does. A record that carries a rate always counts by its own. The rate
+is for detection only: the flows `collect` writes are not changed.
+
+With no rate to go by, `collect` warns once an exporter's records have carried none for 15
+minutes, and [`detect_matches_unscaled_total`](#metrics) counts them from the first.
 
 ## Timing
 
@@ -140,22 +168,26 @@ RUST_LOG=info,rustflow_detect=debug rustflow collect ...
 
 ## Alerts
 
-An alert is raised and later cleared; both events carry its `id`.
+An alert is raised and later cleared; every event of an alert carries its `id`. In between,
+it is updated when it reaches a threshold of its rule that it had not reached before: here,
+a rule with `threshold: { pps: 20k, bps: 70m }` is raised by its packets, and reaches its
+bits two seconds later. A rule has one alert at a time, so an update is not a second alert.
 
 ```json
-{"event":"raised","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","labels":{"customer":"acme","service":"dns"},"start":"2027-01-15T08:00:26Z","detected":"2027-01-15T08:00:32Z","rates":{"bps":48000000,"pps":60000,"fps":0},"exceeded":["pps"]}
-{"event":"cleared","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","labels":{"customer":"acme","service":"dns"},"start":"2027-01-15T08:00:26Z","end":"2027-01-15T08:01:03Z","detected":"2027-01-15T08:01:13Z","peak":{"bps":80000000,"pps":100000,"fps":1}}
+{"event":"raised","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","labels":{"customer":"acme","service":"dns"},"start":"2027-01-15T08:00:26Z","detected":"2027-01-15T08:00:32Z","rates":{"bps":48000000,"pps":60000,"fps":2},"exceeded":["pps"]}
+{"event":"updated","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","labels":{"customer":"acme","service":"dns"},"start":"2027-01-15T08:00:26Z","detected":"2027-01-15T08:00:34Z","rates":{"bps":80000000,"pps":100000,"fps":4},"exceeded":["bps","pps"]}
+{"event":"cleared","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","labels":{"customer":"acme","service":"dns"},"start":"2027-01-15T08:00:26Z","end":"2027-01-15T08:01:03Z","detected":"2027-01-15T08:01:13Z","peak":{"bps":80000000,"pps":100000,"fps":4},"exceeded":["bps","pps"]}
 ```
 
-| Field      | Meaning                                                       |
-| ---------- | ------------------------------------------------------------- |
-| `labels`   | The rule's `labels`; empty when it has none.                  |
-| `start`    | Start of the first window over the threshold.                 |
-| `end`      | End of the last window over the threshold. Only when cleared. |
-| `detected` | The second the event came at.                                 |
-| `rates`    | The highest rates over a window when raised.                  |
-| `exceeded` | Which thresholds those rates reach.                           |
-| `peak`     | The highest rates over a window for the whole alert.          |
+| Field      | Meaning                                                                          |
+| ---------- | -------------------------------------------------------------------------------- |
+| `labels`   | The rule's `labels`; empty when it has none.                                     |
+| `start`    | Start of the first window over the threshold.                                    |
+| `end`      | End of the last window over the threshold. Only when cleared.                    |
+| `detected` | The second the event came at.                                                    |
+| `rates`    | When raised, the highest rates over a window so far; when updated, the window's. |
+| `exceeded` | The thresholds reached since the alert started.                                  |
+| `peak`     | The highest rates over a window for the whole alert. Only when cleared.          |
 
 Times are when flows arrived, as in their `time_received_ns`. The flows behind an alert are
 those received from `start` to `end` that match the rule, in `collect`'s output.
@@ -164,7 +196,7 @@ those received from `start` to `end` that match the rule, in `collect`'s output.
 
 An `exec://` command is split on whitespace and run without a shell, so anything more than
 a program and its arguments belongs in a script: `exec:///usr/local/bin/notify --to ops`.
-It runs once per alert, one alert at a time, so it sees an alert's `raised` before its
+It runs once per event, one at a time, so it sees an alert's `raised` before its
 `cleared`. For example, to post alerts to a
 chat webhook:
 
@@ -211,6 +243,8 @@ rather than the size of the rules file.
 | `detect_clock_set_back_total`                  | Times the clock went back and rates were counted over.                     |
 | `detect_matches_total`                         | Flow records counted for a rule, once per rule matched.                    |
 | `detect_matches_late_total`                    | Matches left out, received before their rule's window.                     |
+| `detect_matches_assumed_rate_total`            | Matches of records without a sampling rate, scaled by the rules file's.    |
+| `detect_matches_unscaled_total`                | Matches of records without one, and none in the rules file: unsampled.     |
 | `detect_alerts_dropped_total{target}`          | Alerts dropped because `stdout` or a command was not keeping up.           |
 | `detect_alerts_failed_total{target}`           | Alerts a command failed on, or that could not be written to `stdout`.      |
 

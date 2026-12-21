@@ -8,6 +8,7 @@ mod config;
 mod detector;
 mod matcher;
 mod notify;
+mod sampling;
 mod stats;
 
 use std::collections::BTreeMap;
@@ -26,6 +27,7 @@ use matcher::Matcher;
 pub use notify::AlertTarget;
 use notify::Notify;
 use rustflow_core::common_flow::CommonFlow;
+use sampling::{Sampling, Unrated};
 pub use stats::{RuleSnapshot, Snapshot, Stats, TargetSnapshot};
 
 /// Hits a probe collects before it hands them over, unless their second
@@ -68,7 +70,13 @@ pub struct Rule {
 /// The rules of a rules file.
 pub struct Rules {
     rules: Vec<Rule>,
+    matching: Matching,
+}
+
+/// The part of the rules the probes work by.
+struct Matching {
     matcher: Matcher,
+    sampling: Sampling,
 }
 
 impl Rules {
@@ -81,7 +89,10 @@ impl Rules {
         let parsed = config::parse(text)?;
         Ok(Self {
             rules: parsed.rules,
-            matcher: Matcher::new(parsed.conditions),
+            matching: Matching {
+                matcher: Matcher::new(parsed.conditions),
+                sampling: parsed.sampling,
+            },
         })
     }
 
@@ -92,13 +103,13 @@ impl Rules {
     /// Rules with neither a destination nor a source prefix, which every
     /// flow is tested against.
     pub fn unindexed(&self) -> usize {
-        self.matcher.unindexed()
+        self.matching.matcher.unindexed()
     }
 
     /// Calls `each` with the index of every rule `flow` matches.
     pub fn for_each_match(&self, flow: &CommonFlow, mut each: impl FnMut(usize)) {
-        self.matcher
-            .for_each_match(flow, |rule| each(rule as usize));
+        let matcher = &self.matching.matcher;
+        matcher.for_each_match(flow, |rule| each(rule as usize));
     }
 }
 
@@ -115,6 +126,11 @@ struct Batch {
     now: i64,
     version: u64,
     hits: Vec<Hit>,
+    /// Of `hits`, those of records without a sampling rate that the rules
+    /// file gave one.
+    assumed: u64,
+    /// And those it gave none, counted as they are.
+    unscaled: u64,
 }
 
 enum Message {
@@ -124,23 +140,23 @@ enum Message {
     Reload(Rules),
 }
 
-/// The matcher the probes use, published by the detection thread once it
+/// What the probes match by, published by the detection thread once it
 /// counts by the same rules.
 struct Published {
     /// The version in `current`, for probes to check without locking.
     version: AtomicU64,
-    current: Mutex<(u64, Arc<Matcher>)>,
+    current: Mutex<(u64, Arc<Matching>)>,
     probes: AtomicUsize,
 }
 
 impl Published {
-    fn current(&self) -> (u64, Arc<Matcher>) {
-        let (version, matcher) = &*self.current.lock().unwrap_or_else(|e| e.into_inner());
-        (*version, Arc::clone(matcher))
+    fn current(&self) -> (u64, Arc<Matching>) {
+        let (version, matching) = &*self.current.lock().unwrap_or_else(|e| e.into_inner());
+        (*version, Arc::clone(matching))
     }
 
-    fn publish(&self, version: u64, matcher: Matcher) {
-        *self.current.lock().unwrap_or_else(|e| e.into_inner()) = (version, Arc::new(matcher));
+    fn publish(&self, version: u64, matching: Matching) {
+        *self.current.lock().unwrap_or_else(|e| e.into_inner()) = (version, Arc::new(matching));
         self.version.store(version, Ordering::Release);
     }
 }
@@ -166,7 +182,7 @@ impl Detection {
         };
         let published = Arc::new(Published {
             version: AtomicU64::new(0),
-            current: Mutex::new((0, Arc::new(rules.matcher))),
+            current: Mutex::new((0, Arc::new(rules.matching))),
             probes: AtomicUsize::new(0),
         });
         let (tx, rx) = mpsc::sync_channel(QUEUE_BATCHES);
@@ -190,14 +206,17 @@ impl Detection {
 
     /// A probe for one ingest thread.
     pub fn probe(&self) -> Probe {
-        let (version, matcher) = self.published.current();
+        let (version, matching) = self.published.current();
         Probe {
             id: self.published.probes.fetch_add(1, Ordering::Relaxed),
             published: Arc::clone(&self.published),
             version,
-            matcher,
+            matching,
             tx: self.tx.clone(),
             hits: Vec::new(),
+            assumed: 0,
+            unscaled: 0,
+            unrated: Unrated::default(),
             now: i64::MIN,
         }
     }
@@ -240,12 +259,13 @@ fn run(mut detector: Detector, notify: Notify, published: &Published, rx: Receiv
                 for hit in batch.hits {
                     detector.add(batch.version, hit);
                 }
+                detector.count_unrated(batch.assumed, batch.unscaled);
                 detector.tick(batch.probe, batch.now, &mut events);
             }
             Message::Left(probe) => detector.leave(probe, &mut events),
             Message::Reload(rules) => {
                 let version = detector.reload(rules.rules, &mut events);
-                published.publish(version, rules.matcher);
+                published.publish(version, rules.matching);
             }
         }
         for event in events.drain(..) {
@@ -260,12 +280,15 @@ fn run(mut detector: Detector, notify: Notify, published: &Published, rx: Receiv
 pub struct Probe {
     id: usize,
     published: Arc<Published>,
-    /// The version of `matcher`.
+    /// The version of `matching`.
     version: u64,
-    matcher: Arc<Matcher>,
+    matching: Arc<Matching>,
     tx: SyncSender<Message>,
     /// The hits of the second `now`, not handed over yet.
     hits: Vec<Hit>,
+    assumed: u64,
+    unscaled: u64,
+    unrated: Unrated,
     /// The probe's clock, a Unix second: when its latest datagram arrived.
     now: i64,
 }
@@ -281,15 +304,27 @@ impl Probe {
         if self.published.version.load(Ordering::Acquire) != self.version {
             // Hits go out with the version they were matched by.
             self.send(self.now)?;
-            (self.version, self.matcher) = self.published.current();
+            (self.version, self.matching) = self.published.current();
+            self.unrated.reload(&self.matching.sampling);
         }
         self.tick(received)?;
         let second = self.now;
+        let Matching { matcher, sampling } = &*self.matching;
         for flow in flows {
-            let hits = &mut self.hits;
+            let (hits, unrated) = (&mut self.hits, &mut self.unrated);
+            let (assumed, unscaled) = (&mut self.assumed, &mut self.unscaled);
             let mut traffic = None;
-            self.matcher.for_each_match(flow, |rule| {
-                let (bytes, packets) = *traffic.get_or_insert_with(|| traffic_of(flow));
+            matcher.for_each_match(flow, |rule| {
+                let (bytes, packets, rate) = *traffic.get_or_insert_with(|| {
+                    traffic_of(flow, || {
+                        unrated.rate(sampling, flow.sampler_address, second)
+                    })
+                });
+                match rate {
+                    Rate::Reported => {}
+                    Rate::Assumed => *assumed += 1,
+                    Rate::Missing => *unscaled += 1,
+                }
                 hits.push(Hit {
                     rule,
                     second,
@@ -330,6 +365,8 @@ impl Probe {
             now,
             version: self.version,
             hits: std::mem::take(&mut self.hits),
+            assumed: std::mem::take(&mut self.assumed),
+            unscaled: std::mem::take(&mut self.unscaled),
         };
         self.tx
             .send(Message::Batch(batch))
@@ -344,12 +381,32 @@ impl Drop for Probe {
     }
 }
 
-/// A flow's bytes and packets, scaled by its sampling rate.
-fn traffic_of(flow: &CommonFlow) -> (u64, u64) {
-    let scale = u64::from(flow.sampling_rate.filter(|&rate| rate > 0).unwrap_or(1));
+/// Where the sampling rate a record is scaled by comes from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Rate {
+    /// The record carries it.
+    Reported,
+    /// The rules file gives it for the record's exporter.
+    Assumed,
+    /// Nowhere: the record counts as it is.
+    Missing,
+}
+
+/// A flow's bytes and packets, scaled by its sampling rate, or by the one
+/// the rules file has `given` when it carries none.
+fn traffic_of(flow: &CommonFlow, given: impl FnOnce() -> Option<u32>) -> (u64, u64, Rate) {
+    let (scale, rate) = match flow.sampling_rate.filter(|&rate| rate > 0) {
+        Some(scale) => (scale, Rate::Reported),
+        None => match given() {
+            Some(scale) => (scale, Rate::Assumed),
+            None => (1, Rate::Missing),
+        },
+    };
+    let scale = u64::from(scale);
     (
         flow.bytes.unwrap_or(0).saturating_mul(scale),
         flow.packets.unwrap_or(0).saturating_mul(scale),
+        rate,
     )
 }
 
@@ -555,9 +612,60 @@ rules:
         let mut flow = flow("192.0.2.53", 10);
         flow.bytes = Some(1000);
         flow.sampling_rate = Some(100);
-        assert_eq!(traffic_of(&flow), (100_000, 1000));
+        assert_eq!(
+            traffic_of(&flow, || Some(5)),
+            (100_000, 1000, Rate::Reported)
+        );
 
+        // A rate of 0 is no rate.
         flow.sampling_rate = Some(0);
-        assert_eq!(traffic_of(&flow), (1000, 10));
+        assert_eq!(traffic_of(&flow, || Some(5)), (5000, 50, Rate::Assumed));
+        assert_eq!(traffic_of(&flow, || None), (1000, 10, Rate::Missing));
+    }
+
+    #[test]
+    fn records_without_a_rate_take_the_one_of_the_rules_file() {
+        let rules = "
+defaults: { window: 1s, sampling: 10 }
+exporters:
+  - address: 198.51.100.2
+    sampling: 100
+rules:
+  - name: dns
+    match: { dst_addr: 192.0.2.53 }
+    threshold: { pps: 1g }
+";
+        let from = |exporter: [u8; 4], rate| {
+            let mut flow = CommonFlow::new(FlowType::Ipfix, 0, exporter.into(), 0);
+            flow.dst_addr = Some([192, 0, 2, 53].into());
+            flow.packets = Some(1);
+            flow.sampling_rate = rate;
+            flow
+        };
+        let flows = [
+            from([198, 51, 100, 1], None),
+            from([198, 51, 100, 2], None),
+            from([198, 51, 100, 3], Some(1000)),
+        ];
+        let pps = |rules: &str| {
+            let detection = Detection::start(Rules::parse(rules).unwrap(), Notify::to(|_| {}));
+            let detection = detection.unwrap();
+            let stats = detection.stats();
+            let mut probe = detection.probe();
+            for second in 0..3 {
+                probe.observe(at(second * 1000), &flows).unwrap();
+            }
+            drop(probe);
+            detection.finish().unwrap();
+            let snapshot = stats.snapshot();
+            let counted = (snapshot.matches, snapshot.assumed, snapshot.unscaled);
+            (snapshot.active[0].rates.pps, counted)
+        };
+        assert_eq!(pps(rules), (10 + 100 + 1000, (9, 6, 0)));
+        // With no rate to go by, a record counts as it is.
+        let bare = rules
+            .replace(", sampling: 10", "")
+            .replace("    sampling: 100", "    sampling: 1");
+        assert_eq!(pps(&bare), (1 + 1 + 1000, (9, 3, 3)));
     }
 }

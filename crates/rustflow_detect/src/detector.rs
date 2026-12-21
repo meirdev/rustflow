@@ -130,6 +130,18 @@ pub enum Event {
         rates: Rates,
         exceeded: Vec<&'static str>,
     },
+    /// A raised alert has reached a threshold it had not reached before.
+    Updated {
+        id: String,
+        rule: String,
+        labels: BTreeMap<String, String>,
+        start: Timestamp,
+        detected: Timestamp,
+        /// The rates of the window that reached it.
+        rates: Rates,
+        /// Every threshold reached since the alert started.
+        exceeded: Vec<&'static str>,
+    },
     /// The rate has stayed under the threshold for `clear` seconds.
     Cleared {
         id: String,
@@ -140,6 +152,8 @@ pub enum Event {
         end: Timestamp,
         detected: Timestamp,
         peak: Rates,
+        /// Every threshold reached while the alert was raised.
+        exceeded: Vec<&'static str>,
     },
 }
 
@@ -170,6 +184,11 @@ pub(crate) struct Counters {
     pub matches: AtomicU64,
     /// Those not counted, older than their rule's window.
     pub late: AtomicU64,
+    /// Those of records without a sampling rate, scaled by the one the
+    /// rules file gives.
+    pub assumed: AtomicU64,
+    /// And those it gives none, counted as they are.
+    pub unscaled: AtomicU64,
     /// The detector's clock, a Unix second; `i64::MIN` before it starts.
     pub clock: AtomicI64,
     pub set_back: AtomicU64,
@@ -328,7 +347,21 @@ impl Track {
             }
             State::Active(alert) if over => {
                 alert.last_over = second;
+                // The peak reaches every threshold a window has reached.
+                let before = rule.threshold.exceeded(alert.peak).len();
                 alert.peak = alert.peak.max(rates);
+                let exceeded = rule.threshold.exceeded(alert.peak);
+                if exceeded.len() > before {
+                    events.push(Event::Updated {
+                        id: alert.id.clone(),
+                        rule: rule.name.clone(),
+                        labels: rule.labels.clone(),
+                        start: timestamp(alert.start),
+                        detected: timestamp(second),
+                        rates,
+                        exceeded,
+                    });
+                }
             }
             State::Active(alert) => {
                 if second - alert.last_over >= i64::from(rule.timing.clear) {
@@ -340,6 +373,7 @@ impl Track {
                         end: timestamp(alert.last_over),
                         detected: timestamp(second),
                         peak: alert.peak,
+                        exceeded: rule.threshold.exceeded(alert.peak),
                     });
                     self.state = State::Idle {
                         run: 0,
@@ -391,6 +425,8 @@ impl Detector {
         let counters = Arc::new(Counters {
             matches: AtomicU64::new(0),
             late: AtomicU64::new(0),
+            assumed: AtomicU64::new(0),
+            unscaled: AtomicU64::new(0),
             clock: AtomicI64::new(i64::MIN),
             set_back: AtomicU64::new(0),
             reloads: AtomicU64::new(0),
@@ -480,6 +516,7 @@ impl Detector {
                             end: timestamp(alert.last_over),
                             detected: timestamp(track.current),
                             peak: alert.peak,
+                            exceeded: old.threshold.exceeded(alert.peak),
                         });
                     }
                 }
@@ -588,6 +625,14 @@ impl Detector {
         log_events(&events[first..]);
     }
 
+    /// Counts the matches a probe made of records without a sampling rate.
+    pub fn count_unrated(&self, assumed: u64, unscaled: u64) {
+        self.counters.assumed.fetch_add(assumed, Ordering::Relaxed);
+        self.counters
+            .unscaled
+            .fetch_add(unscaled, Ordering::Relaxed);
+    }
+
     /// Counts `hit`, matched by the rules of `version`.
     pub fn add(&mut self, version: u64, hit: Hit) {
         self.matches += 1;
@@ -654,6 +699,18 @@ fn log_events(events: &[Event]) {
                 rates.pps,
                 rates.fps,
                 exceeded.join(", ")
+            ),
+            Event::Updated {
+                id,
+                rates,
+                exceeded,
+                ..
+            } => info!(
+                "Alert {id} now over {}: {} bps, {} pps, {} fps",
+                exceeded.join(", "),
+                rates.bps,
+                rates.pps,
+                rates.fps
             ),
             Event::Cleared { id, end, peak, .. } => info!(
                 "Alert {id} cleared, ended {end}: peak {} bps, {} pps, {} fps",
@@ -723,7 +780,7 @@ mod tests {
                 rates,
                 ..
             } => Some((*start, *detected, *rates)),
-            Event::Cleared { .. } => None,
+            Event::Updated { .. } | Event::Cleared { .. } => None,
         }
     }
 
@@ -885,6 +942,61 @@ mod tests {
         assert_eq!(a.span(), 20);
         // The 10 seconds a's window held, and the hit after the reload.
         assert_eq!(a.window.packets, 11 * 20_000);
+    }
+
+    #[test]
+    fn a_threshold_reached_later_updates_the_alert_once() {
+        let mut both = rule(1000.0, 1);
+        both.threshold.bps = Some(10_000.0);
+        both.timing.clear = 2;
+        let mut detector = Detector::new(vec![both]);
+        let mut events = Vec::new();
+        // Packets of 1 byte until second 5, of 2 bytes until second 10,
+        // and of 1 byte again after: over in bps only in between.
+        for second in 0..20 {
+            detector.advance(T0 + second, &mut events);
+            if second < 15 {
+                detector.add(
+                    0,
+                    Hit {
+                        rule: 0,
+                        second: T0 + second,
+                        bytes: if (5..10).contains(&second) {
+                            2000
+                        } else {
+                            1000
+                        },
+                        packets: 1000,
+                    },
+                );
+            }
+        }
+        let [
+            Event::Raised {
+                id,
+                exceeded: raised,
+                ..
+            },
+            Event::Updated {
+                id: updated,
+                detected,
+                rates,
+                exceeded,
+                ..
+            },
+            Event::Cleared {
+                exceeded: cleared, ..
+            },
+        ] = &events[..]
+        else {
+            panic!("{events:?}");
+        };
+        assert_eq!(raised, &["pps"]);
+        assert_eq!(updated, id);
+        assert_eq!(*detected, timestamp(T0 + 5));
+        assert_eq!((rates.bps, rates.pps), (16_000, 1000));
+        assert_eq!(exceeded, &["bps", "pps"]);
+        assert_eq!(cleared, &["bps", "pps"]);
     }
 
     #[test]

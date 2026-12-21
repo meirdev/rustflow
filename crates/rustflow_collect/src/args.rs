@@ -163,8 +163,9 @@ pub struct CollectArgs {
     pub(crate) detect: Option<PathBuf>,
 
     /// Where alerts go besides the log: `stdout`, one JSON object per
-    /// line, or `exec://COMMAND`, a command run for each alert with the
-    /// alert as JSON on its standard input. The command is split on
+    /// line, or `exec://COMMAND`, a command run each time an alert is
+    /// raised, updated or cleared, with the event as JSON on its
+    /// standard input. The command is split on
     /// whitespace, without a shell: `exec:///usr/local/bin/notify --to
     /// ops`. Repeat for several
     #[arg(long, value_name = "stdout|exec://COMMAND", requires = "detect")]

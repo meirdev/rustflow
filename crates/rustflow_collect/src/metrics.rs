@@ -190,6 +190,16 @@ impl Collector for DetectMetrics {
             "Total matches left out, received before their rule's window",
             snapshot.late,
         )?;
+        counter(
+            "detect_matches_assumed_rate",
+            "Total matches of records without a sampling rate, scaled by the rules file's",
+            snapshot.assumed,
+        )?;
+        counter(
+            "detect_matches_unscaled",
+            "Total matches of records without a sampling rate, counted as unsampled",
+            snapshot.unscaled,
+        )?;
 
         // Two commands may be the same program.
         let mut targets = BTreeMap::<&str, (u64, u64)>::new();
