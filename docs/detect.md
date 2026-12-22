@@ -136,6 +136,9 @@ last `window` seconds, divided by `window`. It is a moving average, judged every
 same as summing a minute of flows and dividing by 60, but sliding by a second rather than a
 minute.
 
+![Packets arriving each second as columns, and the rule's rate as a line: the sum of the
+last 10 seconds, divided by 10.](images/detect-moving-average.svg)
+
 The flows' own start and end times are not used. They come from the exporter's clock, and
 many exporters keep a long flow's first packet as its start across reports, while its
 counters hold only the traffic since the last one.
@@ -145,10 +148,18 @@ once. A `window` at least as long as the active timeout averages each report out
 one turns it into a spike, and can raise false alerts on ordinary large transfers. Keep
 `window` at the exporters' active timeout or more.
 
+![A steady flow reported every 60 seconds: a flat 10k pps with a 60 second window, and
+spikes of 60k pps over the threshold with a 10 second
+window.](images/detect-window-and-active-timeout.svg)
+
 Detection cannot be faster than the exporters report. A flood of short flows shows up after
 their inactive timeout. Traffic in long flows, such as an amplification attack from a fixed
 set of reflectors, shows up over the first active timeout, as its reports arrive. Short
 exporter timeouts, about 10 to 15 seconds with a `window` to match, detect sooner.
+
+![A two-minute flood of short flows: its records arrive 15 seconds later, the rule's rate
+climbs as the window fills, and the alert is raised 46 seconds after the flood starts and
+cleared 104 seconds after it ends.](images/detect-flood-to-alert.svg)
 
 The clock is the time datagrams are received; replaying a capture uses the capture's times.
 A second is judged once every input has passed it, so several inputs are counted together.
