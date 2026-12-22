@@ -233,14 +233,14 @@ See [Enrichment](enrichment.md) for configuration and examples.
 ## Detection
 
 `--detect` raises an alert when the traffic matching a rule crosses a threshold. Alerts are
-logged, and `--alert exec://COMMAND` runs a command for each:
+logged, and `--alert-exec COMMAND` runs a command for each:
 
 ```bash
 rustflow collect \
   --input netflow://:9995 \
   -f common \
   --detect rules.yaml \
-  --alert exec:///etc/rustflow/on-alert.sh
+  --alert-exec /etc/rustflow/on-alert.sh
 ```
 
 The rules file is reloaded when it changes. See [Detection](detect.md) for rules, timing

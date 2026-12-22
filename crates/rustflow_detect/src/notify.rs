@@ -23,26 +23,20 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// How often a running command is checked for completion.
 const POLL: Duration = Duration::from_millis(20);
 
-/// Where alerts go besides the log.
+/// A command run for each alert, with the alert as JSON on its standard
+/// input.
 #[derive(Clone, Debug, PartialEq)]
-pub enum AlertTarget {
-    /// A command run for each alert, with the alert as JSON on its
-    /// standard input.
-    Exec(Vec<String>),
-}
+pub struct AlertCommand(Vec<String>);
 
-/// `exec://` and a command, which is split on whitespace and run without a
-/// shell: `exec:///usr/local/bin/notify --to ops`.
-impl FromStr for AlertTarget {
+/// Split on whitespace and run without a shell:
+/// `/usr/local/bin/notify --to ops`.
+impl FromStr for AlertCommand {
     type Err = anyhow::Error;
 
     fn from_str(value: &str) -> Result<Self> {
-        let command = value
-            .strip_prefix("exec://")
-            .with_context(|| format!("'{value}' is not exec://COMMAND"))?;
-        let words: Vec<String> = command.split_whitespace().map(String::from).collect();
-        ensure!(!words.is_empty(), "'{value}' has no command");
-        Ok(Self::Exec(words))
+        let words: Vec<String> = value.split_whitespace().map(String::from).collect();
+        ensure!(!words.is_empty(), "the alert command is empty");
+        Ok(Self(words))
     }
 }
 
@@ -62,23 +56,21 @@ pub(crate) struct TargetCounters {
 }
 
 impl Notify {
-    pub fn new(target: Option<&AlertTarget>) -> Result<Self> {
-        let target = match target {
-            None => None,
-            Some(AlertTarget::Exec(words)) => {
-                ensure!(
-                    is_runnable(&words[0]),
-                    "Alert command {} was not found, or is not executable",
-                    words[0]
-                );
-                let words = words.clone();
-                let target = Target::spawn("alert-exec", words[0].clone(), move |alert| {
-                    run(&words, alert)
-                })?;
-                Some(target)
-            }
-        };
-        Ok(Self { target })
+    pub fn new(command: Option<&AlertCommand>) -> Result<Self> {
+        let target = command.map(|AlertCommand(words)| {
+            ensure!(
+                is_runnable(&words[0]),
+                "Alert command {} was not found, or is not executable",
+                words[0]
+            );
+            let words = words.clone();
+            Target::spawn("alert-exec", words[0].clone(), move |alert| {
+                run(&words, alert)
+            })
+        });
+        Ok(Self {
+            target: target.transpose()?,
+        })
     }
 
     /// Alerts handed to `deliver` as they would be to a command.
@@ -273,18 +265,16 @@ mod tests {
     #[test]
     fn parses_targets() {
         assert_eq!(
-            "exec:///usr/local/bin/notify  --to ops "
-                .parse::<AlertTarget>()
+            "/usr/local/bin/notify  --to ops "
+                .parse::<AlertCommand>()
                 .unwrap(),
-            AlertTarget::Exec(vec![
+            AlertCommand(vec![
                 "/usr/local/bin/notify".into(),
                 "--to".into(),
                 "ops".into()
             ])
         );
-        assert!("exec://  ".parse::<AlertTarget>().is_err());
-        assert!("/usr/local/bin/notify".parse::<AlertTarget>().is_err());
-        assert!("stdout".parse::<AlertTarget>().is_err());
+        assert!("  ".parse::<AlertCommand>().is_err());
     }
 
     #[cfg(unix)]
@@ -297,7 +287,7 @@ mod tests {
         // There, and not executable.
         assert!(!is_runnable("/etc/passwd"));
 
-        let missing = AlertTarget::Exec(vec!["/no/such/program".into()]);
+        let missing = AlertCommand(vec!["/no/such/program".into()]);
         let error = Notify::new(Some(&missing)).err().unwrap();
         assert!(error.to_string().contains("/no/such/program"), "{error}");
     }

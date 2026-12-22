@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::{Result, bail};
 use clap::builder::PossibleValue;
 use clap::{Args as ClapArgs, ValueEnum};
-use rustflow_detect::AlertTarget;
+use rustflow_detect::AlertCommand;
 use strum::VariantArray;
 
 use crate::duration;
@@ -157,17 +157,16 @@ pub struct CollectArgs {
     /// Raise an alert when the traffic matching a rule crosses its
     /// threshold. FILE holds the rules, in YAML; see docs/detect.md.
     /// The file is reloaded when it changes. Alerts are logged, and also go
-    /// wherever --alert says. Requires
+    /// to --alert-exec. Requires
     /// `--format common`
     #[arg(long, value_name = "FILE")]
     pub(crate) detect: Option<PathBuf>,
 
-    /// Where alerts go besides the log: `exec://COMMAND`, a command run
-    /// each time an alert is raised, updated or cleared, with the event as
-    /// JSON on its standard input. The command is split on whitespace,
-    /// without a shell: `exec:///usr/local/bin/notify --to ops`
-    #[arg(long, value_name = "exec://COMMAND", requires = "detect")]
-    pub(crate) alert: Option<AlertTarget>,
+    /// A command run each time an alert is raised, updated or cleared,
+    /// with the event as JSON on its standard input. It is split on
+    /// whitespace, without a shell: `/usr/local/bin/notify --to ops`
+    #[arg(long, value_name = "COMMAND", requires = "detect")]
+    pub(crate) alert_exec: Option<AlertCommand>,
 }
 
 impl ValueEnum for OutputFormat {

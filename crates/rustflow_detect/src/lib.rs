@@ -24,7 +24,7 @@ use detector::{Detector, Hit, MAX_LAG};
 pub use detector::{Event, Rates};
 use jiff::Timestamp;
 use matcher::Matcher;
-pub use notify::AlertTarget;
+pub use notify::AlertCommand;
 use notify::Notify;
 use rustflow_core::common_flow::CommonFlow;
 use sampling::{Sampling, Unrated};
@@ -170,8 +170,8 @@ pub struct Detection {
 }
 
 impl Detection {
-    pub fn spawn(rules: Rules, target: Option<&AlertTarget>) -> Result<Self> {
-        Self::start(rules, Notify::new(target)?)
+    pub fn spawn(rules: Rules, command: Option<&AlertCommand>) -> Result<Self> {
+        Self::start(rules, Notify::new(command)?)
     }
 
     fn start(rules: Rules, notify: Notify) -> Result<Self> {

@@ -155,12 +155,13 @@ def rules(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def alert_command(tmp_path: Path) -> tuple[str, Path]:
-    """An `--alert` that appends each alert to a file, and the file."""
+    """An `--alert-exec` command that appends each alert to a file, and the
+    file."""
     received = tmp_path / "received.ndjson"
     script = tmp_path / "keep-alerts.sh"
     script.write_text(f"#!/bin/sh\ncat >> {received}\n")
     script.chmod(0o755)
-    return f"exec://{script}", received
+    return str(script), received
 
 
 def alerts_in(path: Path) -> list[dict]:
@@ -182,9 +183,9 @@ def run(rustflow_bin: Path, capture: Path, *args: str, **kwargs) -> subprocess.C
 def test_each_alert_command_run_is_logged_at_debug_level(
     rustflow_bin, capture, rules, alert_command
 ):
-    target, received = alert_command
+    command, received = alert_command
     env = {**os.environ, "RUST_LOG": "info,rustflow_detect::notify=debug"}
-    result = run(rustflow_bin, capture, "--detect", rules, "--alert", target, env=env)
+    result = run(rustflow_bin, capture, "--detect", rules, "--alert-exec", command, env=env)
     assert result.returncode == 0, result.stderr
     runs = [line for line in result.stderr.splitlines() if "Running alert command" in line]
     assert [json.loads(line.split(" with ", 1)[1]) for line in runs] == EXPECTED
@@ -196,7 +197,7 @@ def test_alerts_to_a_command(rustflow_bin, capture, rules, tmp_path):
     script = tmp_path / "on-alert.sh"
     script.write_text(f"#!/bin/sh\necho handled\ncat >> {received}\n")
     script.chmod(0o755)
-    result = run(rustflow_bin, capture, "--detect", rules, "--alert", f"exec://{script}")
+    result = run(rustflow_bin, capture, "--detect", rules, "--alert-exec", script)
     assert result.returncode == 0, result.stderr
     # The command's own output goes to stderr, never among the flows.
     assert result.stdout == ""
@@ -216,8 +217,8 @@ def test_records_without_a_sampling_rate_take_the_one_of_the_rules(
     # times what they hold, and over both thresholds from the start.
     rules = tmp_path / "rules.yaml"
     rules.write_text(RULES.replace("defaults:", given))
-    target, received = alert_command
-    result = run(rustflow_bin, capture, "--detect", rules, "--alert", target)
+    command, received = alert_command
+    result = run(rustflow_bin, capture, "--detect", rules, "--alert-exec", command)
     assert result.returncode == 0, result.stderr
     events = alerts_in(received)
     assert [(e["event"], e["exceeded"], e.get("rates", e.get("peak"))) for e in events] == [
@@ -227,7 +228,7 @@ def test_records_without_a_sampling_rate_take_the_one_of_the_rules(
 
 
 def test_an_alert_command_that_cannot_run_stops_the_start(rustflow_bin, capture, rules):
-    result = run(rustflow_bin, capture, "--detect", rules, "--alert", "exec:///no/such/program")
+    result = run(rustflow_bin, capture, "--detect", rules, "--alert-exec", "/no/such/program")
     assert result.returncode != 0
     assert "/no/such/program was not found, or is not executable" in result.stderr
 
@@ -270,7 +271,7 @@ def replace(path: Path, text: str) -> None:
 
 
 def test_rules_reload_while_collecting(rustflow_bin, tmp_path, alert_command):
-    target, received = alert_command
+    command, received = alert_command
     rules = tmp_path / "rules.yaml"
     rules.write_text(LIVE_RULES)
     port = free_port(socket.SOCK_DGRAM)
@@ -280,7 +281,7 @@ def test_rules_reload_while_collecting(rustflow_bin, tmp_path, alert_command):
             rustflow_bin, "collect", "--input", f"netflow://127.0.0.1:{port}",
             "--format", "common", "--serialization", "discard",
             "--metrics-host", "127.0.0.1", "--metrics-port", str(metrics_port),
-            "--detect", rules, "--alert", target,
+            "--detect", rules, "--alert-exec", command,
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,

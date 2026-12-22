@@ -385,7 +385,7 @@ pub fn run(cli: CollectArgs) -> Result<()> {
 
     let detection = cli.detect.as_deref().map(load_rules).transpose()?;
     let detection = detection
-        .map(|rules| Detection::spawn(rules, cli.alert.as_ref()))
+        .map(|rules| Detection::spawn(rules, cli.alert_exec.as_ref()))
         .transpose()?;
     let rules_watch = match (&cli.detect, &detection) {
         (Some(path), Some(detection)) => {

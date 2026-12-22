@@ -8,11 +8,11 @@ Use `-f common`, a rules file, and where alerts should go:
 
 ```bash
 rustflow collect -I netflow://:2055 -f common -s parquet -o /var/lib/flows -i 5m \
-  --detect rules.yaml --alert exec:///etc/rustflow/on-alert.sh
+  --detect rules.yaml --alert-exec /etc/rustflow/on-alert.sh
 ```
 
-Alerts are always logged. `--alert exec://COMMAND` sends them on as well: it runs a
-command for each event of an alert, with the event as JSON on standard input (see
+Alerts are always logged. `--alert-exec COMMAND` sends them on as well: it runs a command
+for each event of an alert, with the event as JSON on standard input (see
 [Alert commands](#alert-commands)).
 
 Use `-s discard` to detect without writing flows.
@@ -191,8 +191,8 @@ those received from `start` to `end` that match the rule, in `collect`'s output.
 
 ### Alert commands
 
-An `exec://` command is split on whitespace and run without a shell, so anything more than
-a program and its arguments belongs in a script: `exec:///usr/local/bin/notify --to ops`.
+The command is split on whitespace and run without a shell, so anything more than a
+program and its arguments belongs in a script: `--alert-exec '/usr/local/bin/notify --to ops'`.
 It runs once per event, one at a time, so it sees an alert's `raised` before its
 `cleared`. For example, to post alerts to a
 chat webhook:
