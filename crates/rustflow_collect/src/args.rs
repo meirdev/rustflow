@@ -162,14 +162,12 @@ pub struct CollectArgs {
     #[arg(long, value_name = "FILE")]
     pub(crate) detect: Option<PathBuf>,
 
-    /// Where alerts go besides the log: `stdout`, one JSON object per
-    /// line, or `exec://COMMAND`, a command run each time an alert is
-    /// raised, updated or cleared, with the event as JSON on its
-    /// standard input. The command is split on
-    /// whitespace, without a shell: `exec:///usr/local/bin/notify --to
-    /// ops`. Repeat for several
-    #[arg(long, value_name = "stdout|exec://COMMAND", requires = "detect")]
-    pub(crate) alert: Vec<AlertTarget>,
+    /// Where alerts go besides the log: `exec://COMMAND`, a command run
+    /// each time an alert is raised, updated or cleared, with the event as
+    /// JSON on its standard input. The command is split on whitespace,
+    /// without a shell: `exec:///usr/local/bin/notify --to ops`
+    #[arg(long, value_name = "exec://COMMAND", requires = "detect")]
+    pub(crate) alert: Option<AlertTarget>,
 }
 
 impl ValueEnum for OutputFormat {
@@ -320,14 +318,6 @@ impl CollectArgs {
         }
         if self.format == OutputFormat::Raw && self.detect.is_some() {
             bail!("--detect requires --format common");
-        }
-        if self.alert.contains(&AlertTarget::Stdout)
-            && self.output.is_none()
-            && serialization != Serialization::Discard
-        {
-            bail!(
-                "--alert stdout needs the flows written elsewhere: give --output, or --serialization discard"
-            );
         }
         if let Some(interval) = self.interval {
             check_interval(interval, self.level)?;

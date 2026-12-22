@@ -11,12 +11,9 @@ rustflow collect -I netflow://:2055 -f common -s parquet -o /var/lib/flows -i 5m
   --detect rules.yaml --alert exec:///etc/rustflow/on-alert.sh
 ```
 
-Alerts are always logged. `--alert` sends them on as well, and can be repeated:
-
-| `--alert`        | Alerts go to                                                                 |
-| ---------------- | ---------------------------------------------------------------------------- |
-| `stdout`         | Standard output, one JSON object per line. The flows must go elsewhere.      |
-| `exec://COMMAND` | A command run for each event of an alert, with it as JSON on standard input. |
+Alerts are always logged. `--alert exec://COMMAND` sends them on as well: it runs a
+command for each event of an alert, with the event as JSON on standard input (see
+[Alert commands](#alert-commands)).
 
 Use `-s discard` to detect without writing flows.
 
@@ -214,9 +211,8 @@ curl -fsS -m 10 -H 'Content-Type: application/json' --data-binary @- "$ALERT_URL
   up.
 - Alerts wait for the command in a queue of 1,024; when it is full, new ones are dropped and
   an error is logged.
-
-Alerts to `stdout` wait in a queue of the same size, so a reader that stops reading loses
-alerts rather than stopping `collect`.
+- With `RUST_LOG=debug`, each run is logged with the JSON the command is given, to check a
+  script against what it receives.
 
 When `collect` stops, alerts still waiting are given 30 seconds; after that it logs how many
 were not delivered, and exits.
@@ -245,8 +241,8 @@ rather than the size of the rules file.
 | `detect_matches_late_total`                    | Matches left out, received before their rule's window.                     |
 | `detect_matches_assumed_rate_total`            | Matches of records without a sampling rate, scaled by the rules file's.    |
 | `detect_matches_unscaled_total`                | Matches of records without one, and none in the rules file: unsampled.     |
-| `detect_alerts_dropped_total{target}`          | Alerts dropped because `stdout` or a command was not keeping up.           |
-| `detect_alerts_failed_total{target}`           | Alerts a command failed on, or that could not be written to `stdout`.      |
+| `detect_alerts_dropped_total`                  | Alerts dropped because the alert command was not keeping up.               |
+| `detect_alerts_failed_total`                   | Alerts the alert command failed on.                                        |
 
 A rule's `labels` follow `rule` on each of its series:
 

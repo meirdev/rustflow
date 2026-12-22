@@ -28,7 +28,7 @@ pub use notify::AlertTarget;
 use notify::Notify;
 use rustflow_core::common_flow::CommonFlow;
 use sampling::{Sampling, Unrated};
-pub use stats::{RuleSnapshot, Snapshot, Stats, TargetSnapshot};
+pub use stats::{RuleSnapshot, Snapshot, Stats};
 
 /// Hits a probe collects before it hands them over, unless their second
 /// ends first.
@@ -170,15 +170,15 @@ pub struct Detection {
 }
 
 impl Detection {
-    pub fn spawn(rules: Rules, targets: &[AlertTarget]) -> Result<Self> {
-        Self::start(rules, Notify::new(targets)?)
+    pub fn spawn(rules: Rules, target: Option<&AlertTarget>) -> Result<Self> {
+        Self::start(rules, Notify::new(target)?)
     }
 
     fn start(rules: Rules, notify: Notify) -> Result<Self> {
         let detector = Detector::new(rules.rules);
         let stats = Stats {
             detector: detector.counters(),
-            targets: notify.counters().into(),
+            target: notify.counters(),
         };
         let published = Arc::new(Published {
             version: AtomicU64::new(0),
@@ -582,7 +582,7 @@ rules:
         assert_eq!((snapshot.rules, snapshot.reloads), (3, 0));
         assert_eq!((snapshot.matches, snapshot.late), (60, 0));
         assert_eq!(snapshot.clock, Some(T0 + 2));
-        assert_eq!(snapshot.targets[0].name, "test");
+        assert_eq!((snapshot.alerts_dropped, snapshot.alerts_failed), (0, 0));
         // `idle` has no traffic, and is left out.
         let [dns, web] = &snapshot.active[..] else {
             panic!("{:?}", snapshot.active);

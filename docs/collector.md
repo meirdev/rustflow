@@ -232,9 +232,8 @@ See [Enrichment](enrichment.md) for configuration and examples.
 
 ## Detection
 
-`--detect` raises an alert when the traffic matching a rule crosses a threshold.
-`--alert stdout` writes alerts to stdout, and `--alert exec://COMMAND` runs a command for
-each:
+`--detect` raises an alert when the traffic matching a rule crosses a threshold. Alerts are
+logged, and `--alert exec://COMMAND` runs a command for each:
 
 ```bash
 rustflow collect \
