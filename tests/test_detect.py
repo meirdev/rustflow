@@ -104,12 +104,14 @@ def at(second: int) -> str:
 # of them, and `raised` gives the highest of the 3 windows that raised it.
 # Only a window full of the flood reaches 70 Mbps, which updates the alert.
 # It clears 10 s after the last window over.
+MATCH = {"dst_addr": "192.0.2.53/32", "proto": "udp", "dst_port": 53}
 EXPECTED = [
     {
         "event": "raised",
         "id": f"acme-dns-udp@{at(26)}",
         "rule": "acme-dns-udp",
         "labels": {"customer": "acme", "service": "dns"},
+        "match": MATCH,
         "start": at(26),
         "detected": at(32),
         "rates": {"bps": 48_000_000, "pps": 60_000, "fps": 2},
@@ -120,6 +122,7 @@ EXPECTED = [
         "id": f"acme-dns-udp@{at(26)}",
         "rule": "acme-dns-udp",
         "labels": {"customer": "acme", "service": "dns"},
+        "match": MATCH,
         "start": at(26),
         "detected": at(34),
         "rates": {"bps": 80_000_000, "pps": 100_000, "fps": 4},
@@ -130,6 +133,7 @@ EXPECTED = [
         "id": f"acme-dns-udp@{at(26)}",
         "rule": "acme-dns-udp",
         "labels": {"customer": "acme", "service": "dns"},
+        "match": MATCH,
         "start": at(26),
         "end": at(63),
         "detected": at(73),
@@ -323,6 +327,7 @@ def test_rules_reload_while_collecting(rustflow_bin, tmp_path, alert_command):
         raised = next_alert()
         assert (raised["event"], raised["rule"]) == ("raised", "acme-dns-udp")
         assert raised["labels"] == {"customer": "acme", "service": "dns"}
+        assert raised["match"] == MATCH
         scraped = metrics()
         assert "detect_rules 2" in scraped
         # The flood's records carry no sampling rate, and the rules give none.

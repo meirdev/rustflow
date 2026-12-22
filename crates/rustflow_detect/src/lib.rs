@@ -63,6 +63,8 @@ pub struct Rule {
     pub name: String,
     /// Names and values the rule's alerts and metrics carry.
     pub labels: BTreeMap<String, String>,
+    /// The rule's `match`, as the rules file gives it, for its alerts.
+    pub r#match: serde_json::Map<String, serde_json::Value>,
     pub threshold: Threshold,
     pub timing: Timing,
 }

@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 use anyhow::{Context, Result, bail, ensure};
 use ipnet::IpNet;
 use jiff::SignedDuration;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::matcher::{ByteSet, Conditions, TcpFlags};
 use crate::sampling::Sampling;
@@ -63,7 +63,7 @@ struct RuleConfig {
     clear: Option<Scalar>,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct MatchConfig {
     src_addr: Option<Values>,
@@ -90,7 +90,7 @@ struct ThresholdConfig {
 
 /// A value as written; parsed once its field is known, so errors can say
 /// which field and rule it belongs to.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 enum Scalar {
     Number(u64),
@@ -106,7 +106,7 @@ impl fmt::Display for Scalar {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 enum Values {
     One(Scalar),
@@ -211,9 +211,14 @@ fn parse_rule(rule: &RuleConfig, defaults: Timing) -> Result<(Rule, Conditions)>
         threshold.bps.is_some() || threshold.pps.is_some() || threshold.fps.is_some(),
         "threshold needs at least one of bps, pps or fps"
     );
+    let Ok(serde_json::Value::Object(mut written)) = serde_json::to_value(&rule.conditions) else {
+        unreachable!("a match serializes to an object");
+    };
+    written.retain(|_, value| !value.is_null());
     let rule_out = Rule {
         name: rule.name.clone(),
         labels: labels(&rule.labels).context("labels")?,
+        r#match: written,
         threshold,
         timing,
     };
@@ -519,6 +524,29 @@ rules:
             let error = format!("{:#}", rule(labels).err().unwrap());
             assert!(error.contains("rule 'r': labels"), "{error}");
         }
+    }
+
+    #[test]
+    fn keeps_the_match_as_written() {
+        let rule = |text: &str| {
+            let text = format!("rules:\n  - name: r\n{text}    threshold: {{ pps: 1k }}\n");
+            serde_json::Value::Object(parse(&text).unwrap().rules[0].r#match.clone())
+        };
+        assert_eq!(
+            rule(
+                "    match: { dst_addr: [192.0.2.0/24, 198.51.100.7], proto: udp, dst_port: 53 }\n"
+            ),
+            serde_json::json!({
+                "dst_addr": ["192.0.2.0/24", "198.51.100.7"],
+                "proto": "udp",
+                "dst_port": 53,
+            })
+        );
+        assert_eq!(
+            rule("    match: { src_port: \"1024-65535\", tcp_flags: syn !ack }\n"),
+            serde_json::json!({ "src_port": "1024-65535", "tcp_flags": "syn !ack" })
+        );
+        assert_eq!(rule(""), serde_json::json!({}));
     }
 
     #[test]

@@ -303,6 +303,7 @@ mod tests {
                 id: "dns@0".into(),
                 rule: "dns".into(),
                 labels: Default::default(),
+                r#match: Default::default(),
                 start: Timestamp::UNIX_EPOCH,
                 end: Timestamp::UNIX_EPOCH,
                 detected: Timestamp::UNIX_EPOCH,

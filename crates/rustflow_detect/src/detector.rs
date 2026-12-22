@@ -122,6 +122,8 @@ pub enum Event {
         rule: String,
         /// The rule's labels.
         labels: BTreeMap<String, String>,
+        /// The rule's `match`, as the rules file gives it.
+        r#match: serde_json::Map<String, serde_json::Value>,
         /// Start of the first window over the threshold.
         start: Timestamp,
         /// The second the alert was raised at.
@@ -135,6 +137,7 @@ pub enum Event {
         id: String,
         rule: String,
         labels: BTreeMap<String, String>,
+        r#match: serde_json::Map<String, serde_json::Value>,
         start: Timestamp,
         detected: Timestamp,
         /// The rates of the window that reached it.
@@ -147,6 +150,7 @@ pub enum Event {
         id: String,
         rule: String,
         labels: BTreeMap<String, String>,
+        r#match: serde_json::Map<String, serde_json::Value>,
         start: Timestamp,
         /// End of the last window over the threshold.
         end: Timestamp,
@@ -328,6 +332,7 @@ impl Track {
                         id: id.clone(),
                         rule: rule.name.clone(),
                         labels: rule.labels.clone(),
+                        r#match: rule.r#match.clone(),
                         start: timestamp(start),
                         detected: timestamp(second),
                         rates: *peak,
@@ -356,6 +361,7 @@ impl Track {
                         id: alert.id.clone(),
                         rule: rule.name.clone(),
                         labels: rule.labels.clone(),
+                        r#match: rule.r#match.clone(),
                         start: timestamp(alert.start),
                         detected: timestamp(second),
                         rates,
@@ -369,6 +375,7 @@ impl Track {
                         id: alert.id.clone(),
                         rule: rule.name.clone(),
                         labels: rule.labels.clone(),
+                        r#match: rule.r#match.clone(),
                         start: timestamp(alert.start),
                         end: timestamp(alert.last_over),
                         detected: timestamp(second),
@@ -512,6 +519,7 @@ impl Detector {
                             id: alert.id,
                             rule: old.name.clone(),
                             labels: old.labels.clone(),
+                            r#match: old.r#match.clone(),
                             start: timestamp(alert.start),
                             end: timestamp(alert.last_over),
                             detected: timestamp(track.current),
@@ -731,6 +739,7 @@ mod tests {
         Rule {
             name: "r".into(),
             labels: BTreeMap::new(),
+            r#match: serde_json::Map::new(),
             threshold: Threshold {
                 bps: None,
                 pps: Some(pps),
