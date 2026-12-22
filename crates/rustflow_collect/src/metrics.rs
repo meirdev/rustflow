@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, OnceLock};
 use std::{fmt, io, thread};
@@ -201,31 +200,16 @@ impl Collector for DetectMetrics {
             snapshot.unscaled,
         )?;
 
-        // Two commands may be the same program.
-        let mut targets = BTreeMap::<&str, (u64, u64)>::new();
-        for target in &snapshot.targets {
-            let (dropped, failed) = targets.entry(&target.name).or_default();
-            *dropped += target.dropped;
-            *failed += target.failed;
-        }
-        let mut dropped = encoder.encode_descriptor(
+        counter(
             "detect_alerts_dropped",
-            "Total alerts dropped because their target was not keeping up",
-            None,
-            MetricType::Counter,
+            "Total alerts dropped because the alert command was not keeping up",
+            snapshot.alerts_dropped,
         )?;
-        for (target, (count, _)) in &targets {
-            ConstCounter::new(*count).encode(dropped.encode_family(&[("target", *target)])?)?;
-        }
-        let mut failed = encoder.encode_descriptor(
+        counter(
             "detect_alerts_failed",
-            "Total alerts a target failed to deliver",
-            None,
-            MetricType::Counter,
+            "Total alerts the alert command failed to deliver",
+            snapshot.alerts_failed,
         )?;
-        for (target, (_, count)) in &targets {
-            ConstCounter::new(*count).encode(failed.encode_family(&[("target", *target)])?)?;
-        }
 
         let rates = [
             (

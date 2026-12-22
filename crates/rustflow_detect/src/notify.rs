@@ -8,7 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
-use log::error;
+use log::{debug, error};
 
 use crate::Event;
 
@@ -23,36 +23,25 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// How often a running command is checked for completion.
 const POLL: Duration = Duration::from_millis(20);
 
-/// Where alerts go besides the log.
+/// A command run for each alert, with the alert as JSON on its standard
+/// input.
 #[derive(Clone, Debug, PartialEq)]
-pub enum AlertTarget {
-    /// One JSON object per line.
-    Stdout,
-    /// A command run for each alert, with the alert as JSON on its
-    /// standard input.
-    Exec(Vec<String>),
-}
+pub struct AlertCommand(Vec<String>);
 
-/// `stdout`, or `exec://` and a command, which is split on whitespace and
-/// run without a shell: `exec:///usr/local/bin/notify --to ops`.
-impl FromStr for AlertTarget {
+/// Split on whitespace and run without a shell:
+/// `/usr/local/bin/notify --to ops`.
+impl FromStr for AlertCommand {
     type Err = anyhow::Error;
 
     fn from_str(value: &str) -> Result<Self> {
-        if value == "stdout" {
-            return Ok(Self::Stdout);
-        }
-        let command = value
-            .strip_prefix("exec://")
-            .with_context(|| format!("'{value}' is not stdout or exec://COMMAND"))?;
-        let words: Vec<String> = command.split_whitespace().map(String::from).collect();
-        ensure!(!words.is_empty(), "'{value}' has no command");
-        Ok(Self::Exec(words))
+        let words: Vec<String> = value.split_whitespace().map(String::from).collect();
+        ensure!(!words.is_empty(), "the alert command is empty");
+        Ok(Self(words))
     }
 }
 
 pub(crate) struct Notify {
-    targets: Vec<Target>,
+    target: Option<Target>,
 }
 
 /// What a target tells about itself, for [`crate::Stats`] to read from
@@ -67,28 +56,24 @@ pub(crate) struct TargetCounters {
 }
 
 impl Notify {
-    pub fn new(targets: &[AlertTarget]) -> Result<Self> {
-        let targets = targets
-            .iter()
-            .map(|target| match target {
-                AlertTarget::Stdout => Target::spawn("alert-stdout", "stdout".into(), write),
-                AlertTarget::Exec(words) => {
-                    ensure!(
-                        is_runnable(&words[0]),
-                        "Alert command {} was not found, or is not executable",
-                        words[0]
-                    );
-                    let words = words.clone();
-                    Target::spawn("alert-exec", words[0].clone(), move |alert| {
-                        run(&words, alert)
-                    })
-                }
+    pub fn new(command: Option<&AlertCommand>) -> Result<Self> {
+        let target = command.map(|AlertCommand(words)| {
+            ensure!(
+                is_runnable(&words[0]),
+                "Alert command {} was not found, or is not executable",
+                words[0]
+            );
+            let words = words.clone();
+            Target::spawn("alert-exec", words[0].clone(), move |alert| {
+                run(&words, alert)
             })
-            .collect::<Result<_>>()?;
-        Ok(Self { targets })
+        });
+        Ok(Self {
+            target: target.transpose()?,
+        })
     }
 
-    /// Alerts handed to `deliver` as they would be written to stdout.
+    /// Alerts handed to `deliver` as they would be to a command.
     #[cfg(test)]
     pub fn to(mut deliver: impl FnMut(&str) + Send + 'static) -> Self {
         let deliver = move |alert: &str| {
@@ -97,21 +82,18 @@ impl Notify {
         };
         let target = Target::spawn("alert-test", "test".into(), deliver).unwrap();
         Self {
-            targets: vec![target],
+            target: Some(target),
         }
     }
 
-    pub fn counters(&self) -> Vec<Arc<TargetCounters>> {
-        let counters = self.targets.iter();
-        counters
-            .map(|target| Arc::clone(&target.counters))
-            .collect()
+    pub fn counters(&self) -> Option<Arc<TargetCounters>> {
+        let target = self.target.as_ref();
+        target.map(|target| Arc::clone(&target.counters))
     }
 
     pub fn send(&self, event: &Event) {
-        let json = serde_json::to_string(event).expect("an event serializes");
-        for target in &self.targets {
-            target.send(json.clone());
+        if let Some(target) = &self.target {
+            target.send(serde_json::to_string(event).expect("an event serializes"));
         }
     }
 
@@ -121,23 +103,27 @@ impl Notify {
     }
 
     fn finish_within(self, limit: Duration) {
+        let Some(Target {
+            counters,
+            tx,
+            pending,
+            thread,
+        }) = self.target
+        else {
+            return;
+        };
+        // The thread stops once the alerts sent are delivered.
+        drop(tx);
         let deadline = Instant::now() + limit;
-        let waiting: Vec<_> = self
-            .targets
-            .into_iter()
-            .map(|target| (target.counters, target.pending, target.thread))
-            .collect();
-        for (counters, pending, thread) in waiting {
-            let name = &counters.name;
-            while !thread.is_finished() && Instant::now() < deadline {
-                thread::sleep(POLL);
-            }
-            if !thread.is_finished() {
-                error!(
-                    "Gave up on {} alerts to {name}, undelivered {limit:?} after detection stopped",
-                    pending.load(Ordering::Relaxed)
-                );
-            }
+        while !thread.is_finished() && Instant::now() < deadline {
+            thread::sleep(POLL);
+        }
+        if !thread.is_finished() {
+            error!(
+                "Gave up on {} alerts to {}, undelivered {limit:?} after detection stopped",
+                pending.load(Ordering::Relaxed),
+                counters.name
+            );
         }
     }
 }
@@ -224,18 +210,10 @@ fn is_runnable(_program: &str) -> bool {
     true
 }
 
-fn write(alert: &str) -> bool {
-    let mut out = io::stdout().lock();
-    let written = writeln!(out, "{alert}").and_then(|()| out.flush());
-    if let Err(e) = &written {
-        error!("Failed to write an alert to stdout: {e}");
-    }
-    written.is_ok()
-}
-
 /// Runs the command for `alert`; false unless it ran and succeeded.
 fn run(words: &[String], alert: &str) -> bool {
     let program = &words[0];
+    debug!("Running alert command {program} with {alert}");
     // The command's output goes to stderr, where it cannot mix with flows
     // written to stdout.
     let spawned = Command::new(program)
@@ -287,21 +265,16 @@ mod tests {
     #[test]
     fn parses_targets() {
         assert_eq!(
-            "stdout".parse::<AlertTarget>().unwrap(),
-            AlertTarget::Stdout
-        );
-        assert_eq!(
-            "exec:///usr/local/bin/notify  --to ops "
-                .parse::<AlertTarget>()
+            "/usr/local/bin/notify  --to ops "
+                .parse::<AlertCommand>()
                 .unwrap(),
-            AlertTarget::Exec(vec![
+            AlertCommand(vec![
                 "/usr/local/bin/notify".into(),
                 "--to".into(),
                 "ops".into()
             ])
         );
-        assert!("exec://  ".parse::<AlertTarget>().is_err());
-        assert!("/usr/local/bin/notify".parse::<AlertTarget>().is_err());
+        assert!("  ".parse::<AlertCommand>().is_err());
     }
 
     #[cfg(unix)]
@@ -314,8 +287,8 @@ mod tests {
         // There, and not executable.
         assert!(!is_runnable("/etc/passwd"));
 
-        let missing = AlertTarget::Exec(vec!["/no/such/program".into()]);
-        let error = Notify::new(&[missing]).err().unwrap();
+        let missing = AlertCommand(vec!["/no/such/program".into()]);
+        let error = Notify::new(Some(&missing)).err().unwrap();
         assert!(error.to_string().contains("/no/such/program"), "{error}");
     }
 
@@ -330,6 +303,7 @@ mod tests {
                 id: "dns@0".into(),
                 rule: "dns".into(),
                 labels: Default::default(),
+                r#match: Default::default(),
                 start: Timestamp::UNIX_EPOCH,
                 end: Timestamp::UNIX_EPOCH,
                 detected: Timestamp::UNIX_EPOCH,

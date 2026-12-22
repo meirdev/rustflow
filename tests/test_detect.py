@@ -7,7 +7,7 @@ seconds 30 to 59 add a flood to 192.0.2.53, UDP port 53.
 
 import itertools
 import json
-import queue
+import os
 import signal
 import socket
 import struct
@@ -104,12 +104,14 @@ def at(second: int) -> str:
 # of them, and `raised` gives the highest of the 3 windows that raised it.
 # Only a window full of the flood reaches 70 Mbps, which updates the alert.
 # It clears 10 s after the last window over.
+MATCH = {"dst_addr": "192.0.2.53/32", "proto": "udp", "dst_port": 53}
 EXPECTED = [
     {
         "event": "raised",
         "id": f"acme-dns-udp@{at(26)}",
         "rule": "acme-dns-udp",
         "labels": {"customer": "acme", "service": "dns"},
+        "match": MATCH,
         "start": at(26),
         "detected": at(32),
         "rates": {"bps": 48_000_000, "pps": 60_000, "fps": 2},
@@ -120,6 +122,7 @@ EXPECTED = [
         "id": f"acme-dns-udp@{at(26)}",
         "rule": "acme-dns-udp",
         "labels": {"customer": "acme", "service": "dns"},
+        "match": MATCH,
         "start": at(26),
         "detected": at(34),
         "rates": {"bps": 80_000_000, "pps": 100_000, "fps": 4},
@@ -130,6 +133,7 @@ EXPECTED = [
         "id": f"acme-dns-udp@{at(26)}",
         "rule": "acme-dns-udp",
         "labels": {"customer": "acme", "service": "dns"},
+        "match": MATCH,
         "start": at(26),
         "end": at(63),
         "detected": at(73),
@@ -153,18 +157,43 @@ def rules(tmp_path: Path) -> Path:
     return path
 
 
-def run(rustflow_bin: Path, capture: Path, *args: str) -> subprocess.CompletedProcess:
+@pytest.fixture
+def alert_command(tmp_path: Path) -> tuple[str, Path]:
+    """An `--alert-exec` command that appends each alert to a file, and the
+    file."""
+    received = tmp_path / "received.ndjson"
+    script = tmp_path / "keep-alerts.sh"
+    script.write_text(f"#!/bin/sh\ncat >> {received}\n")
+    script.chmod(0o755)
+    return str(script), received
+
+
+def alerts_in(path: Path) -> list[dict]:
+    """The alerts written to `path` so far, a line still being written left
+    out."""
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().split("\n")[:-1]]
+
+
+def run(rustflow_bin: Path, capture: Path, *args: str, **kwargs) -> subprocess.CompletedProcess:
     cmd = [
         rustflow_bin, "collect", "--input", f"netflow+pcap://{capture}",
         "--format", "common", "--serialization", "discard", *args,
     ]  # fmt: skip
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=30, **kwargs)
 
 
-def test_alerts_on_stdout(rustflow_bin, capture, rules):
-    result = run(rustflow_bin, capture, "--detect", rules, "--alert", "stdout")
+def test_each_alert_command_run_is_logged_at_debug_level(
+    rustflow_bin, capture, rules, alert_command
+):
+    command, received = alert_command
+    env = {**os.environ, "RUST_LOG": "info,rustflow_detect::notify=debug"}
+    result = run(rustflow_bin, capture, "--detect", rules, "--alert-exec", command, env=env)
     assert result.returncode == 0, result.stderr
-    assert [json.loads(line) for line in result.stdout.splitlines()] == EXPECTED
+    runs = [line for line in result.stderr.splitlines() if "Running alert command" in line]
+    assert [json.loads(line.split(" with ", 1)[1]) for line in runs] == EXPECTED
+    assert alerts_in(received) == EXPECTED
 
 
 def test_alerts_to_a_command(rustflow_bin, capture, rules, tmp_path):
@@ -172,7 +201,7 @@ def test_alerts_to_a_command(rustflow_bin, capture, rules, tmp_path):
     script = tmp_path / "on-alert.sh"
     script.write_text(f"#!/bin/sh\necho handled\ncat >> {received}\n")
     script.chmod(0o755)
-    result = run(rustflow_bin, capture, "--detect", rules, "--alert", f"exec://{script}")
+    result = run(rustflow_bin, capture, "--detect", rules, "--alert-exec", script)
     assert result.returncode == 0, result.stderr
     # The command's own output goes to stderr, never among the flows.
     assert result.stdout == ""
@@ -186,15 +215,16 @@ def test_alerts_to_a_command(rustflow_bin, capture, rules, tmp_path):
     ids=["for every exporter", "for the exporter"],
 )
 def test_records_without_a_sampling_rate_take_the_one_of_the_rules(
-    rustflow_bin, capture, tmp_path, given
+    rustflow_bin, capture, tmp_path, alert_command, given
 ):
     # The capture's records carry no rate: at 1 in 10, the rates are 10
     # times what they hold, and over both thresholds from the start.
     rules = tmp_path / "rules.yaml"
     rules.write_text(RULES.replace("defaults:", given))
-    result = run(rustflow_bin, capture, "--detect", rules, "--alert", "stdout")
+    command, received = alert_command
+    result = run(rustflow_bin, capture, "--detect", rules, "--alert-exec", command)
     assert result.returncode == 0, result.stderr
-    events = [json.loads(line) for line in result.stdout.splitlines()]
+    events = alerts_in(received)
     assert [(e["event"], e["exceeded"], e.get("rates", e.get("peak"))) for e in events] == [
         ("raised", ["bps", "pps"], {"bps": 480_000_000, "pps": 600_000, "fps": 2}),
         ("cleared", ["bps", "pps"], {"bps": 800_000_000, "pps": 1_000_000, "fps": 4}),
@@ -202,7 +232,7 @@ def test_records_without_a_sampling_rate_take_the_one_of_the_rules(
 
 
 def test_an_alert_command_that_cannot_run_stops_the_start(rustflow_bin, capture, rules):
-    result = run(rustflow_bin, capture, "--detect", rules, "--alert", "exec:///no/such/program")
+    result = run(rustflow_bin, capture, "--detect", rules, "--alert-exec", "/no/such/program")
     assert result.returncode != 0
     assert "/no/such/program was not found, or is not executable" in result.stderr
 
@@ -214,16 +244,6 @@ def test_a_bad_rule_is_named(rustflow_bin, capture, tmp_path):
     assert result.returncode != 0
     assert "rule 'acme-dns-udp'" in result.stderr
     assert "dst_port" in result.stderr
-
-
-def test_stdout_cannot_hold_both_flows_and_alerts(rustflow_bin, capture, rules):
-    cmd = [
-        rustflow_bin, "collect", "--input", f"netflow+pcap://{capture}",
-        "--format", "common", "--detect", rules, "--alert", "stdout",
-    ]  # fmt: skip
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-    assert result.returncode != 0
-    assert "--alert stdout" in result.stderr
 
 
 LIVE_RULES = """
@@ -254,7 +274,8 @@ def replace(path: Path, text: str) -> None:
     staged.rename(path)
 
 
-def test_rules_reload_while_collecting(rustflow_bin, tmp_path):
+def test_rules_reload_while_collecting(rustflow_bin, tmp_path, alert_command):
+    command, received = alert_command
     rules = tmp_path / "rules.yaml"
     rules.write_text(LIVE_RULES)
     port = free_port(socket.SOCK_DGRAM)
@@ -264,17 +285,13 @@ def test_rules_reload_while_collecting(rustflow_bin, tmp_path):
             rustflow_bin, "collect", "--input", f"netflow://127.0.0.1:{port}",
             "--format", "common", "--serialization", "discard",
             "--metrics-host", "127.0.0.1", "--metrics-port", str(metrics_port),
-            "--detect", rules, "--alert", "stdout",
+            "--detect", rules, "--alert-exec", command,
         ],
-        stdout=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
     )  # fmt: skip
-    alerts: queue.Queue = queue.Queue()
-    threading.Thread(
-        target=lambda: [alerts.put(json.loads(line)) for line in collector.stdout],
-        daemon=True,
-    ).start()
+    taken = 0
     sending = threading.Event()
     sending.set()
 
@@ -293,10 +310,14 @@ def test_rules_reload_while_collecting(rustflow_bin, tmp_path):
         return urllib.request.urlopen(url, timeout=5).read().decode().splitlines()
 
     def next_alert() -> dict:
-        try:
-            return alerts.get(timeout=10)
-        except queue.Empty:
-            pytest.fail("timed out waiting for an alert")
+        nonlocal taken
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if len(alerts := alerts_in(received)) > taken:
+                taken += 1
+                return alerts[taken - 1]
+            time.sleep(0.05)
+        pytest.fail("timed out waiting for an alert")
 
     sender = threading.Thread(target=flood, daemon=True)
     try:
@@ -306,6 +327,7 @@ def test_rules_reload_while_collecting(rustflow_bin, tmp_path):
         raised = next_alert()
         assert (raised["event"], raised["rule"]) == ("raised", "acme-dns-udp")
         assert raised["labels"] == {"customer": "acme", "service": "dns"}
+        assert raised["match"] == MATCH
         scraped = metrics()
         assert "detect_rules 2" in scraped
         # The flood's records carry no sampling rate, and the rules give none.
@@ -328,7 +350,7 @@ def test_rules_reload_while_collecting(rustflow_bin, tmp_path):
         # A broken file leaves the rules in use, and the alert up.
         replace(rules, LIVE_RULES + LIVE_DNS_RULE.replace("1k", "lots"))
         time.sleep(1)
-        assert alerts.empty()
+        assert len(alerts_in(received)) == taken
 
         # The rule's alert goes with the rule, without waiting for `clear`.
         replace(rules, LIVE_RULES)
