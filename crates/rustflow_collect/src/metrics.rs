@@ -263,7 +263,8 @@ impl Collector for DetectMetrics {
                 };
                 let mut labels = labels.clone();
                 labels.push(("rate", rate));
-                ConstGauge::new(value as f64 / limit).encode(ratio.encode_family(&labels)?)?;
+                ConstGauge::new(value as f64 / limit as f64)
+                    .encode(ratio.encode_family(&labels)?)?;
             }
         }
 

@@ -89,8 +89,8 @@ impl Rates {
     }
 }
 
-fn reached(limit: Option<f64>, rate: u64) -> bool {
-    limit.is_some_and(|limit| rate as f64 >= limit)
+fn reached(limit: Option<u64>, rate: u64) -> bool {
+    limit.is_some_and(|limit| rate >= limit)
 }
 
 impl Threshold {
@@ -735,7 +735,7 @@ mod tests {
 
     const T0: i64 = 1_800_000_000;
 
-    fn rule(pps: f64, window: u32) -> Rule {
+    fn rule(pps: u64, window: u32) -> Rule {
         Rule {
             name: "r".into(),
             labels: BTreeMap::new(),
@@ -751,6 +751,23 @@ mod tests {
                 clear: 60,
             },
         }
+    }
+
+    #[test]
+    fn a_whole_threshold_is_reached_exactly_when_the_rate_is() {
+        let threshold = Threshold {
+            bps: None,
+            pps: Some(1),
+            fps: None,
+        };
+        let window = |packets| Bucket {
+            bytes: 0,
+            packets,
+            records: 1,
+        };
+        // 0.9 and 1 packet a second over 10 seconds.
+        assert!(!threshold.crossed(Rates::over(window(9), 10)));
+        assert!(threshold.crossed(Rates::over(window(10), 10)));
     }
 
     /// Delivers `arrivals(second)` packets in one record each second, and
@@ -797,7 +814,7 @@ mod tests {
     fn raises_after_raise_seconds_and_clears_after_clear_seconds() {
         // 10k pps arrive from second 100 to 399 over 10 pps; a 10 s window
         // reaches 5k pps once it holds 5 seconds of them.
-        let mut detector = Detector::new(vec![rule(5000.0, 10)]);
+        let mut detector = Detector::new(vec![rule(5000, 10)]);
         let flood = 100..400;
         let events = run(&mut detector, 0..600, |s| {
             if flood.contains(&s) { 10_000 } else { 10 }
@@ -822,7 +839,7 @@ mod tests {
     fn a_report_of_a_long_flow_is_averaged_over_the_window() {
         // A record of 60 s at 500 pps every 60 s: 30k packets in one
         // second, 500 pps over a 60 s window.
-        let mut detector = Detector::new(vec![rule(1000.0, 60)]);
+        let mut detector = Detector::new(vec![rule(1000, 60)]);
         let events = run(
             &mut detector,
             0..600,
@@ -830,7 +847,7 @@ mod tests {
         );
         assert!(events.is_empty(), "{events:?}");
 
-        let mut detector = Detector::new(vec![rule(1000.0, 10)]);
+        let mut detector = Detector::new(vec![rule(1000, 10)]);
         let events = run(
             &mut detector,
             0..600,
@@ -844,7 +861,7 @@ mod tests {
 
     #[test]
     fn raises_only_after_raise_seconds_over() {
-        let mut detector = Detector::new(vec![rule(1000.0, 1)]);
+        let mut detector = Detector::new(vec![rule(1000, 1)]);
         let events = run(&mut detector, 0..100, |s| {
             if (50..52).contains(&s) { 5_000 } else { 0 }
         });
@@ -861,7 +878,7 @@ mod tests {
 
     #[test]
     fn raises_again_after_clearing() {
-        let mut detector = Detector::new(vec![rule(1000.0, 10)]);
+        let mut detector = Detector::new(vec![rule(1000, 10)]);
         let events = run(&mut detector, 0..600, |s| {
             if (50..100).contains(&s) || (300..350).contains(&s) {
                 20_000
@@ -878,7 +895,7 @@ mod tests {
 
     #[test]
     fn clears_across_a_gap_in_the_data() {
-        let mut detector = Detector::new(vec![rule(1000.0, 10)]);
+        let mut detector = Detector::new(vec![rule(1000, 10)]);
         let mut events = run(&mut detector, 0..20, |_| 20_000)
             .into_iter()
             .map(|(_, event)| event)
@@ -897,7 +914,7 @@ mod tests {
     fn reload_keeps_rules_by_name_and_clears_the_alerts_of_removed_ones() {
         let named = |name: &str, window| Rule {
             name: name.into(),
-            ..rule(1000.0, window)
+            ..rule(1000, window)
         };
         let mut detector = Detector::new(vec![named("a", 10), named("b", 10)]);
         let mut events = Vec::new();
@@ -955,8 +972,8 @@ mod tests {
 
     #[test]
     fn a_threshold_reached_later_updates_the_alert_once() {
-        let mut both = rule(1000.0, 1);
-        both.threshold.bps = Some(10_000.0);
+        let mut both = rule(1000, 1);
+        both.threshold.bps = Some(10_000);
         both.timing.clear = 2;
         let mut detector = Detector::new(vec![both]);
         let mut events = Vec::new();
@@ -1010,7 +1027,7 @@ mod tests {
 
     #[test]
     fn counters_no_exporter_could_mean_do_not_overflow() {
-        let mut detector = Detector::new(vec![rule(1000.0, 10)]);
+        let mut detector = Detector::new(vec![rule(1000, 10)]);
         let mut events = Vec::new();
         for second in 0..30 {
             detector.advance(T0 + second, &mut events);
@@ -1034,7 +1051,7 @@ mod tests {
 
     #[test]
     fn records_from_before_the_window_are_not_counted() {
-        let mut detector = Detector::new(vec![rule(1000.0, 10)]);
+        let mut detector = Detector::new(vec![rule(1000, 10)]);
         let mut events = Vec::new();
         detector.advance(T0, &mut events);
         detector.add(

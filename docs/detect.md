@@ -81,7 +81,9 @@ value starting with `!` has to be quoted: `tcp_flags: "!ack"`.
 | `pps` | Packets per second      |
 | `fps` | Flow records per second |
 
-A rate is a number with an optional decimal unit, `k`, `m`, `g` or `t`: `300k`, `1.5g`.
+A rate is a whole number per second, with an optional decimal unit, `k`, `m`, `g` or `t`:
+`300k`, `2g`. Fractions such as `1.5g` or `0.5` are refused: write `1500m`. For a rule that
+fires on a single packet, use `pps: 1` with `window: 1s`.
 Give one or more; the alert is raised when any of them is reached. Bytes and packets are
 multiplied by each flow's [sampling rate](#sampling).
 

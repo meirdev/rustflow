@@ -41,10 +41,10 @@ const QUEUE_BATCHES: usize = 64;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Threshold {
     /// Bits per second.
-    pub bps: Option<f64>,
-    pub pps: Option<f64>,
+    pub bps: Option<u64>,
+    pub pps: Option<u64>,
     /// Flow records per second.
-    pub fps: Option<f64>,
+    pub fps: Option<u64>,
 }
 
 /// In seconds.

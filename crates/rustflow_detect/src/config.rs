@@ -304,36 +304,37 @@ fn seconds_or(value: &Option<Scalar>, default: u32) -> Result<u32> {
     Ok(seconds as u32)
 }
 
-/// A rate per second: a number with an optional decimal unit, `k`, `m`,
-/// `g` or `t`, such as `300k` or `1.5g`.
-fn rate(value: &Scalar) -> Result<f64> {
+/// A rate per second: a whole number with an optional decimal unit, `k`,
+/// `m`, `g` or `t`, such as `300k`. Rates over a window are rounded down to
+/// whole numbers, which reach a whole threshold exactly when the unrounded
+/// rates do.
+fn rate(value: &Scalar) -> Result<u64> {
     let rate = match value {
-        Scalar::Number(n) => *n as f64,
+        Scalar::Number(n) => *n,
         Scalar::Text(text) => {
             let text = text.trim();
             let (number, scale) = match text.char_indices().last() {
                 Some((at, unit)) if unit.is_ascii_alphabetic() => {
                     let scale = match unit.to_ascii_lowercase() {
-                        'k' => 1e3,
-                        'm' => 1e6,
-                        'g' => 1e9,
-                        't' => 1e12,
+                        'k' => 1_000,
+                        'm' => 1_000_000,
+                        'g' => 1_000_000_000,
+                        't' => 1_000_000_000_000,
                         _ => bail!("'{text}' has an unknown unit; use k, m, g or t"),
                     };
                     (&text[..at], scale)
                 }
-                _ => (text, 1.0),
+                _ => (text, 1),
             };
-            let number: f64 = number
+            let number: u64 = number
                 .parse()
-                .with_context(|| format!("'{text}' is not a rate such as 300k or 1.5g"))?;
-            number * scale
+                .with_context(|| format!("'{text}' is not a whole rate such as 300k"))?;
+            number
+                .checked_mul(scale)
+                .with_context(|| format!("'{text}' is too large"))?
         }
     };
-    ensure!(
-        rate.is_finite() && rate > 0.0,
-        "'{value}' is not a positive rate"
-    );
+    ensure!(rate > 0, "'{value}' is not a positive rate");
     Ok(rate)
 }
 
@@ -477,8 +478,8 @@ rules:
         assert_eq!(parsed.rules.len(), 4);
         assert_eq!(parsed.rules[0].timing.window, 10);
         let total = &parsed.rules[0];
-        assert_eq!(total.threshold.bps, Some(1e9));
-        assert_eq!(total.threshold.pps, Some(3e5));
+        assert_eq!(total.threshold.bps, Some(1_000_000_000));
+        assert_eq!(total.threshold.pps, Some(300_000));
         assert_eq!(parsed.rules[2].timing.clear, 120);
         let syn = &parsed.conditions[1];
         assert_eq!(
@@ -585,9 +586,32 @@ rules:
     }
 
     #[test]
+    fn rates_are_whole_numbers_per_second() {
+        let rate = |text: &str| rate(&Scalar::Text(text.into()));
+        assert_eq!(rate("300k").unwrap(), 300_000);
+        assert_eq!(rate("2G").unwrap(), 2_000_000_000);
+        assert_eq!(rate("18446744073709551615").unwrap(), u64::MAX);
+        assert_eq!(super::rate(&Scalar::Number(500)).unwrap(), 500);
+        for bad in [
+            "1.5g",
+            "0.5",
+            "0",
+            "0k",
+            "",
+            "k",
+            "-5",
+            "1e3",
+            "5x",
+            "20000000t",
+        ] {
+            assert!(rate(bad).is_err(), "{bad}");
+        }
+        let unquoted = "rules:\n  - name: r\n    threshold: { pps: 0.5 }\n";
+        assert!(parse(unquoted).is_err());
+    }
+
+    #[test]
     fn reads_values() {
-        assert_eq!(rate(&Scalar::Text("1.5g".into())).unwrap(), 1.5e9);
-        assert_eq!(rate(&Scalar::Number(500)).unwrap(), 500.0);
         assert_eq!(
             ports(&Scalar::Text("1024-65535".into())).unwrap(),
             1024..=65535
