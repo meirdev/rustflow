@@ -88,9 +88,11 @@ impl Conditions {
             && test(&self.src_addr, flow.src_addr, |nets, addr| {
                 within(nets, addr)
             })
+            // An IPv4 exporter heard on a dual-stack socket comes as an
+            // IPv4-mapped IPv6 address.
             && test(
                 &self.sampler_address,
-                Some(flow.sampler_address),
+                Some(flow.sampler_address.to_canonical()),
                 |nets, addr| within(nets, addr),
             )
     }
@@ -274,6 +276,21 @@ mod tests {
         assert_eq!(matches(&matcher, &flow("192.0.2.53", 6, 53)), [0, 2, 3]);
         assert_eq!(matches(&matcher, &flow("192.0.2.9", 17, 53)), [0, 2]);
         assert_eq!(matches(&matcher, &flow("2001:db8::1", 17, 53)), [2, 4]);
+    }
+
+    #[test]
+    fn an_ipv4_exporter_matches_when_heard_over_ipv6() {
+        let matcher = Matcher::new(vec![Conditions {
+            sampler_address: net("127.0.0.1/32"),
+            ..Default::default()
+        }]);
+        let mut flow = flow("192.0.2.1", 17, 53);
+        flow.sampler_address = "::ffff:127.0.0.1".parse().unwrap();
+        assert_eq!(matches(&matcher, &flow), [0]);
+        flow.sampler_address = "127.0.0.1".parse().unwrap();
+        assert_eq!(matches(&matcher, &flow), [0]);
+        flow.sampler_address = "::ffff:127.0.0.2".parse().unwrap();
+        assert!(matches(&matcher, &flow).is_empty());
     }
 
     #[test]

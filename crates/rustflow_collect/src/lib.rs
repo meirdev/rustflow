@@ -8,6 +8,7 @@ mod metrics;
 mod schema;
 mod sink;
 
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -158,7 +159,7 @@ where
                 continue;
             }
         };
-        let from = datagram.from;
+        let from = canonical(datagram.from);
         let src = from.ip();
         let payload = datagram.payload;
         let received_ns = i64::try_from(datagram.received.as_nanosecond()).unwrap_or(i64::MAX);
@@ -199,6 +200,12 @@ where
         }
     }
     Ok(())
+}
+
+/// An IPv4 exporter heard on a dual-stack socket comes as an IPv4-mapped
+/// IPv6 address; it is the same exporter as when heard over IPv4.
+fn canonical(from: SocketAddr) -> SocketAddr {
+    SocketAddr::new(from.ip().to_canonical(), from.port())
 }
 
 fn open(input: &Input, recv_buffer: usize) -> Result<Feed> {
