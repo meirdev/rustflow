@@ -18,14 +18,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # rustfmt.toml uses options only nightly rustfmt has.
+      # rustfmt.toml uses options only nightly rustfmt has. The nightly is
+      # pinned to the Makefile's RUSTFMT_TOOLCHAIN, as a newer rustfmt formats
+      # some code differently.
       - name: Install nightly toolchain
-        uses: dtolnay/rust-toolchain@nightly
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: nightly-2026-06-15
           components: rustfmt
 
       - name: Rust formatting
-        run: cargo +nightly fmt --check
+        run: cargo +nightly-2026-06-15 fmt --check
 
       - uses: oven-sh/setup-bun@v2
         with:
