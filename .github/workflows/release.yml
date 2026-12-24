@@ -24,6 +24,12 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
+      # `collect --detect`; rustflow_collect depends on it
+      - name: Publish rustflow_detect
+        run: cargo publish -p rustflow_detect
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
       # `rustflow collect`
       - name: Publish rustflow_collect
         run: cargo publish -p rustflow_collect

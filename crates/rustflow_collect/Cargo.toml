@@ -9,6 +9,7 @@ description = "Flow collector for NetFlow, IPFIX and sFlow; the `rustflow collec
 [dependencies]
 anyhow.workspace = true
 rustflow_core = { workspace = true, features = ["pcap", "serde"] }
+rustflow_detect.workspace = true
 clap.workspace = true
 prometheus-client = "0.25.1"
 rustc-hash.workspace = true

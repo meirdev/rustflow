@@ -51,6 +51,7 @@ impl ReloadDriver {
 
     pub fn start(
         self,
+        thread: &str,
         mut callback: impl FnMut(ReloadEvent) + Send + 'static,
     ) -> Result<ReloadGuard> {
         let Self {
@@ -63,15 +64,11 @@ impl ReloadDriver {
         let worker = if policy == ReloadPolicy::Never {
             None
         } else {
-            Some(
-                thread::Builder::new()
-                    .name("enrichment-reload".into())
-                    .spawn(move || {
-                        while let Some(event) = next(policy, &rx) {
-                            callback(event);
-                        }
-                    })?,
-            )
+            Some(thread::Builder::new().name(thread.into()).spawn(move || {
+                while let Some(event) = next(policy, &rx) {
+                    callback(event);
+                }
+            })?)
         };
 
         Ok(ReloadGuard {

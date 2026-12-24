@@ -8,6 +8,7 @@ mod metrics;
 mod schema;
 mod sink;
 
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,14 +18,19 @@ use std::{io, thread};
 use anyhow::{Context, Result, bail};
 pub use args::CollectArgs;
 use args::{FlowType, Input, InputOptions};
+use enrich::config::DEFAULT_DEBOUNCE;
+use enrich::table::reload::{ReloadDriver, ReloadEvent, ReloadGuard, ReloadPolicy};
 use enrich::{EnrichmentEngine, parse_enrich_arg};
 use field::Field;
+use jiff::Timestamp;
 use log::{error, info, warn};
+use prometheus_client::metrics::counter::Counter;
 use rustflow_core::common_flow::ExtraFields;
 use rustflow_core::information_element::Registry;
 use rustflow_core::reader::{
     NetflowProcessor, PcapSource, Processor, ReadError, Recv, SflowProcessor, Source, UdpSource,
 };
+use rustflow_detect::{Detection, DetectionGone, Probe, Reloader, Rules};
 use schema::Schema;
 use serde::Serialize;
 use sink::OutputFormat;
@@ -69,6 +75,7 @@ fn ingest(
     decoding: &Decoding,
     metrics: Arc<metrics::Metrics>,
     output: Producer,
+    probe: Option<Probe>,
     shutdown: &Shutdown,
 ) {
     let result = match feed.flow_type {
@@ -83,6 +90,7 @@ fn ingest(
                 decoding.format,
                 metrics,
                 output,
+                probe,
                 shutdown,
             )
         }
@@ -92,13 +100,29 @@ fn ingest(
             decoding.format,
             metrics,
             output,
+            probe,
             shutdown,
         ),
     };
-    // Without an encoder nothing more can be written; stop the other
-    // sources too.
-    if let Err(EncoderGone) = result {
+    // Without the encoder nothing more is written, and without detection
+    // no alert is raised; stop the other sources too.
+    if let Err(Downstream) = result {
         shutdown.request();
+    }
+}
+
+/// A thread the ingest threads feed is gone.
+struct Downstream;
+
+impl From<EncoderGone> for Downstream {
+    fn from(_: EncoderGone) -> Self {
+        Self
+    }
+}
+
+impl From<DetectionGone> for Downstream {
+    fn from(_: DetectionGone) -> Self {
+        Self
     }
 }
 
@@ -108,8 +132,9 @@ fn collect<P: Processor>(
     format: OutputFormat,
     metrics: Arc<metrics::Metrics>,
     mut output: Producer,
+    mut probe: Option<Probe>,
     shutdown: &Shutdown,
-) -> Result<(), EncoderGone>
+) -> Result<(), Downstream>
 where
     P::Packet: Serialize,
 {
@@ -119,6 +144,9 @@ where
         let datagram = match feed.source.recv() {
             Ok(Recv::Datagram(datagram)) => datagram,
             Ok(Recv::Timeout) => {
+                if let Some(probe) = &mut probe {
+                    probe.idle(Timestamp::now())?;
+                }
                 output.flush()?;
                 continue;
             }
@@ -131,7 +159,7 @@ where
                 continue;
             }
         };
-        let from = datagram.from;
+        let from = canonical(datagram.from);
         let src = from.ip();
         let payload = datagram.payload;
         let received_ns = i64::try_from(datagram.received.as_nanosecond()).unwrap_or(i64::MAX);
@@ -147,9 +175,20 @@ where
                 }
                 Err(error) => Err(error),
             },
-            OutputFormat::Common => output.push(|flows| {
-                processor.process(from, payload, datagram.received, datagram.now, flows)
-            })?,
+            OutputFormat::Common => {
+                let mut observed = Ok(());
+                let processed = output.push(|flows| {
+                    let start = flows.len();
+                    let processed =
+                        processor.process(from, payload, datagram.received, datagram.now, flows);
+                    if let Some(probe) = &mut probe {
+                        observed = probe.observe(datagram.received, &flows[start..]);
+                    }
+                    processed
+                })?;
+                observed?;
+                processed
+            }
         };
 
         match processed {
@@ -161,6 +200,12 @@ where
         }
     }
     Ok(())
+}
+
+/// An IPv4 exporter heard on a dual-stack socket comes as an IPv4-mapped
+/// IPv6 address; it is the same exporter as when heard over IPv4.
+fn canonical(from: SocketAddr) -> SocketAddr {
+    SocketAddr::new(from.ip().to_canonical(), from.port())
 }
 
 fn open(input: &Input, recv_buffer: usize) -> Result<Feed> {
@@ -222,6 +267,47 @@ fn load_ie_registry(path: Option<&Path>) -> Result<Registry> {
         );
     }
     Ok(registry)
+}
+
+fn load_rules(path: &Path) -> Result<Rules> {
+    let rules = Rules::load(path)
+        .with_context(|| format!("Failed to load rules from {}", path.display()))?;
+    info!(
+        "Loaded {} rules from {}",
+        rules.rules().len(),
+        path.display()
+    );
+    if rules.unindexed() > 0 {
+        info!(
+            "{} rules have neither dst_addr nor src_addr, so every flow is tested against them",
+            rules.unindexed()
+        );
+    }
+    Ok(rules)
+}
+
+/// Reloads the `--detect` rules whenever their file changes. When the new
+/// rules fail to load, the ones in use stay.
+fn watch_rules(path: &Path, reloader: Reloader, failures: Counter) -> Result<ReloadGuard> {
+    let policy = ReloadPolicy::Watch {
+        debounce: DEFAULT_DEBOUNCE,
+    };
+    let driver = ReloadDriver::new(path, policy)
+        .with_context(|| format!("Failed to watch {}", path.display()))?;
+    let path = path.to_path_buf();
+    let guard = driver.start("rules-reload", move |event| match event {
+        ReloadEvent::Reload => match load_rules(&path) {
+            Ok(rules) => reloader.reload(rules),
+            Err(e) => {
+                failures.inc();
+                error!("{e:#}; keeping the rules in use");
+            }
+        },
+        ReloadEvent::WatcherError(message) => {
+            error!("Watcher error on {}: {message}", path.display());
+        }
+    })?;
+    Ok(guard)
 }
 
 /// Loads the tables of the `--enrich` arguments. Their lookup keys are the
@@ -304,6 +390,19 @@ pub fn run(cli: CollectArgs) -> Result<()> {
             .context("Failed to start the metrics server")?;
     }
 
+    let detection = cli.detect.as_deref().map(load_rules).transpose()?;
+    let detection = detection
+        .map(|rules| Detection::spawn(rules, cli.alert_exec.as_ref()))
+        .transpose()?;
+    let rules_watch = match (&cli.detect, &detection) {
+        (Some(path), Some(detection)) => {
+            metrics.detect.attach(detection.stats());
+            let failures = metrics.detect.reload_failures.clone();
+            Some(watch_rules(path, detection.reloader(), failures)?)
+        }
+        _ => None,
+    };
+
     let sink = sink::build(&sink_config, schema, &metrics.output)?;
     let output = Pipeline::spawn(sink, extra_kinds, enrichment, metrics.output.clone())
         .context("Failed to start the encoder thread")?;
@@ -323,10 +422,11 @@ pub fn run(cli: CollectArgs) -> Result<()> {
             let decoding = decoding.clone();
             let metrics = Arc::clone(&metrics);
             let producer = output.producer();
+            let probe = detection.as_ref().map(Detection::probe);
             let shutdown = shutdown.clone();
             thread::Builder::new()
                 .name(format!("ingest-{index}"))
-                .spawn(move || ingest(&mut feed, &decoding, metrics, producer, &shutdown))
+                .spawn(move || ingest(&mut feed, &decoding, metrics, producer, probe, &shutdown))
         })
         .collect::<io::Result<_>>()
         .context("Failed to start an ingest thread")?;
@@ -336,6 +436,11 @@ pub fn run(cli: CollectArgs) -> Result<()> {
     }
 
     output.drain().context("Failed to finalize output")?;
+    if let Some(detection) = detection {
+        // The watcher holds a reloader, which keeps detection running.
+        drop(rules_watch);
+        detection.finish().context("Failed to finish detection")?;
+    }
     if panicked {
         bail!("An ingest thread panicked");
     }
