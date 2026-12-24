@@ -3,17 +3,17 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.25.0"
+version = "0.26.0"
 edition = "2024"
 license = "BSD-3-Clause"
 repository = "https://github.com/meirdev/rustflow"
 
 [workspace.dependencies]
-rustflow_core = { path = "crates/rustflow_core", version = "0.25.0" }
-rustflow_collect = { path = "crates/rustflow_collect", version = "0.25.0" }
-rustflow_detect = { path = "crates/rustflow_detect", version = "0.25.0" }
-rustflow_generate = { path = "crates/rustflow_generate", version = "0.25.0" }
-rustflow_export = { path = "crates/rustflow_export", version = "0.25.0" }
+rustflow_core = { path = "crates/rustflow_core", version = "0.26.0" }
+rustflow_collect = { path = "crates/rustflow_collect", version = "0.26.0" }
+rustflow_detect = { path = "crates/rustflow_detect", version = "0.26.0" }
+rustflow_generate = { path = "crates/rustflow_generate", version = "0.26.0" }
+rustflow_export = { path = "crates/rustflow_export", version = "0.26.0" }
 
 anyhow = "1.0"
 clap = { version = "4.5.60", features = ["derive"] }
