@@ -98,7 +98,14 @@ pub(super) fn record_flow(
             })
         }
     };
-    finish(flow);
+    if flow.etype.is_none()
+        && let Some(address) = flow.src_addr.or(flow.dst_addr)
+    {
+        flow.etype = Some(match address {
+            IpAddr::V4(_) => ETHER_TYPE_IPV4,
+            IpAddr::V6(_) => ETHER_TYPE_IPV6,
+        });
+    }
 }
 
 fn set_field(flow: &mut CommonFlow, export: &ExportTime, id: ElementId, value: &Value) {
@@ -215,18 +222,6 @@ fn set_field(flow: &mut CommonFlow, export: &ExportTime, id: ElementId, value: &
         }
 
         _ => {}
-    }
-}
-
-fn finish(flow: &mut CommonFlow) {
-    if flow.etype.is_none() {
-        flow.etype = flow
-            .src_addr
-            .or(flow.dst_addr)
-            .map(|address| match address {
-                IpAddr::V4(_) => ETHER_TYPE_IPV4,
-                IpAddr::V6(_) => ETHER_TYPE_IPV6,
-            });
     }
 }
 

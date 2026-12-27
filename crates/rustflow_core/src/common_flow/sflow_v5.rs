@@ -78,7 +78,6 @@ fn add_header(flow: &mut CommonFlow, sampled: &SampledHeader) {
         HeaderProtocol::Mpls => Protocol::Mpls,
         _ => return,
     };
-    // The header is clipped; what was read before the end still counts.
     dissect(flow, protocol, &mut sampled.header.as_slice());
 }
 

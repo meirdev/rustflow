@@ -1,51 +1,43 @@
 use crate::information_element::ElementId;
 use crate::value::Value;
 
+/// What a record states about sampling, each as sent.
 #[derive(Debug, Default)]
 pub(super) struct SamplingParams {
-    rate: Option<u32>,
-    packet_interval: Option<u32>,
-    packet_space: Option<u32>,
-    size: Option<u32>,
-    population: Option<u32>,
+    rate: Option<u64>,
+    packet_interval: Option<u64>,
+    packet_space: Option<u64>,
+    size: Option<u64>,
+    population: Option<u64>,
     sampler: Option<u64>,
-    template: Option<u16>,
+    template: Option<u64>,
 }
 
 impl SamplingParams {
     /// Whether [`observe`](Self::observe) reads `id`. A template with none
     /// of these has the same sampling rate for all its records.
     pub(super) fn reads(id: ElementId) -> bool {
-        matches!(
-            id,
-            ElementId::SAMPLING_INTERVAL
-                | ElementId::SAMPLER_RANDOM_INTERVAL
-                | ElementId::SAMPLING_PACKET_INTERVAL
-                | ElementId::SAMPLING_PACKET_SPACE
-                | ElementId::SAMPLING_SIZE
-                | ElementId::SAMPLING_POPULATION
-                | ElementId::SAMPLER_ID
-                | ElementId::SELECTOR_ID
-                | ElementId::TEMPLATE_ID
-        )
+        Self::default().param(id).is_some()
     }
 
     pub(super) fn observe(&mut self, id: ElementId, value: &Value) {
-        let number = || value.as_u64().and_then(|n| u32::try_from(n).ok());
-        match id {
-            ElementId::SAMPLING_INTERVAL | ElementId::SAMPLER_RANDOM_INTERVAL => {
-                self.rate = number();
-            }
-            ElementId::SAMPLING_PACKET_INTERVAL => self.packet_interval = number(),
-            ElementId::SAMPLING_PACKET_SPACE => self.packet_space = number(),
-            ElementId::SAMPLING_SIZE => self.size = number(),
-            ElementId::SAMPLING_POPULATION => self.population = number(),
-            ElementId::SAMPLER_ID | ElementId::SELECTOR_ID => self.sampler = value.as_u64(),
-            ElementId::TEMPLATE_ID => {
-                self.template = value.as_u64().and_then(|n| u16::try_from(n).ok());
-            }
-            _ => {}
+        if let Some(param) = self.param(id) {
+            *param = value.as_u64();
         }
+    }
+
+    fn param(&mut self, id: ElementId) -> Option<&mut Option<u64>> {
+        let param = match id {
+            ElementId::SAMPLING_INTERVAL | ElementId::SAMPLER_RANDOM_INTERVAL => &mut self.rate,
+            ElementId::SAMPLING_PACKET_INTERVAL => &mut self.packet_interval,
+            ElementId::SAMPLING_PACKET_SPACE => &mut self.packet_space,
+            ElementId::SAMPLING_SIZE => &mut self.size,
+            ElementId::SAMPLING_POPULATION => &mut self.population,
+            ElementId::SAMPLER_ID | ElementId::SELECTOR_ID => &mut self.sampler,
+            ElementId::TEMPLATE_ID => &mut self.template,
+            _ => return None,
+        };
+        Some(param)
     }
 
     pub(super) fn sampler(&self) -> Option<u64> {
@@ -53,7 +45,7 @@ impl SamplingParams {
     }
 
     pub(super) fn template(&self) -> Option<u16> {
-        self.template
+        self.template?.try_into().ok()
     }
 
     /// The 1-in-N rate. The PSAMP pairs (RFC 5477) select
@@ -63,9 +55,16 @@ impl SamplingParams {
     /// A `samplingPacketInterval` on its own is read as the rate, which is
     /// how many exporters use it.
     pub(super) fn rate(&self) -> Option<u32> {
-        self.rate
-            .or_else(|| whole_ratio(self.size?, self.population?.into()))
-            .or_else(|| match (self.packet_interval, self.packet_space) {
+        let [rate, size, population, interval, space] = [
+            self.rate,
+            self.size,
+            self.population,
+            self.packet_interval,
+            self.packet_space,
+        ]
+        .map(|param| u32::try_from(param?).ok());
+        rate.or_else(|| whole_ratio(size?, population?.into()))
+            .or_else(|| match (interval, space) {
                 (Some(interval), Some(space)) => {
                     whole_ratio(interval, u64::from(interval) + u64::from(space))
                 }

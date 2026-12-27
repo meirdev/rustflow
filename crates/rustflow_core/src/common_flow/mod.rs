@@ -22,9 +22,7 @@ pub use self::options::ExporterOptions;
 pub use self::sflow_v5::from_sflow_v5;
 use crate::mac_address::MacAddress;
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::EnumString, strum::IntoStaticStr,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::IntoStaticStr)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "SCREAMING_SNAKE_CASE"))]
 #[strum(serialize_all = "SCREAMING_SNAKE_CASE")]
@@ -36,6 +34,7 @@ pub enum FlowType {
 }
 
 impl FlowType {
+    /// The name in metrics, unlike the `NETFLOW_V5` of a flow and of messages.
     pub fn name(self) -> &'static str {
         match self {
             Self::NetflowV5 => "netflow_v5",

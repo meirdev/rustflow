@@ -56,8 +56,6 @@ pub fn from_ipfix(
             // template.
             let section = sections.then(|| packet_section(fields, record)).flatten();
             if let Some((protocol, mut octets)) = section {
-                // The octets are clipped; what was read before the end
-                // still counts.
                 dissect(flow, protocol, &mut octets);
             }
             record_flow(flow, &export, fields, record, &sampling);
