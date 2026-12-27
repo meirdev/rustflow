@@ -17,7 +17,6 @@ anyhow.workspace = true
 clap.workspace = true
 jiff.workspace = true
 log.workspace = true
-ctrlc.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

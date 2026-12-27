@@ -30,7 +30,6 @@ parquet = { version = "60.2.0", default-features = false, features = ["arrow", "
 arrow-array = "60.2.0"
 arrow-ipc = "60.2.0"
 arrow-schema = "60.2.0"
-ctrlc.workspace = true
 arrayvec = "0.7"
 prost = { version = "0.14", default-features = false, features = ["std"] }
 process-wrap.workspace = true

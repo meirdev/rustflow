@@ -4,6 +4,7 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::str::FromStr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use clap::Args as ClapArgs;
@@ -407,8 +408,9 @@ fn join<T: fmt::Display>(values: &[T]) -> String {
         .join(",")
 }
 
-/// Run the IPFIX flow generator.
-pub fn run(args: GenerateArgs) -> anyhow::Result<()> {
+/// Runs the IPFIX flow generator until it has sent `--count` packets or
+/// `stop` is set, as on Ctrl-C or SIGTERM.
+pub fn run(args: GenerateArgs, stop: Arc<AtomicBool>) -> anyhow::Result<()> {
     let mut generator = IpfixGenerator::new(&args)?;
 
     println!("IPFIX Generator");
@@ -458,7 +460,7 @@ pub fn run(args: GenerateArgs) -> anyhow::Result<()> {
 
     let mut next_deadline = Instant::now();
 
-    loop {
+    while !stop.load(Ordering::Relaxed) {
         if last_template.elapsed() >= args.template_interval {
             generator.send_templates()?;
             generator.send_options()?;

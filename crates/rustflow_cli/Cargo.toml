@@ -21,4 +21,6 @@ rustflow_collect.workspace = true
 rustflow_generate.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+ctrlc.workspace = true
 env_logger.workspace = true
+log.workspace = true

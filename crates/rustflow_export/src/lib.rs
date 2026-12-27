@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 pub use args::ExportArgs;
 use capture::Capture;
 use exporter::Exporter;
@@ -34,7 +34,9 @@ fn report_drops(capture: &mut dyn Capture, total: &mut u64) {
     }
 }
 
-pub fn run(args: ExportArgs) -> Result<()> {
+/// Exports until `stop` is set, as on Ctrl-C or SIGTERM, and then exports
+/// the flows it still holds.
+pub fn run(args: ExportArgs, stop: Arc<AtomicBool>) -> Result<()> {
     info!("Configuration:");
     info!(
         "  Interface: {} ({:?} capture)",
@@ -74,21 +76,12 @@ pub fn run(args: ExportArgs) -> Result<()> {
 
     info!("Starting packet capture and export");
 
-    let running = Arc::new(AtomicBool::new(true));
-    let stop = Arc::clone(&running);
-
-    ctrlc::set_handler(move || {
-        warn!("Received shutdown signal, flushing...");
-        stop.store(false, Ordering::SeqCst);
-    })
-    .context("Failed to set the shutdown handler")?;
-
     let mut last_check = Instant::now();
     let check_interval = Duration::from_secs(1);
     let mut last_drop_report = Instant::now();
     let mut dropped = 0;
 
-    while running.load(Ordering::SeqCst) {
+    while !stop.load(Ordering::Relaxed) {
         // Returns within about a second, so the timers below run on an idle
         // link too.
         if let Some(frame) = capture.next_frame() {
@@ -124,7 +117,7 @@ pub fn run(args: ExportArgs) -> Result<()> {
         }
     }
 
-    info!("Shutting down, exporting what is left...");
+    info!("Exporting what is left");
     if let Err(e) = exporter.send(meter.take_all()) {
         error!("Failed to export: {}", e);
     }

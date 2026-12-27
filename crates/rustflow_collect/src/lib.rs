@@ -11,6 +11,7 @@ mod sink;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use anyhow::{Context, Result, bail};
 pub use args::CollectArgs;
@@ -20,7 +21,7 @@ use enrich::table::reload::{ReloadDriver, ReloadEvent, ReloadGuard, ReloadPolicy
 use enrich::{EnrichmentEngine, parse_enrich_arg};
 use field::Field;
 use ingest::{Decoding, Feed, Ingest, Shutdown};
-use log::{error, info, warn};
+use log::{error, info};
 use prometheus_client::metrics::counter::Counter;
 use rustflow_core::common_flow::ExtraFields;
 use rustflow_core::information_element::Registry;
@@ -130,24 +131,13 @@ fn build_schema(extra: &[Field], enriched: &[Field], selected: &[String]) -> Res
     }
 }
 
-/// Request shutdown on Ctrl-C or SIGTERM so the pipeline can drain and
-/// finalize output, including Parquet footers. A second signal forces exit.
-fn install_shutdown_handler(shutdown: Shutdown) {
-    if let Err(e) = ctrlc::set_handler(move || {
-        if shutdown.request() {
-            warn!("Forced exit");
-            std::process::exit(1);
-        }
-        info!("Shutting down, draining output");
-    }) {
-        error!("Failed to install the shutdown handler: {e}");
-    }
-}
-
-pub fn run(cli: CollectArgs) -> Result<()> {
+/// Collects until the inputs end or `stop` is set, as on Ctrl-C or SIGTERM,
+/// and then drains the pipeline and finalizes the output, including Parquet
+/// footers.
+pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
     let sink_config = cli.sink_config()?;
     let metrics = Arc::new(metrics::Metrics::new());
-    let shutdown = Shutdown::default();
+    let shutdown = Shutdown(stop);
 
     let registry = load_ie_registry(cli.ie_mapping.as_deref())?;
     let extra_fields = cli
@@ -200,8 +190,6 @@ pub fn run(cli: CollectArgs) -> Result<()> {
         template_timeout: cli.template_timeout,
         extra_fields: ExtraFields::new(extra_fields.iter().map(|field| field.id)),
     };
-
-    install_shutdown_handler(shutdown.clone());
 
     let threads: Vec<_> = feeds
         .into_iter()

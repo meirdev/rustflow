@@ -27,12 +27,11 @@ use crate::sink::pipeline::{CHUNK_FLUSH_TIMEOUT, EncoderGone, Producer};
 /// requested on Ctrl-C or SIGTERM, or when a thread the collector needs is
 /// gone.
 #[derive(Clone, Default)]
-pub struct Shutdown(Arc<AtomicBool>);
+pub struct Shutdown(pub Arc<AtomicBool>);
 
 impl Shutdown {
-    /// Returns whether shutdown had already been requested.
-    pub fn request(&self) -> bool {
-        self.0.swap(true, Ordering::SeqCst)
+    fn request(&self) {
+        self.0.store(true, Ordering::SeqCst);
     }
 
     fn requested(&self) -> bool {
