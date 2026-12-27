@@ -27,10 +27,6 @@ pub struct OutputMetrics {
 }
 
 impl OutputMetrics {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Counters are registered without `_total`; the encoder appends it.
     pub fn register(&self, registry: &mut Registry) {
         registry.register(

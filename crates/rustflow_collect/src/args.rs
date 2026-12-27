@@ -157,8 +157,7 @@ pub struct CollectArgs {
     /// Raise an alert when the traffic matching a rule crosses its
     /// threshold. FILE holds the rules, in YAML; see docs/detect.md.
     /// The file is reloaded when it changes. Alerts are logged, and also go
-    /// to --alert-exec. Requires
-    /// `--format common`
+    /// to --alert-exec. Requires `--format common`
     #[arg(long, value_name = "FILE")]
     pub(crate) detect: Option<PathBuf>,
 
@@ -374,7 +373,7 @@ fn check_interval(interval: Duration, level: Option<u8>) -> Result<()> {
 fn examples(period: u64) -> String {
     [3600, 1800, 600, 300, 60, 30, 10]
         .into_iter()
-        .filter(|candidate| period.is_multiple_of(*candidate) && *candidate <= period)
+        .filter(|candidate| period.is_multiple_of(*candidate))
         .take(3)
         .map(|secs| {
             if secs >= 3600 {

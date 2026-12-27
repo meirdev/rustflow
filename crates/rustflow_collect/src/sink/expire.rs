@@ -84,7 +84,7 @@ fn remove_file(path: &Path) -> io::Result<()> {
 /// Runs an [`Expiry`] on its own thread: once right away, then at every
 /// interval.
 pub struct Expirer {
-    _tx: Sender<()>,
+    stop: Sender<()>,
     worker: JoinHandle<()>,
 }
 
@@ -95,12 +95,12 @@ impl Expirer {
         let worker = thread::Builder::new()
             .name("expire".into())
             .spawn(move || run(expiry, every, &metrics, rx))?;
-        Ok(Self { _tx: tx, worker })
+        Ok(Self { stop: tx, worker })
     }
 
     /// Lets a sweep in progress complete, then stops.
     pub fn finish(self) {
-        drop(self._tx);
+        drop(self.stop);
         let _ = self.worker.join();
     }
 }
@@ -168,7 +168,7 @@ mod tests {
             Hook::ExpireExec,
             &format!("touch {}/%t", heard.display()),
             root,
-            &OutputMetrics::new(),
+            &OutputMetrics::default(),
         )
         .unwrap();
         let mut expiry = expiry(root, Duration::from_secs(86400));

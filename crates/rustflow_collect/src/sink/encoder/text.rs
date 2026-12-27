@@ -100,6 +100,7 @@ fn write_segments(segments: &[u16], out: &mut Vec<u8>) {
         if i > 0 {
             out.push(b':');
         }
+        // The segment's bits, rounded up to whole hex digits.
         let digits = (19 - segment.leading_zeros() as usize) / 4;
         for digit in (0..digits.max(1)).rev() {
             out.push(HEX[usize::from(segment >> (4 * digit)) & 0xf]);

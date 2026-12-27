@@ -25,6 +25,8 @@ pub(crate) enum ReloadEvent {
     WatcherError(String),
 }
 
+/// Made before the first load and started after it: a file is watched from
+/// `new` on, so a change during that load is not missed.
 pub(crate) struct ReloadDriver {
     policy: ReloadPolicy,
     watcher: Option<Watcher>,

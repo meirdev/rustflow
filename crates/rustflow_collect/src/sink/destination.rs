@@ -90,22 +90,13 @@ fn claim_final_name(tmp: &Path, wanted: &Path) -> io::Result<PathBuf> {
                 std::fs::remove_file(tmp)?;
                 return Ok(candidate);
             }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return claim_by_rename(tmp, wanted),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(_) if candidate.exists() => {}
+            Err(_) => {
+                std::fs::rename(tmp, &candidate)?;
+                return Ok(candidate);
+            }
         }
-    }
-    Err(io::Error::other(format!(
-        "no free name after {MAX_NAME_ATTEMPTS} attempts"
-    )))
-}
-
-fn claim_by_rename(tmp: &Path, wanted: &Path) -> io::Result<PathBuf> {
-    for candidate in candidates(wanted) {
-        if candidate.exists() {
-            continue;
-        }
-        std::fs::rename(tmp, &candidate)?;
-        return Ok(candidate);
     }
     Err(io::Error::other(format!(
         "no free name after {MAX_NAME_ATTEMPTS} attempts"

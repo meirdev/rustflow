@@ -310,10 +310,10 @@ impl Metrics {
         let input = InputMetrics::default();
         input.register(&mut registry);
 
-        let enrichment = TableMetrics::new();
+        let enrichment = TableMetrics::default();
         enrichment.register(&mut registry);
 
-        let output = OutputMetrics::new();
+        let output = OutputMetrics::default();
         output.register(&mut registry);
 
         let detect = DetectMetrics::default();
@@ -420,11 +420,17 @@ impl ExporterMetrics {
             .undecoded_sets
             .inc_by(summary.undecoded_sets as u64);
         match summary.sequence {
-            Sequence::Gap { missing } => counters.sequence_missing.inc_by(missing.into()),
-            Sequence::Late { recovered } => counters.sequence_recovered.inc_by(recovered.into()),
-            Sequence::Restarted => counters.sequence_restarts.inc(),
-            _ => 0,
-        };
+            Sequence::Gap { missing } => {
+                counters.sequence_missing.inc_by(missing.into());
+            }
+            Sequence::Late { recovered } => {
+                counters.sequence_recovered.inc_by(recovered.into());
+            }
+            Sequence::Restarted => {
+                counters.sequence_restarts.inc();
+            }
+            _ => {}
+        }
     }
 
     pub fn record_parse_error(&mut self, src: IpAddr, version: &'static str, bytes: usize) {
