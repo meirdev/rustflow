@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 pub use args::ExportArgs;
 use exporter::Exporter;
 use log::{error, info, warn};
@@ -58,20 +58,20 @@ pub fn run(args: ExportArgs) -> Result<()> {
     info!("Starting packet capture and export");
 
     let running = Arc::new(AtomicBool::new(true));
-    let r = running.clone();
+    let stop = Arc::clone(&running);
 
     ctrlc::set_handler(move || {
         warn!("Received shutdown signal, flushing...");
-        r.store(false, Ordering::SeqCst);
+        stop.store(false, Ordering::SeqCst);
     })
-    .expect("Error setting Ctrl-C handler");
+    .context("Failed to set the shutdown handler")?;
 
     let mut last_check = Instant::now();
     let check_interval = Duration::from_secs(1);
 
     while running.load(Ordering::SeqCst) {
-        // Capture packets (has 1-second timeout, so loop continues even without
-        // packets)
+        // Returns within about a second, so the timers below run on an idle
+        // link too.
         if let Some(frame) = capture.next_frame() {
             meter.observe(&frame);
         }

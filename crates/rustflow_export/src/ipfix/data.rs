@@ -4,53 +4,38 @@ use jiff::Timestamp;
 use rustflow_core::value::Value;
 
 use crate::capture::Link;
+use crate::flow::Flow;
 use crate::ipfix::template::{FLOW_IPV4_TEMPLATE_ID, FLOW_IPV6_TEMPLATE_ID, packet_template_id};
 use crate::sampler::Sampling;
 
-#[derive(Debug, Clone)]
-pub struct FlowData {
-    pub source_ip: IpAddr,
-    pub destination_ip: IpAddr,
-    pub protocol: u8,
-    pub source_port: u16,
-    pub destination_port: u16,
-    pub octet_count: u64,
-    pub packet_count: u64,
-    pub tcp_flags: u16,
-    pub flow_start: Timestamp,
-    pub flow_end: Timestamp,
-    pub flow_end_reason: u8,
-}
-
-impl FlowData {
+/// A flow as a record of the flow template of its address family.
+impl Flow {
     pub fn template_id(&self) -> u16 {
-        match self.source_ip {
+        match self.key.source_ip {
             IpAddr::V4(_) => FLOW_IPV4_TEMPLATE_ID,
             IpAddr::V6(_) => FLOW_IPV6_TEMPLATE_ID,
         }
     }
 
-    fn ip_version(&self) -> u8 {
-        match self.source_ip {
+    pub fn to_record(&self) -> Vec<Value> {
+        let key = &self.key;
+        let ip_version = match key.source_ip {
             IpAddr::V4(_) => 4,
             IpAddr::V6(_) => 6,
-        }
-    }
-
-    pub fn to_record(&self) -> Vec<Value> {
+        };
         vec![
-            address(self.source_ip),
-            address(self.destination_ip),
-            Value::Unsigned8(self.ip_version()),
-            Value::Unsigned8(self.protocol),
-            Value::Unsigned16(self.source_port),
-            Value::Unsigned16(self.destination_port),
+            address(key.source_ip),
+            address(key.destination_ip),
+            Value::Unsigned8(ip_version),
+            Value::Unsigned8(key.protocol),
+            Value::Unsigned16(key.source_port),
+            Value::Unsigned16(key.destination_port),
             Value::Unsigned64(self.octet_count),
             Value::Unsigned64(self.packet_count),
             Value::Unsigned16(self.tcp_flags),
             unix_millis(self.flow_start),
             unix_millis(self.flow_end),
-            Value::Unsigned8(self.flow_end_reason),
+            Value::Unsigned8(self.flow_end_reason.map_or(0, u8::from)),
         ]
     }
 }
@@ -79,10 +64,12 @@ impl PacketData {
         packet_template_id(self.link)
     }
 
-    pub fn to_record(&self) -> Vec<Value> {
+    pub fn into_record(self) -> Vec<Value> {
         vec![
+            // The element is 16 bits wide; a longer frame, as segmentation
+            // offload makes, is sent as the most it holds.
             Value::Unsigned16(u16::try_from(self.length).unwrap_or(u16::MAX)),
-            Value::OctetArray(self.section.clone()),
+            Value::OctetArray(self.section),
         ]
     }
 }
@@ -90,32 +77,18 @@ impl PacketData {
 /// `selectorAlgorithm` for systematic count-based sampling (RFC 5477).
 const SYSTEMATIC_COUNT_BASED: u16 = 1;
 
-#[derive(Debug)]
-pub struct OptionsData {
-    pub observation_domain_id: u32,
-    pub sampling: Sampling,
-}
-
-impl OptionsData {
-    pub fn new(observation_domain_id: u32, sampling: Sampling) -> Self {
-        Self {
-            observation_domain_id,
-            sampling,
-        }
+/// The record of the options template, which says how packets are sampled.
+pub fn options_record(observation_domain_id: u32, sampling: Sampling) -> Vec<Value> {
+    let mut values = vec![Value::Unsigned32(observation_domain_id)];
+    match sampling {
+        Sampling::Count { interval } => values.extend([
+            Value::Unsigned32(interval),
+            Value::Unsigned16(SYSTEMATIC_COUNT_BASED),
+            Value::Unsigned32(1),
+            Value::Unsigned32(interval.saturating_sub(1)),
+        ]),
     }
-
-    pub fn to_record(&self) -> Vec<Value> {
-        let mut values = vec![Value::Unsigned32(self.observation_domain_id)];
-        match self.sampling {
-            Sampling::Count { interval } => values.extend([
-                Value::Unsigned32(interval),
-                Value::Unsigned16(SYSTEMATIC_COUNT_BASED),
-                Value::Unsigned32(1),
-                Value::Unsigned32(interval.saturating_sub(1)),
-            ]),
-        }
-        values
-    }
+    values
 }
 
 #[cfg(test)]
@@ -159,7 +132,7 @@ mod tests {
                     Set::Templates(templates),
                     Set::Data(DataSet {
                         template,
-                        records: vec![packet.to_record(); 2],
+                        records: vec![packet.clone().into_record(); 2],
                     }),
                 ],
             };

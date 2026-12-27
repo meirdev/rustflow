@@ -7,8 +7,6 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 use rustflow_core::information_element::FlowEndReason;
 
-use crate::ipfix::data::FlowData;
-
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
 pub struct FlowKey {
     pub source_ip: IpAddr,
@@ -78,22 +76,6 @@ impl Flow {
         self.tcp_flags |= tcp_flags;
         self.flow_end = seen.time;
         self.last_seen = seen.instant;
-    }
-
-    pub fn to_flow_data(&self) -> FlowData {
-        FlowData {
-            source_ip: self.key.source_ip,
-            destination_ip: self.key.destination_ip,
-            protocol: self.key.protocol,
-            source_port: self.key.source_port,
-            destination_port: self.key.destination_port,
-            octet_count: self.octet_count,
-            packet_count: self.packet_count,
-            tcp_flags: self.tcp_flags,
-            flow_start: self.flow_start,
-            flow_end: self.flow_end,
-            flow_end_reason: self.flow_end_reason.map_or(0, u8::from),
-        }
     }
 }
 

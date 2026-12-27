@@ -32,7 +32,7 @@ const BLOCK_TIMEOUT_MS: u32 = 100;
 pub const SNAPLEN: u32 = 2048;
 
 /// Classic BPF `ret k`: accept the packet, truncated to `k` bytes.
-const BPF_RET: u16 = 0x06;
+pub const BPF_RET: u16 = 0x06;
 
 pub struct AfPacket {
     socket: OwnedFd,
@@ -164,7 +164,7 @@ impl AfPacket {
         let ring = Ring::map(&socket, (BLOCK_SIZE * BLOCK_NR) as usize)
             .map_err(|e| anyhow!("Failed to mmap ring buffer: {}", e))?;
 
-        let ifindex = get_interface_index(&socket, interface)?;
+        let ifindex = interface_index(interface)?;
 
         let addr = libc::sockaddr_ll {
             sll_family: libc::AF_PACKET as u16,
@@ -386,40 +386,16 @@ fn take_error(socket: &OwnedFd) -> io::Result<Option<io::Error>> {
     Ok((error != 0).then(|| io::Error::from_raw_os_error(error)))
 }
 
-fn get_interface_index(socket: &OwnedFd, interface: &str) -> Result<libc::c_int> {
-    let ifname = CString::new(interface)?;
-    // SAFETY: `ifreq` is plain data, for which all zeros is a valid value.
-    let mut ifr: libc::ifreq = unsafe { mem::zeroed() };
-
-    // Copy interface name (max 15 chars + null)
-    let name_bytes = ifname.as_bytes_with_nul();
-    let copy_len = name_bytes.len().min(libc::IFNAMSIZ);
-    // SAFETY: `copy_len` is within both the name and `ifr_name`, which is
-    // IFNAMSIZ long.
-    unsafe {
-        ptr::copy_nonoverlapping(
-            name_bytes.as_ptr(),
-            ifr.ifr_name.as_mut_ptr().cast(),
-            copy_len,
-        );
-    }
-
-    // ioctl request type differs between glibc (c_ulong) and musl (c_int)
-    #[cfg(target_env = "musl")]
-    let request = libc::SIOCGIFINDEX as libc::c_int;
-    #[cfg(not(target_env = "musl"))]
-    let request = libc::SIOCGIFINDEX as libc::c_ulong;
-
-    // SAFETY: SIOCGIFINDEX reads and writes one `ifreq`, `ifr`.
-    let ret = unsafe { libc::ioctl(socket.as_raw_fd(), request, &mut ifr) };
-    if ret < 0 {
+fn interface_index(interface: &str) -> Result<libc::c_int> {
+    let name = CString::new(interface)?;
+    // SAFETY: `name` is a NUL-terminated string.
+    let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+    if index == 0 {
         return Err(anyhow!(
             "Interface '{}' not found: {}",
             interface,
             io::Error::last_os_error()
         ));
     }
-
-    // SAFETY: a successful SIOCGIFINDEX sets `ifru_ifindex`.
-    Ok(unsafe { ifr.ifr_ifru.ifru_ifindex })
+    Ok(libc::c_int::try_from(index)?)
 }
