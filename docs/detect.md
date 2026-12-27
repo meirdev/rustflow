@@ -221,8 +221,8 @@ curl -fsS -m 10 -H 'Content-Type: application/json' --data-binary @- "$ALERT_URL
 - Its standard output and standard error go to `collect`'s standard error, never among the
   flows.
 - A command that exits unsuccessfully is logged; it is not retried.
-- A command still running after 30 seconds is killed, so the alerts after it are not held
-  up.
+- A command still running after 30 seconds is killed, with everything it started, so the
+  alerts after it are not held up.
 - Alerts wait for the command in a queue of 1,024; when it is full, new ones are dropped and
   an error is logged.
 - With `RUST_LOG=debug`, each run is logged with the JSON the command is given, to check a

@@ -1496,11 +1496,13 @@ dependencies = [
  "ipnet",
  "jiff",
  "log",
+ "process-wrap",
  "rustc-hash",
  "rustflow_core",
  "serde",
  "serde-saphyr",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

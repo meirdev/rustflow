@@ -1,5 +1,4 @@
-use std::io::{self, Write};
-use std::process::{Command, Stdio};
+use std::io::{self, PipeReader, Write};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -7,8 +6,9 @@ use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use log::{debug, error};
+use process_wrap::std::CommandWrap;
 
 use crate::Event;
 
@@ -65,7 +65,7 @@ impl Notify {
             );
             let words = words.clone();
             Target::spawn("alert-exec", words[0].clone(), move |alert| {
-                run(&words, alert)
+                run(&words, alert, TIMEOUT)
             })
         });
         Ok(Self {
@@ -78,7 +78,7 @@ impl Notify {
     pub fn to(mut deliver: impl FnMut(&str) + Send + 'static) -> Self {
         let deliver = move |alert: &str| {
             deliver(alert);
-            true
+            Ok(())
         };
         let target = Target::spawn("alert-test", "test".into(), deliver).unwrap();
         Self {
@@ -139,11 +139,10 @@ struct Target {
 }
 
 impl Target {
-    /// `deliver` tells whether it delivered the alert; it logs why not.
     fn spawn(
         thread: &str,
         name: String,
-        mut deliver: impl FnMut(&str) -> bool + Send + 'static,
+        mut deliver: impl FnMut(&str) -> Result<()> + Send + 'static,
     ) -> Result<Self> {
         let (tx, rx) = mpsc::sync_channel::<String>(QUEUE);
         let counters = Arc::new(TargetCounters {
@@ -157,7 +156,8 @@ impl Target {
             .name(thread.into())
             .spawn(move || {
                 for alert in rx {
-                    if !deliver(&alert) {
+                    if let Err(e) = deliver(&alert) {
+                        error!("Alert command {}: {e:#}", counted.name);
                         counted.failed.fetch_add(1, Ordering::Relaxed);
                     }
                     delivered.fetch_sub(1, Ordering::Relaxed);
@@ -210,50 +210,47 @@ fn is_runnable(_program: &str) -> bool {
     true
 }
 
-/// Runs the command for `alert`; false unless it ran and succeeded.
-fn run(words: &[String], alert: &str) -> bool {
+/// Runs the command for `alert`; an error unless it succeeds in time.
+fn run(words: &[String], alert: &str, timeout: Duration) -> Result<()> {
     let program = &words[0];
     debug!("Running alert command {program} with {alert}");
-    // The command's output goes to stderr, where it cannot mix with flows
-    // written to stdout.
-    let spawned = Command::new(program)
-        .args(&words[1..])
-        .stdin(Stdio::piped())
-        .stdout(io::stderr())
-        .spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(e) => {
-            error!("Alert command {program} could not run: {e}");
-            return false;
-        }
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        // A command may exit without reading it.
-        let _ = writeln!(stdin, "{alert}");
-    }
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = Instant::now() + timeout;
+    let input = input(alert)?;
+    let mut command = CommandWrap::with_new(program, |command| {
+        // The command's output goes to stderr, where it cannot mix with
+        // flows written to stdout.
+        command.args(&words[1..]).stdin(input).stdout(io::stderr());
+    });
+    // Killing the command then kills everything it started too
+    #[cfg(unix)]
+    command.wrap(process_wrap::std::ProcessGroup::leader());
+    #[cfg(windows)]
+    command.wrap(process_wrap::std::JobObject);
+    let mut child = command.spawn().context("could not run")?;
     loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                if !status.success() {
-                    error!("Alert command {program} failed: {status}");
-                }
-                return status.success();
-            }
-            Ok(None) if Instant::now() < deadline => thread::sleep(POLL),
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                error!("Alert command {program} ran over {TIMEOUT:?} and was killed");
-                return false;
-            }
-            Err(e) => {
-                error!("Alert command {program} was lost: {e}");
-                return false;
-            }
+        if let Some(status) = child.try_wait()? {
+            ensure!(status.success(), "failed: {status}");
+            return Ok(());
         }
+        if Instant::now() >= deadline {
+            let _ = child.start_kill();
+            let _ = child.wait();
+            bail!("ran over {timeout:?} and was killed");
+        }
+        thread::sleep(POLL);
     }
+}
+
+/// A pipe to read `alert` from. A thread writes it: a full pipe blocks the
+/// writer, so a command that does not read would hold up its own timeout.
+/// The write ends, at the latest, once nothing has the pipe open to read.
+fn input(alert: &str) -> Result<PipeReader> {
+    let (reader, mut writer) = io::pipe()?;
+    let line = format!("{alert}\n");
+    thread::Builder::new()
+        .name("alert-input".into())
+        .spawn(move || writer.write_all(line.as_bytes()))?;
+    Ok(reader)
 }
 
 #[cfg(test)]
@@ -290,6 +287,29 @@ mod tests {
         let missing = AlertCommand(vec!["/no/such/program".into()]);
         let error = Notify::new(Some(&missing)).err().unwrap();
         assert!(error.to_string().contains("/no/such/program"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_does_not_read_its_input_is_killed_in_time() {
+        let more_than_a_pipe_holds = "x".repeat(1 << 20);
+        let words = ["sleep".into(), "5".into()];
+        let started = Instant::now();
+        let error = run(&words, &more_than_a_pipe_holds, Duration::from_millis(200)).unwrap_err();
+        assert!(error.to_string().contains("killed"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_is_killed_with_everything_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("survived");
+        let script = format!("(sleep 0.5; touch '{}') & wait", marker.display());
+        let words = ["sh".into(), "-c".into(), script];
+        assert!(run(&words, "{}", Duration::from_millis(100)).is_err());
+        thread::sleep(Duration::from_millis(800));
+        assert!(!marker.exists());
     }
 
     #[test]

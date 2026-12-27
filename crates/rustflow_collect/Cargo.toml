@@ -33,7 +33,7 @@ arrow-schema = "60.2.0"
 ctrlc.workspace = true
 arrayvec = "0.7"
 prost = { version = "0.14", default-features = false, features = ["std"] }
-process-wrap = { version = "10.0.1", default-features = false, features = ["std", "process-group", "job-object"] }
+process-wrap.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
