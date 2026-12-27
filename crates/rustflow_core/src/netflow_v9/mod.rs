@@ -71,10 +71,10 @@ pub struct ScopeField {
 
 pub type FlowSet = Set<ScopeField>;
 
-pub type TemplateRef = crate::template::TemplateRef<ScopeField>;
+type TemplateRef = crate::template::TemplateRef<ScopeField>;
 
 fn resolve(template: TemplateRef, registry: &Registry) -> ResolvedTemplate<ScopeField> {
-    let (scope_fields, fields) = split_fields(&template);
+    let (scope_fields, fields) = template.split_fields();
     // A scope value is a number, of the width its template gives it.
     let scope_types = scope_fields.iter().map(|_| Some(DataType::Unsigned64));
     let types = fields
@@ -87,16 +87,8 @@ fn resolve(template: TemplateRef, registry: &Registry) -> ResolvedTemplate<Scope
     }
 }
 
-/// The scope fields, which only an options template has, and the others.
-fn split_fields(template: &TemplateRef) -> (&[ScopeField], &[FieldSpecifier]) {
-    match template {
-        TemplateRef::Data(template) => (&[], &template.fields),
-        TemplateRef::Options(template) => (&template.scope_fields, &template.option_fields),
-    }
-}
-
 fn field_lengths(template: &TemplateRef) -> impl Iterator<Item = u16> {
-    let (scope_fields, fields) = split_fields(template);
+    let (scope_fields, fields) = template.split_fields();
     let scope_lengths = scope_fields.iter().map(|scope| scope.length);
     scope_lengths.chain(fields.iter().map(|field| field.field_length))
 }

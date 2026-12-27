@@ -44,7 +44,6 @@ impl FieldSpecifier {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub enum TemplateRef<S = FieldSpecifier> {
     Data(Arc<Template>),
     Options(Arc<OptionsTemplate<S>>),
@@ -57,14 +56,19 @@ impl<S> TemplateRef<S> {
             Self::Options(template) => template.template_id,
         }
     }
+
+    /// The scope fields, which only an options template has, and the others.
+    pub(crate) fn split_fields(&self) -> (&[S], &[FieldSpecifier]) {
+        match self {
+            Self::Data(template) => (&[], &template.fields),
+            Self::Options(template) => (&template.scope_fields, &template.option_fields),
+        }
+    }
 }
 
 impl TemplateRef {
     pub fn fields(&self) -> impl Iterator<Item = &FieldSpecifier> {
-        let (scope_fields, fields): (&[_], &[_]) = match self {
-            Self::Data(template) => (&[], &template.fields),
-            Self::Options(template) => (&template.scope_fields, &template.option_fields),
-        };
+        let (scope_fields, fields) = self.split_fields();
         scope_fields.iter().chain(fields)
     }
 }

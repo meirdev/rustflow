@@ -24,7 +24,8 @@ pub enum Set<S = FieldSpecifier> {
     OptionsTemplates(Vec<Arc<OptionsTemplate<S>>>),
     Data(DataSet<Template>),
     OptionsData(DataSet<OptionsTemplate<S>>),
-    /// A data set whose template is not known, or does not match it.
+    /// A data set whose template is not known, does not match it, or has too
+    /// many empty fields to be safe to decode.
     Undecoded {
         set_id: u16,
         #[cfg_attr(feature = "serde", serde(serialize_with = "hex::serialize"))]
@@ -81,20 +82,11 @@ impl serde::Serialize for DataSet<OptionsTemplate> {
 fn serialize_templates<S, T>(templates: &T, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: serde::Serializer,
-    T: serde::Serialize + ?Sized,
-{
-    one_field(serializer, "templates", templates)
-}
-
-#[cfg(feature = "serde")]
-fn one_field<S, T>(serializer: S, name: &'static str, value: &T) -> Result<S::Ok, S::Error>
-where
-    S: serde::Serializer,
-    T: serde::Serialize + ?Sized,
+    T: serde::Serialize,
 {
     use serde::ser::SerializeStruct;
 
-    let mut object = serializer.serialize_struct("Set", 1)?;
-    object.serialize_field(name, value)?;
-    object.end()
+    let mut set = serializer.serialize_struct("Set", 1)?;
+    set.serialize_field("templates", templates)?;
+    set.end()
 }
