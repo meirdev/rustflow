@@ -3,6 +3,7 @@ use std::fmt;
 use bytes::BufMut;
 
 use super::{NtpTimestamp, Value};
+use crate::information_element::DataType;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -23,6 +24,49 @@ impl fmt::Display for EncodeError {
 }
 
 impl std::error::Error for EncodeError {}
+
+impl DataType {
+    /// Whether a field of this type can hold `value`. An integer or a float
+    /// may be of another width: its field can be shorter than the type
+    /// (RFC 7011 §6.2), or longer in what exporters send. Octets are what a
+    /// value that did not decode is kept as, and null is never encoded.
+    pub(crate) fn admits(self, value: &Value) -> bool {
+        match value {
+            Value::Unsigned8(_)
+            | Value::Unsigned16(_)
+            | Value::Unsigned32(_)
+            | Value::Unsigned64(_)
+            | Value::Unsigned256(_) => matches!(
+                self,
+                Self::Unsigned8
+                    | Self::Unsigned16
+                    | Self::Unsigned32
+                    | Self::Unsigned64
+                    | Self::Unsigned256
+            ),
+            Value::Signed8(_) | Value::Signed16(_) | Value::Signed32(_) | Value::Signed64(_) => {
+                matches!(
+                    self,
+                    Self::Signed8 | Self::Signed16 | Self::Signed32 | Self::Signed64
+                )
+            }
+            Value::Float32(_) | Value::Float64(_) => matches!(self, Self::Float32 | Self::Float64),
+            Value::Boolean(_) => self == Self::Boolean,
+            Value::MacAddress(_) => self == Self::MacAddress,
+            Value::String(_) => self == Self::String,
+            Value::DateTimeSeconds(_) => self == Self::DateTimeSeconds,
+            Value::DateTimeMilliseconds(_) => self == Self::DateTimeMilliseconds,
+            Value::DateTimeMicroseconds(_) => self == Self::DateTimeMicroseconds,
+            Value::DateTimeNanoseconds(_) => self == Self::DateTimeNanoseconds,
+            Value::Ipv4Address(_) => self == Self::Ipv4Address,
+            Value::Ipv6Address(_) => self == Self::Ipv6Address,
+            Value::BasicList(_) => self == Self::BasicList,
+            Value::SubTemplateList(_) => self == Self::SubTemplateList,
+            Value::SubTemplateMultiList(_) => self == Self::SubTemplateMultiList,
+            Value::OctetArray(_) | Value::Null => true,
+        }
+    }
+}
 
 pub fn encode_value(
     out: &mut impl BufMut,
@@ -195,7 +239,6 @@ mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr};
 
     use super::*;
-    use crate::information_element::DataType;
     use crate::value::MacAddress;
 
     fn encoded(value: &Value, length: u16) -> std::result::Result<Vec<u8>, EncodeError> {
@@ -327,5 +370,19 @@ mod tests {
             let bytes = encoded(&value, length).unwrap();
             assert_eq!(data_type.decode(&bytes), Ok(value), "{data_type}");
         }
+    }
+
+    #[test]
+    fn types_admit_their_own_kind_of_value() {
+        assert!(DataType::Unsigned64.admits(&Value::Unsigned8(1)));
+        assert!(DataType::Unsigned8.admits(&Value::Unsigned32(1)));
+        assert!(DataType::Float64.admits(&Value::Float32(1.5)));
+        assert!(DataType::Ipv4Address.admits(&Value::OctetArray(vec![1])));
+
+        assert!(!DataType::Unsigned64.admits(&Value::Signed64(1)));
+        assert!(!DataType::Unsigned64.admits(&Value::Float64(1.5)));
+        assert!(!DataType::Unsigned64.admits(&Value::String("12345678".into())));
+        assert!(!DataType::Ipv4Address.admits(&Value::Unsigned32(1)));
+        assert!(!DataType::DateTimeMilliseconds.admits(&Value::DateTimeSeconds(1)));
     }
 }

@@ -5,8 +5,10 @@ use jiff::Timestamp;
 
 pub use self::encoder::{EncodeError, encode_packet};
 pub use self::parser::Parser;
+use crate::information_element::{DataType, Registry};
 pub use crate::set::DataSet;
 use crate::set::Set;
+use crate::template::ResolvedTemplate;
 pub use crate::template::{FieldSpecifier, OptionsTemplate, Template};
 
 const VERSION: u16 = 9;
@@ -70,6 +72,34 @@ pub struct ScopeField {
 pub type FlowSet = Set<ScopeField>;
 
 pub type TemplateRef = crate::template::TemplateRef<ScopeField>;
+
+fn resolve(template: TemplateRef, registry: &Registry) -> ResolvedTemplate<ScopeField> {
+    let (scope_fields, fields) = split_fields(&template);
+    // A scope value is a number, of the width its template gives it.
+    let scope_types = scope_fields.iter().map(|_| Some(DataType::Unsigned64));
+    let types = fields
+        .iter()
+        .map(|field| registry.data_type(field.element_id()));
+    let data_types = scope_types.chain(types).collect();
+    ResolvedTemplate {
+        template,
+        data_types,
+    }
+}
+
+/// The scope fields, which only an options template has, and the others.
+fn split_fields(template: &TemplateRef) -> (&[ScopeField], &[FieldSpecifier]) {
+    match template {
+        TemplateRef::Data(template) => (&[], &template.fields),
+        TemplateRef::Options(template) => (&template.scope_fields, &template.option_fields),
+    }
+}
+
+fn field_lengths(template: &TemplateRef) -> impl Iterator<Item = u16> {
+    let (scope_fields, fields) = split_fields(template);
+    let scope_lengths = scope_fields.iter().map(|scope| scope.length);
+    scope_lengths.chain(fields.iter().map(|field| field.field_length))
+}
 
 #[derive(
     Debug,

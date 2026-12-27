@@ -4,10 +4,12 @@ use std::time::Instant;
 
 use jiff::Timestamp;
 use libfuzzer_sys::fuzz_target;
+use rustflow_core::information_element::Registry;
 use rustflow_core::reader::{NetflowPacket, NetflowProcessor, Processor};
 use rustflow_core::{ipfix, netflow_v5, netflow_v9};
 
 fuzz_target!(|data: &[u8]| {
+    let registry = Registry::iana();
     let mut processor = NetflowProcessor::default();
     let from = ([192, 0, 2, 1], 2055).into();
     let now = Instant::now();
@@ -33,8 +35,12 @@ fuzz_target!(|data: &[u8]| {
         encoded.clear();
         let _ = match &packet {
             NetflowPacket::V5(packet) => netflow_v5::encode_packet(&mut encoded, packet).is_ok(),
-            NetflowPacket::V9(packet) => netflow_v9::encode_packet(&mut encoded, packet).is_ok(),
-            NetflowPacket::Ipfix(packet) => ipfix::encode_packet(&mut encoded, packet).is_ok(),
+            NetflowPacket::V9(packet) => {
+                netflow_v9::encode_packet(&mut encoded, packet, &registry).is_ok()
+            }
+            NetflowPacket::Ipfix(packet) => {
+                ipfix::encode_packet(&mut encoded, packet, &registry).is_ok()
+            }
         };
     }
     let _ = processor.process(from, rest, Timestamp::UNIX_EPOCH, now, &mut flows);

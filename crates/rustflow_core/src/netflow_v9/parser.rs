@@ -103,23 +103,8 @@ impl Parser {
 
     fn insert(&mut self, source_id: SourceId, template: TemplateRef) {
         let key = (source_id, template.template_id());
-        let (scope_fields, fields) = split_fields(&template);
-        // A scope value is a number, of the width its template gives it.
-        let scope_types = scope_fields.iter().map(|_| Some(DataType::Unsigned64));
-        let data_types = scope_types
-            .chain(fields.iter().map(|field| self.data_type(field)))
-            .collect();
-        let template = ResolvedTemplate {
-            template,
-            data_types,
-        };
+        let template = resolve(template, &self.registry);
         self.templates.insert_at(key, template, self.now);
-    }
-
-    fn data_type(&self, field: &FieldSpecifier) -> Option<DataType> {
-        self.registry
-            .get(field.element_id())
-            .map(|element| element.data_type)
     }
 
     fn decode_data_flow_set(&self, source_id: SourceId, flow_set_id: u16, body: &[u8]) -> FlowSet {
@@ -130,7 +115,7 @@ impl Parser {
         let Some(resolved) = self.templates.get_at(&(source_id, flow_set_id), self.now) else {
             return undecoded();
         };
-        let record_length = field_lengths(&resolved.template).sum();
+        let record_length = field_lengths(&resolved.template).map(usize::from).sum();
         if !resolved.is_decodable(record_length) {
             return undecoded();
         }
@@ -162,7 +147,7 @@ fn decode_record(template: &ResolvedTemplate<ScopeField>, mut record: &[u8]) -> 
     field_lengths(&template.template)
         .zip(&template.data_types)
         .map(|(length, data_type)| {
-            let (value, rest) = record.split_at(length);
+            let (value, rest) = record.split_at(length.into());
             record = rest;
             data_type
                 .unwrap_or(DataType::OctetArray)
@@ -183,22 +168,6 @@ fn parse_records<'i, T>(
         records.push(record.parse_next(body)?);
     }
     Ok(records)
-}
-
-/// The scope fields, which only an options template has, and the others.
-fn split_fields(template: &TemplateRef) -> (&[ScopeField], &[FieldSpecifier]) {
-    match template {
-        TemplateRef::Data(template) => (&[], &template.fields),
-        TemplateRef::Options(template) => (&template.scope_fields, &template.option_fields),
-    }
-}
-
-fn field_lengths(template: &TemplateRef) -> impl Iterator<Item = usize> {
-    let (scope_fields, fields) = split_fields(template);
-    let scope_lengths = scope_fields.iter().map(|scope| scope.length);
-    scope_lengths
-        .chain(fields.iter().map(|field| field.field_length))
-        .map(usize::from)
 }
 
 fn parse_header(input: &mut &[u8]) -> Result<Header> {

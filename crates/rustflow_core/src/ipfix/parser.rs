@@ -108,18 +108,7 @@ impl Parser {
     /// since what is learned changes.
     fn insert(&mut self, domain: DomainId, template: TemplateRef) {
         let key = (domain, template.template_id());
-        let data_types = template
-            .fields()
-            .map(|field| {
-                self.registry
-                    .get(field.element_id())
-                    .map(|element| element.data_type)
-            })
-            .collect();
-        let template = ResolvedTemplate {
-            template,
-            data_types,
-        };
+        let template = resolve(template, &self.registry);
         self.templates.insert_at(key, template, self.now);
     }
 

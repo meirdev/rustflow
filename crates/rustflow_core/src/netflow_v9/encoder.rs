@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::Arc;
 
 use bytes::BufMut;
 
@@ -28,6 +29,11 @@ pub enum EncodeError {
         template_id: u16,
         fields: usize,
         values: usize,
+    },
+    WrongType {
+        template_id: u16,
+        field: usize,
+        data_type: DataType,
     },
     Value {
         template_id: u16,
@@ -66,6 +72,14 @@ impl fmt::Display for EncodeError {
                 f,
                 "a record of template {template_id} has {values} values for {fields} fields"
             ),
+            Self::WrongType {
+                template_id,
+                field,
+                data_type,
+            } => write!(
+                f,
+                "field {field} of template {template_id} is of type {data_type}, its value is not"
+            ),
             Self::Value {
                 template_id, field, ..
             } => write!(
@@ -87,9 +101,11 @@ impl std::error::Error for EncodeError {
 
 type Result<T = ()> = std::result::Result<T, EncodeError>;
 
-pub fn encode_packet(out: &mut impl BufMut, packet: &Packet) -> Result<usize> {
+/// Values are checked against the types `registry` gives their elements;
+/// those of elements it does not have are not.
+pub fn encode_packet(out: &mut impl BufMut, packet: &Packet, registry: &Registry) -> Result<usize> {
     let mut buffer = Vec::new();
-    encode_message(&mut buffer, packet)?;
+    encode_message(&mut buffer, packet, registry)?;
     let needed = buffer.len();
     let remaining = out.remaining_mut();
     if remaining < needed {
@@ -99,7 +115,7 @@ pub fn encode_packet(out: &mut impl BufMut, packet: &Packet) -> Result<usize> {
     Ok(needed)
 }
 
-fn encode_message(out: &mut Vec<u8>, packet: &Packet) -> Result {
+fn encode_message(out: &mut Vec<u8>, packet: &Packet, registry: &Registry) -> Result {
     let Packet { header, flow_sets } = packet;
     let Header {
         version,
@@ -117,10 +133,10 @@ fn encode_message(out: &mut Vec<u8>, packet: &Packet) -> Result {
     out.put_u32(source_id);
     flow_sets
         .iter()
-        .try_for_each(|flow_set| encode_flow_set(out, flow_set))
+        .try_for_each(|flow_set| encode_flow_set(out, flow_set, registry))
 }
 
-fn encode_flow_set(out: &mut Vec<u8>, flow_set: &FlowSet) -> Result {
+fn encode_flow_set(out: &mut Vec<u8>, flow_set: &FlowSet, registry: &Registry) -> Result {
     let start = out.len();
     let flow_set_id = match flow_set {
         FlowSet::Templates(_) => TEMPLATE_FLOW_SET_ID,
@@ -150,31 +166,12 @@ fn encode_flow_set(out: &mut Vec<u8>, flow_set: &FlowSet) -> Result {
             OPTIONS_TEMPLATE_RECORD_HEADER_LENGTH
         }
         FlowSet::Data(data) => {
-            let template = &data.template;
-            let lengths = || template.fields.iter().map(|field| field.field_length);
-            for record in &data.records {
-                encode_record(
-                    out,
-                    template.template_id,
-                    lengths(),
-                    template.fields.len(),
-                    record,
-                )?;
-            }
-            lengths().map(usize::from).sum()
+            let template = TemplateRef::Data(Arc::clone(&data.template));
+            encode_records(out, template, &data.records, registry)?
         }
         FlowSet::OptionsData(data) => {
-            let template = &data.template;
-            for record in &data.records {
-                encode_record(
-                    out,
-                    template.template_id,
-                    options_field_lengths(template),
-                    template.scope_fields.len() + template.option_fields.len(),
-                    record,
-                )?;
-            }
-            options_field_lengths(template).map(usize::from).sum()
+            let template = TemplateRef::Options(Arc::clone(&data.template));
+            encode_records(out, template, &data.records, registry)?
         }
         // As sent: any padding is already in the body.
         FlowSet::Undecoded { body, .. } => {
@@ -262,21 +259,48 @@ fn encode_field_specifier(out: &mut Vec<u8>, template_id: u16, field: &FieldSpec
     Ok(())
 }
 
+/// Returns the length of a record.
+fn encode_records(
+    out: &mut Vec<u8>,
+    template: TemplateRef,
+    records: &[Vec<Value>],
+    registry: &Registry,
+) -> Result<usize> {
+    let template = resolve(template, registry);
+    records
+        .iter()
+        .try_for_each(|record| encode_record(out, &template, record))?;
+    Ok(field_lengths(&template.template).map(usize::from).sum())
+}
+
 fn encode_record(
     out: &mut Vec<u8>,
-    template_id: u16,
-    lengths: impl Iterator<Item = u16>,
-    fields: usize,
+    template: &ResolvedTemplate<ScopeField>,
     values: &[Value],
 ) -> Result {
-    if values.len() != fields {
+    let ResolvedTemplate {
+        template,
+        data_types,
+    } = template;
+    let template_id = template.template_id();
+    if values.len() != data_types.len() {
         return Err(EncodeError::RecordLength {
             template_id,
-            fields,
+            fields: data_types.len(),
             values: values.len(),
         });
     }
-    for (field, (length, value)) in lengths.zip(values).enumerate() {
+    let fields = field_lengths(template).zip(data_types).zip(values);
+    for (field, ((length, data_type), value)) in fields.enumerate() {
+        if let Some(data_type) = *data_type
+            && !data_type.admits(value)
+        {
+            return Err(EncodeError::WrongType {
+                template_id,
+                field,
+                data_type,
+            });
+        }
         encode_value(out, value, length).map_err(|error| EncodeError::Value {
             template_id,
             field,
@@ -286,35 +310,62 @@ fn encode_record(
     Ok(())
 }
 
-fn options_field_lengths(template: &OptionsTemplate<ScopeField>) -> impl Iterator<Item = u16> + '_ {
-    let scope = template.scope_fields.iter().map(|scope| scope.length);
-    let options = template
-        .option_fields
-        .iter()
-        .map(|field| field.field_length);
-    scope.chain(options)
-}
-
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use super::*;
+
+    fn encode(flow_set: FlowSet) -> Result {
+        let header = Header {
+            version: VERSION,
+            count: 1,
+            sys_uptime: 0,
+            unix_secs: 0,
+            sequence_number: 0,
+            source_id: 0,
+        };
+        let flow_sets = vec![flow_set];
+        let packet = Packet { header, flow_sets };
+        encode_packet(&mut Vec::new(), &packet, &Registry::iana()).map(drop)
+    }
+
+    #[test]
+    fn values_of_another_type_are_refused() {
+        // For the system scope and octetDeltaCount.
+        let options = |values| {
+            encode(FlowSet::OptionsData(DataSet {
+                template: Arc::new(OptionsTemplate {
+                    template_id: 256,
+                    scope_fields: vec![ScopeField {
+                        field_type: ScopeType::System,
+                        length: 4,
+                    }],
+                    option_fields: vec![FieldSpecifier {
+                        information_element_id: 1,
+                        field_length: 4,
+                        enterprise_number: None,
+                    }],
+                }),
+                records: vec![values],
+            }))
+        };
+        let wrong_type = |field| {
+            Err(EncodeError::WrongType {
+                template_id: 256,
+                field,
+                data_type: DataType::Unsigned64,
+            })
+        };
+        let number = Value::Unsigned32(1);
+        assert_eq!(options(vec![number.clone(), number.clone()]), Ok(()));
+        assert_eq!(
+            options(vec![Value::Float32(1.0), number.clone()]),
+            wrong_type(0)
+        );
+        assert_eq!(options(vec![number, Value::Signed32(-1)]), wrong_type(1));
+    }
 
     #[test]
     fn template_ids_below_256_are_refused() {
-        let encode = |flow_set| {
-            let header = Header {
-                version: VERSION,
-                count: 1,
-                sys_uptime: 0,
-                unix_secs: 0,
-                sequence_number: 0,
-                source_id: 0,
-            };
-            let flow_sets = vec![flow_set];
-            encode_packet(&mut Vec::new(), &Packet { header, flow_sets }).map(drop)
-        };
         for (template_id, expected) in [
             (255, Err(EncodeError::InvalidTemplateId(255))),
             (256, Ok(())),

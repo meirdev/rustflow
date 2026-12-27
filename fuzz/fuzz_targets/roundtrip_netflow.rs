@@ -4,15 +4,29 @@ use std::fmt::Debug;
 use std::time::Instant;
 
 use libfuzzer_sys::fuzz_target;
+use rustflow_core::information_element::Registry;
 use rustflow_core::reader::{NetflowPacket, NetflowProcessor, Processor};
 use rustflow_core::{ipfix, netflow_v5, netflow_v9};
 
-fn encode(packet: &NetflowPacket) -> Option<Vec<u8>> {
+/// Not every packet that parses can be written again, but its values are of
+/// the types of their elements.
+fn encode(packet: &NetflowPacket, registry: &Registry) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let written = match packet {
         NetflowPacket::V5(packet) => netflow_v5::encode_packet(&mut out, packet).is_ok(),
-        NetflowPacket::V9(packet) => netflow_v9::encode_packet(&mut out, packet).is_ok(),
-        NetflowPacket::Ipfix(packet) => ipfix::encode_packet(&mut out, packet).is_ok(),
+        NetflowPacket::V9(packet) => {
+            let result = netflow_v9::encode_packet(&mut out, packet, registry);
+            assert!(!matches!(
+                result,
+                Err(netflow_v9::EncodeError::WrongType { .. })
+            ));
+            result.is_ok()
+        }
+        NetflowPacket::Ipfix(packet) => {
+            let result = ipfix::encode_packet(&mut out, packet, registry);
+            assert!(!matches!(result, Err(ipfix::EncodeError::WrongType { .. })));
+            result.is_ok()
+        }
     };
     written.then_some(out)
 }
@@ -23,6 +37,7 @@ fn assert_same(first: &impl Debug, second: &impl Debug) {
 }
 
 fuzz_target!(|data: &[u8]| {
+    let registry = Registry::iana();
     let mut original = NetflowProcessor::default();
     let mut rewritten = NetflowProcessor::default();
     let from = ([192, 0, 2, 1], 2055).into();
@@ -35,7 +50,7 @@ fuzz_target!(|data: &[u8]| {
         rest = tail;
 
         let written = (original.parse(from, datagram, now).ok())
-            .and_then(|packet| Some((encode(&packet)?, packet)));
+            .and_then(|packet| Some((encode(&packet, &registry)?, packet)));
         let Some((written, mut packet)) = written else {
             // The second processor still learns what this datagram taught.
             let _ = rewritten.parse(from, datagram, now);
@@ -50,6 +65,9 @@ fuzz_target!(|data: &[u8]| {
             packet.header.length = again.header.length;
         }
         assert_same(&packet, &again);
-        assert_eq!(encode(&again).as_deref(), Some(written.as_slice()));
+        assert_eq!(
+            encode(&again, &registry).as_deref(),
+            Some(written.as_slice())
+        );
     }
 });

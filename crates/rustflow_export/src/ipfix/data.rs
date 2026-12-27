@@ -164,7 +164,7 @@ mod tests {
                 ],
             };
             let mut encoded = Vec::new();
-            encode_packet(&mut encoded, &message).unwrap();
+            encode_packet(&mut encoded, &message, &Registry::iana()).unwrap();
 
             let mut parser = ipfix::Parser::new(Registry::iana(), 16, 16, Duration::from_mins(10));
             let parsed = parser.parse(&encoded).unwrap();

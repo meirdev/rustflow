@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use jiff::Timestamp;
 use log::{debug, info};
+use rustflow_core::information_element::Registry;
 use rustflow_core::ipfix::{
     DataSet, HEADER_LENGTH, Header, OptionsTemplate, Packet, SET_HEADER_LENGTH, Set, Template,
     VARIABLE_LENGTH, VERSION, encode_packet,
@@ -34,6 +35,7 @@ pub struct Exporter {
     sequence_number: AtomicU32,
     last_template_send: Instant,
     options_template: Arc<OptionsTemplate>,
+    registry: Registry,
 }
 
 impl Exporter {
@@ -59,6 +61,7 @@ impl Exporter {
             args,
             sequence_number: AtomicU32::new(0),
             last_template_send: Instant::now(),
+            registry: Registry::iana(),
         })
     }
 
@@ -89,7 +92,8 @@ impl Exporter {
         };
 
         let mut encoded = Vec::new();
-        encode_packet(&mut encoded, &packet).context("Failed to encode an IPFIX message")?;
+        encode_packet(&mut encoded, &packet, &self.registry)
+            .context("Failed to encode an IPFIX message")?;
         self.socket.send_to(&encoded, self.collector_addr)?;
 
         Ok(encoded.len())
@@ -242,7 +246,6 @@ mod tests {
     use std::time::Duration;
 
     use clap::Parser;
-    use rustflow_core::information_element::Registry;
     use rustflow_core::ipfix;
 
     use super::*;
@@ -303,10 +306,14 @@ mod tests {
     }
 
     fn flow() -> Flow {
+        flow_between("10.0.0.1", "10.0.0.2")
+    }
+
+    fn flow_between(source: &str, destination: &str) -> Flow {
         let mut flow = Flow::new(
             FlowKey {
-                source_ip: "10.0.0.1".parse().unwrap(),
-                destination_ip: "10.0.0.2".parse().unwrap(),
+                source_ip: source.parse().unwrap(),
+                destination_ip: destination.parse().unwrap(),
                 protocol: 6,
                 source_port: 1,
                 destination_port: 2,
@@ -359,6 +366,23 @@ mod tests {
         // options record, one flow.
         assert_eq!(sequence, [0, 0, 1, 4, 5]);
         assert_eq!(exporter.sequence_number.load(Ordering::SeqCst), 6);
+    }
+
+    #[test]
+    fn ipv4_and_ipv6_flows_are_sent() {
+        let receiver = receiver();
+        let mut exporter = exporter(&receiver, &[]);
+        let ipv6 = flow_between("2001:db8::1", "2001:db8::2");
+
+        exporter.send_templates().unwrap();
+        exporter.send(Records::Flows(vec![flow(), ipv6])).unwrap();
+
+        let mut parser = parser();
+        let records: usize = datagrams(&receiver)
+            .iter()
+            .map(|message| data_records(&parser.parse(message).unwrap()))
+            .sum();
+        assert_eq!(records, 2);
     }
 
     #[test]

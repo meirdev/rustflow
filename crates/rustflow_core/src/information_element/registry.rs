@@ -75,6 +75,10 @@ impl Registry {
         self.elements.get(&element)
     }
 
+    pub(crate) fn data_type(&self, element: ElementId) -> Option<DataType> {
+        self.get(element).map(|element| element.data_type)
+    }
+
     pub fn find(&self, name: &str) -> Option<ElementId> {
         self.elements
             .values()

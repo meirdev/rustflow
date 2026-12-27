@@ -12,7 +12,7 @@ use jiff::{SignedDuration, Timestamp};
 use rand::Rng;
 use rand::distr::uniform::SampleUniform;
 use rand::seq::IndexedRandom;
-use rustflow_core::information_element::ElementId;
+use rustflow_core::information_element::{ElementId, Registry};
 use rustflow_core::ipfix::{
     DataSet, FieldSpecifier, Header, OptionsTemplate, Packet, Set, Template, VERSION, encode_packet,
 };
@@ -279,6 +279,7 @@ fn create_options_record(observation_domain_id: u32, sampling_interval: u32) -> 
 }
 
 struct IpfixGenerator {
+    registry: Registry,
     socket: UdpSocket,
     target: SocketAddr,
     observation_domain_id: u32,
@@ -331,6 +332,7 @@ impl IpfixGenerator {
         })?;
 
         Ok(Self {
+            registry: Registry::iana(),
             socket,
             target,
             observation_domain_id: args.observation_domain_id,
@@ -362,7 +364,7 @@ impl IpfixGenerator {
             sets,
         };
         let mut buf = Vec::new();
-        encode_packet(&mut buf, &packet)
+        encode_packet(&mut buf, &packet, &self.registry)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         self.socket.send_to(&buf, self.target)
     }

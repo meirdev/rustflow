@@ -3,7 +3,8 @@ use std::fmt;
 use bytes::BufMut;
 
 use super::*;
-use crate::template::TemplateRef;
+use crate::information_element::{DataType, Registry};
+use crate::template::{ResolvedTemplate, TemplateRef};
 use crate::value::{
     self, BasicList, ListRecords, SubTemplateList, SubTemplateMultiList, Value, encode_value,
     natural_length,
@@ -40,6 +41,11 @@ pub enum EncodeError {
         template_id: u16,
         fields: usize,
         values: usize,
+    },
+    WrongType {
+        template_id: u16,
+        field: usize,
+        data_type: DataType,
     },
     Value {
         template_id: u16,
@@ -94,6 +100,14 @@ impl fmt::Display for EncodeError {
                 f,
                 "a record of template {template_id} has {values} values for {fields} fields"
             ),
+            Self::WrongType {
+                template_id,
+                field,
+                data_type,
+            } => write!(
+                f,
+                "field {field} of template {template_id} is of type {data_type}, its value is not"
+            ),
             Self::Value {
                 template_id, field, ..
             } => write!(
@@ -130,6 +144,17 @@ struct Field {
 }
 
 impl Field {
+    fn check_type(self, data_type: Option<DataType>, value: &Value) -> Result {
+        match data_type {
+            Some(data_type) if !data_type.admits(value) => Err(EncodeError::WrongType {
+                template_id: self.template_id,
+                field: self.index,
+                data_type,
+            }),
+            _ => Ok(()),
+        }
+    }
+
     fn value_error(self, error: value::EncodeError) -> EncodeError {
         EncodeError::Value {
             template_id: self.template_id,
@@ -147,9 +172,11 @@ impl Field {
     }
 }
 
-pub fn encode_packet(out: &mut impl BufMut, packet: &Packet) -> Result<usize> {
+/// Values are checked against the types `registry` gives their elements;
+/// those of elements it does not have are not.
+pub fn encode_packet(out: &mut impl BufMut, packet: &Packet, registry: &Registry) -> Result<usize> {
     let mut buffer = Vec::new();
-    encode_message(&mut buffer, packet)?;
+    encode_message(&mut buffer, packet, registry)?;
     let needed = buffer.len();
     let remaining = out.remaining_mut();
     if remaining < needed {
@@ -159,7 +186,7 @@ pub fn encode_packet(out: &mut impl BufMut, packet: &Packet) -> Result<usize> {
     Ok(needed)
 }
 
-fn encode_message(out: &mut Vec<u8>, packet: &Packet) -> Result {
+fn encode_message(out: &mut Vec<u8>, packet: &Packet, registry: &Registry) -> Result {
     let Packet { header, sets } = packet;
     let Header {
         version,
@@ -174,7 +201,7 @@ fn encode_message(out: &mut Vec<u8>, packet: &Packet) -> Result {
     out.put_u32(sequence_number);
     out.put_u32(observation_domain_id);
     for set in sets {
-        encode_set(out, set)?;
+        encode_set(out, set, registry)?;
     }
 
     let length = out.len();
@@ -183,7 +210,7 @@ fn encode_message(out: &mut Vec<u8>, packet: &Packet) -> Result {
     Ok(())
 }
 
-fn encode_set(out: &mut Vec<u8>, set: &Set) -> Result {
+fn encode_set(out: &mut Vec<u8>, set: &Set, registry: &Registry) -> Result {
     let start = out.len();
     let (set_id, template) = match set {
         Set::Templates(_) => (TEMPLATE_SET_ID, None),
@@ -218,11 +245,10 @@ fn encode_set(out: &mut Vec<u8>, set: &Set) -> Result {
             MIN_TEMPLATE_RECORD_LENGTH
         }
         Set::Data(DataSet { records, .. }) | Set::OptionsData(DataSet { records, .. }) => {
-            let template = template.as_ref().expect("a data set has a template");
-            for record in records {
-                encode_record(out, template, record)?;
-            }
-            min_record_length(template)
+            let template = template.expect("a data set has a template");
+            let min_length = min_record_length(&template);
+            encode_records(out, template, records, registry)?;
+            min_length
         }
         // As sent: any padding is already in the body.
         Set::Undecoded { body, .. } => {
@@ -327,26 +353,55 @@ fn encode_field_specifier(out: &mut Vec<u8>, template_id: u16, field: &FieldSpec
     Ok(())
 }
 
-fn encode_record(out: &mut Vec<u8>, template: &TemplateRef, values: &[Value]) -> Result {
+fn encode_records(
+    out: &mut Vec<u8>,
+    template: TemplateRef,
+    records: &[Vec<Value>],
+    registry: &Registry,
+) -> Result {
+    let template = resolve(template, registry);
+    records
+        .iter()
+        .try_for_each(|record| encode_record(out, &template, record, registry))
+}
+
+fn encode_record(
+    out: &mut Vec<u8>,
+    template: &ResolvedTemplate,
+    values: &[Value],
+    registry: &Registry,
+) -> Result {
+    let ResolvedTemplate {
+        template,
+        data_types,
+    } = template;
     let template_id = template.template_id();
-    let fields = template.fields().count();
-    if values.len() != fields {
+    if values.len() != data_types.len() {
         return Err(EncodeError::RecordLength {
             template_id,
-            fields,
+            fields: data_types.len(),
             values: values.len(),
         });
     }
-    for (index, (field, value)) in template.fields().zip(values).enumerate() {
-        encode_field(out, Field { template_id, index }, value, field.field_length)?;
+    let fields = template.fields().zip(data_types).zip(values);
+    for (index, ((field, data_type), value)) in fields.enumerate() {
+        let at = Field { template_id, index };
+        at.check_type(*data_type, value)?;
+        encode_field(out, at, value, field.field_length, registry)?;
     }
     Ok(())
 }
 
-fn encode_field(out: &mut Vec<u8>, at: Field, value: &Value, length: u16) -> Result {
+fn encode_field(
+    out: &mut Vec<u8>,
+    at: Field,
+    value: &Value,
+    length: u16,
+    registry: &Registry,
+) -> Result {
     if length != VARIABLE_LENGTH {
         let start = out.len();
-        encode_content(out, at, value, Some(length))?;
+        encode_content(out, at, value, Some(length), registry)?;
         // Only a list can come out another length than asked.
         if out.len() - start != usize::from(length) {
             return Err(at.value_error(value::EncodeError::InvalidLength { length }));
@@ -358,7 +413,7 @@ fn encode_field(out: &mut Vec<u8>, at: Field, value: &Value, length: u16) -> Res
     // content turns out to be longer.
     let prefix_at = out.len();
     out.put_u8(0);
-    encode_content(out, at, value, None)?;
+    encode_content(out, at, value, None, registry)?;
     let content = out.len() - prefix_at - 1;
     if content < usize::from(LONG_LENGTH) {
         out[prefix_at] = content as u8;
@@ -370,20 +425,26 @@ fn encode_field(out: &mut Vec<u8>, at: Field, value: &Value, length: u16) -> Res
     Ok(())
 }
 
-fn encode_content(out: &mut Vec<u8>, at: Field, value: &Value, length: Option<u16>) -> Result {
+fn encode_content(
+    out: &mut Vec<u8>,
+    at: Field,
+    value: &Value,
+    length: Option<u16>,
+    registry: &Registry,
+) -> Result {
     match value {
-        Value::BasicList(list) => encode_basic_list(out, at, list),
+        Value::BasicList(list) => encode_basic_list(out, at, list, registry),
         Value::SubTemplateList(list) => {
             let SubTemplateList { semantic, records } = list.as_ref();
             out.put_u8((*semantic).into());
-            encode_list_records(out, records)
+            encode_list_records(out, records, registry)
         }
         Value::SubTemplateMultiList(list) => {
             let SubTemplateMultiList { semantic, groups } = list.as_ref();
             out.put_u8((*semantic).into());
             groups
                 .iter()
-                .try_for_each(|group| encode_list_group(out, at, group))
+                .try_for_each(|group| encode_list_group(out, at, group, registry))
         }
         _ => {
             let length = match length {
@@ -401,7 +462,12 @@ fn encode_content(out: &mut Vec<u8>, at: Field, value: &Value, length: Option<u1
     }
 }
 
-fn encode_basic_list(out: &mut Vec<u8>, at: Field, list: &BasicList) -> Result {
+fn encode_basic_list(
+    out: &mut Vec<u8>,
+    at: Field,
+    list: &BasicList,
+    registry: &Registry,
+) -> Result {
     let BasicList {
         semantic,
         field,
@@ -409,21 +475,29 @@ fn encode_basic_list(out: &mut Vec<u8>, at: Field, list: &BasicList) -> Result {
     } = list;
     out.put_u8((*semantic).into());
     encode_field_specifier(out, at.template_id, field)?;
-    values
-        .iter()
-        .try_for_each(|value| encode_field(out, at, value, field.field_length))
+    let data_type = registry.data_type(field.element_id());
+    for value in values {
+        at.check_type(data_type, value)?;
+        encode_field(out, at, value, field.field_length, registry)?;
+    }
+    Ok(())
 }
 
-fn encode_list_records(out: &mut Vec<u8>, records: &ListRecords) -> Result {
+fn encode_list_records(out: &mut Vec<u8>, records: &ListRecords, registry: &Registry) -> Result {
     out.put_u16(list_template_id(records));
-    encode_list_records_body(out, records)
+    encode_list_records_body(out, records, registry)
 }
 
-fn encode_list_group(out: &mut Vec<u8>, at: Field, group: &ListRecords) -> Result {
+fn encode_list_group(
+    out: &mut Vec<u8>,
+    at: Field,
+    group: &ListRecords,
+    registry: &Registry,
+) -> Result {
     let start = out.len();
     out.put_u16(list_template_id(group));
     out.put_u16(0);
-    encode_list_records_body(out, group)?;
+    encode_list_records_body(out, group, registry)?;
     let length = out.len() - start;
     let field = u16::try_from(length).map_err(|_| at.too_long(length))?;
     out[start + 2..start + 4].copy_from_slice(&field.to_be_bytes());
@@ -437,14 +511,84 @@ fn list_template_id(records: &ListRecords) -> u16 {
     }
 }
 
-fn encode_list_records_body(out: &mut Vec<u8>, records: &ListRecords) -> Result {
+fn encode_list_records_body(
+    out: &mut Vec<u8>,
+    records: &ListRecords,
+    registry: &Registry,
+) -> Result {
     match records {
-        ListRecords::Decoded { template, records } => records
-            .iter()
-            .try_for_each(|record| encode_record(out, template, record)),
+        ListRecords::Decoded { template, records } => {
+            encode_records(out, template.clone(), records, registry)
+        }
         ListRecords::Undecoded { data, .. } => {
             out.put_slice(data);
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::information_element::{ElementId, ListSemantic};
+
+    fn field(element: ElementId, field_length: u16) -> FieldSpecifier {
+        FieldSpecifier {
+            information_element_id: element.id(),
+            field_length,
+            enterprise_number: element.enterprise(),
+        }
+    }
+
+    /// Encodes a record of one field.
+    fn encode(field: FieldSpecifier, value: Value) -> Result {
+        let packet = Packet {
+            header: Header {
+                version: VERSION,
+                length: 0,
+                export_time: 0,
+                sequence_number: 0,
+                observation_domain_id: 0,
+            },
+            sets: vec![Set::Data(DataSet {
+                template: Arc::new(Template {
+                    template_id: 256,
+                    fields: vec![field],
+                }),
+                records: vec![vec![value]],
+            })],
+        };
+        encode_packet(&mut Vec::new(), &packet, &Registry::iana()).map(drop)
+    }
+
+    #[test]
+    fn values_of_another_type_are_refused() {
+        let wrong_type = Err(EncodeError::WrongType {
+            template_id: 256,
+            field: 0,
+            data_type: DataType::Unsigned64,
+        });
+        let octets = field(ElementId::OCTET_DELTA_COUNT, 8);
+        let text = || Value::String("12345678".into());
+        assert_eq!(encode(octets, Value::Unsigned64(1)), Ok(()));
+        assert_eq!(encode(octets, text()), wrong_type);
+
+        let list = |value| {
+            Value::BasicList(Box::new(BasicList {
+                semantic: ListSemantic::AllOf,
+                field: octets,
+                values: vec![value],
+            }))
+        };
+        let lists = field(ElementId::iana(291), VARIABLE_LENGTH);
+        assert_eq!(encode(lists, list(Value::Unsigned64(1))), Ok(()));
+        assert_eq!(encode(lists, list(text())), wrong_type);
+
+        // No telling what type it is.
+        let unknown = FieldSpecifier {
+            enterprise_number: Some(32473),
+            ..octets
+        };
+        assert_eq!(encode(unknown, text()), Ok(()));
     }
 }
