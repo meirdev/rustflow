@@ -7,5 +7,5 @@
 | [akvorado](https://github.com/akvorado/akvorado) | Go       | AGPL-3.0     |
 | [ipfixcol2](https://github.com/CESNET/ipfixcol2) | C++      | GPL-2.0      |
 | [nfdump](https://github.com/phaag/nfdump)        | C        | BSD          |
-| [pmacct](http://pmacct.net)                      | C        | GPL-2.0      |
+| [pmacct](https://github.com/pmacct/pmacct)       | C        | GPL-2.0      |
 | [CERT NetSA](https://tools.netsa.cert.org)       | C        | GPL-2.0      |
