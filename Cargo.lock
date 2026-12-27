@@ -1428,7 +1428,9 @@ version = "0.26.0"
 dependencies = [
  "anyhow",
  "clap",
+ "ctrlc",
  "env_logger",
+ "log",
  "rustflow_collect",
  "rustflow_export",
  "rustflow_generate",
@@ -1445,7 +1447,6 @@ dependencies = [
  "arrow-schema",
  "clap",
  "csv",
- "ctrlc",
  "ipnet",
  "itoa",
  "jiff",
@@ -1511,7 +1512,6 @@ version = "0.26.0"
 dependencies = [
  "anyhow",
  "clap",
- "ctrlc",
  "etherparse",
  "jiff",
  "libc",
