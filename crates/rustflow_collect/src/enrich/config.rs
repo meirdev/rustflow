@@ -6,6 +6,7 @@ use std::time::Duration;
 use rustflow_core::common_flow::CommonFlow;
 use rustflow_core::for_each_flow_field;
 
+use crate::duration;
 use crate::enrich::{Error, Key, ReloadPolicy, Result};
 use crate::field::{Field, Kind, Value};
 
@@ -116,16 +117,20 @@ impl SourceConfig {
     pub fn origin(&self) -> &Origin {
         &self.origin
     }
+
     /// The file, or the executable of a command.
     pub fn source(&self) -> &Path {
         self.origin.path()
     }
+
     pub fn format(&self) -> &SourceFormat {
         &self.format
     }
+
     pub fn columns(&self) -> &[(String, Kind)] {
         &self.columns
     }
+
     pub fn reload(&self) -> ReloadPolicy {
         self.reload
     }
@@ -147,7 +152,7 @@ impl FromStr for ReloadPolicy {
                 debounce: DEFAULT_DEBOUNCE,
             },
             _ => {
-                let interval = duration_str::parse(value).map_err(|e| {
+                let interval = duration::parse(value).map_err(|e| {
                     Error::Config(format!("Invalid reload duration '{value}': {e}"))
                 })?;
                 if interval < MIN_INTERVAL {
@@ -235,16 +240,17 @@ impl LookupKey {
                 kind: field.kind,
                 source: KeySource::Extra(index),
             });
-        let keys: Vec<Self> = flow.chain(extra).collect();
-        let names: Vec<_> = keys.iter().map(|key| key.name.clone()).collect();
-        keys.into_iter()
-            .find(|key| key.name == name)
-            .ok_or_else(|| {
-                Error::Config(format!(
+        let mut keys: Vec<Self> = flow.chain(extra).collect();
+        match keys.iter().position(|key| key.name == name) {
+            Some(index) => Ok(keys.swap_remove(index)),
+            None => {
+                let names: Vec<_> = keys.iter().map(|key| key.name.as_str()).collect();
+                Err(Error::Config(format!(
                     "Unknown lookup key '{name}'. Valid keys: {}",
                     names.join(", ")
-                ))
-            })
+                )))
+            }
+        }
     }
 
     pub fn kind(&self) -> Kind {
@@ -260,6 +266,7 @@ impl LookupKey {
     }
 }
 
+// A name finds one key, and function pointers do not compare reliably.
 impl PartialEq for LookupKey {
     fn eq(&self, other: &Self) -> bool {
         self.name == other.name
@@ -469,7 +476,7 @@ pub fn parse_enrich_arg(arg: &str, extra: &[Field]) -> Result<EnrichmentConfig> 
         (None, Some(program)) => Origin::Command {
             program: PathBuf::from(program),
             timeout: match params.get("timeout") {
-                Some(value) => duration_str::parse(value)
+                Some(value) => duration::parse(value)
                     .map_err(|e| Error::Config(format!("Invalid timeout '{value}': {e}")))?,
                 None => DEFAULT_TIMEOUT,
             },

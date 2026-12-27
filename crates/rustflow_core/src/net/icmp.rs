@@ -1,6 +1,6 @@
 use std::fmt;
 
-use super::{clipped, octets_at};
+use super::clipped;
 
 const HEADER_LENGTH: usize = 4;
 
@@ -11,11 +11,11 @@ pub struct Icmp<'a> {
 
 impl Icmp<'_> {
     pub fn icmp_type(&self) -> Option<u8> {
-        octets_at(self.header, 0).map(u8::from_be_bytes)
+        self.header.first().copied()
     }
 
     pub fn icmp_code(&self) -> Option<u8> {
-        octets_at(self.header, 1).map(u8::from_be_bytes)
+        self.header.get(1).copied()
     }
 }
 

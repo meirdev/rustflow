@@ -11,11 +11,28 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 pub use args::ExportArgs;
+use capture::Capture;
 use exporter::Exporter;
-use log::{error, info, warn};
+use log::{debug, error, info, warn};
 use meter::Meter;
+
+/// How often the packets the capture dropped are reported.
+const DROP_REPORT_INTERVAL: Duration = Duration::from_secs(10);
+
+/// Warns of the packets the capture dropped since the last report; `total`
+/// counts them since the start.
+fn report_drops(capture: &mut dyn Capture, total: &mut u64) {
+    let dropped = capture.take_dropped();
+    if dropped > 0 {
+        *total += dropped;
+        warn!(
+            "Dropped {dropped} packets that arrived faster than they were read, {total} since \
+             the start"
+        );
+    }
+}
 
 pub fn run(args: ExportArgs) -> Result<()> {
     info!("Configuration:");
@@ -58,20 +75,22 @@ pub fn run(args: ExportArgs) -> Result<()> {
     info!("Starting packet capture and export");
 
     let running = Arc::new(AtomicBool::new(true));
-    let r = running.clone();
+    let stop = Arc::clone(&running);
 
     ctrlc::set_handler(move || {
         warn!("Received shutdown signal, flushing...");
-        r.store(false, Ordering::SeqCst);
+        stop.store(false, Ordering::SeqCst);
     })
-    .expect("Error setting Ctrl-C handler");
+    .context("Failed to set the shutdown handler")?;
 
     let mut last_check = Instant::now();
     let check_interval = Duration::from_secs(1);
+    let mut last_drop_report = Instant::now();
+    let mut dropped = 0;
 
     while running.load(Ordering::SeqCst) {
-        // Capture packets (has 1-second timeout, so loop continues even without
-        // packets)
+        // Returns within about a second, so the timers below run on an idle
+        // link too.
         if let Some(frame) = capture.next_frame() {
             meter.observe(&frame);
         }
@@ -93,7 +112,12 @@ pub fn run(args: ExportArgs) -> Result<()> {
             }
 
             if meter.active_flows() > 0 {
-                info!("Active flows in cache: {}", meter.active_flows());
+                debug!("Active flows in cache: {}", meter.active_flows());
+            }
+
+            if last_drop_report.elapsed() >= DROP_REPORT_INTERVAL {
+                report_drops(capture.as_mut(), &mut dropped);
+                last_drop_report = Instant::now();
             }
 
             last_check = Instant::now();
@@ -104,6 +128,8 @@ pub fn run(args: ExportArgs) -> Result<()> {
     if let Err(e) = exporter.send(meter.take_all()) {
         error!("Failed to export: {}", e);
     }
+
+    report_drops(capture.as_mut(), &mut dropped);
 
     info!("Shutdown complete");
     Ok(())

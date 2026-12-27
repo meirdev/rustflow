@@ -28,7 +28,7 @@ pub struct Ipv4<'a> {
 
 impl Ipv4<'_> {
     pub fn tos(&self) -> Option<u8> {
-        octets_at(self.header, 1).map(u8::from_be_bytes)
+        self.header.get(1).copied()
     }
 
     pub fn identification(&self) -> Option<u16> {
@@ -41,11 +41,11 @@ impl Ipv4<'_> {
     }
 
     pub fn ttl(&self) -> Option<u8> {
-        octets_at(self.header, 8).map(u8::from_be_bytes)
+        self.header.get(8).copied()
     }
 
     pub fn next_level_protocol(&self) -> Option<u8> {
-        octets_at(self.header, 9).map(u8::from_be_bytes)
+        self.header.get(9).copied()
     }
 
     pub fn source(&self) -> Option<Ipv4Addr> {
@@ -67,7 +67,9 @@ impl Ipv4<'_> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Ipv6<'a> {
     header: &'a [u8],
-    payload: Option<Protocol>,
+    /// The protocol after the extension headers, and whether the packet is
+    /// a fragment other than the first.
+    payload: Option<(u8, bool)>,
 }
 
 impl Ipv6<'_> {
@@ -80,7 +82,7 @@ impl Ipv6<'_> {
     }
 
     pub fn hop_limit(&self) -> Option<u8> {
-        octets_at(self.header, 7).map(u8::from_be_bytes)
+        self.header.get(7).copied()
     }
 
     pub fn source(&self) -> Option<Ipv6Addr> {
@@ -91,8 +93,23 @@ impl Ipv6<'_> {
         octets_at(self.header, 24).map(Ipv6Addr::from)
     }
 
+    /// The protocol number after the extension headers; `None` when they
+    /// are clipped before their end. A fragment other than the first gives
+    /// what its fragment header names: the upper-layer protocol, unless the
+    /// part of the packet that was fragmented starts with an extension
+    /// header.
+    pub fn upper_layer_protocol(&self) -> Option<u8> {
+        self.payload.map(|(protocol, _)| protocol)
+    }
+
     pub fn protocol(&self) -> Option<Protocol> {
-        self.payload
+        self.payload.map(|(protocol, later_fragment)| {
+            if later_fragment {
+                Protocol::Fragment
+            } else {
+                Protocol::from_ip_protocol(protocol)
+            }
+        })
     }
 }
 
@@ -137,8 +154,10 @@ pub fn ipv6<'a>(input: &mut &'a [u8]) -> Ipv6<'a> {
 }
 
 /// Steps over the extension headers that start with `next_header`, giving
-/// what follows them; `None` when they are clipped before their end.
-fn extension_headers(input: &mut &[u8], mut next_header: u8) -> Option<Protocol> {
+/// the protocol that follows them and whether the packet is a fragment
+/// other than the first, whose fragment header is the last step; `None`
+/// when they are clipped before their end.
+fn extension_headers(input: &mut &[u8], mut next_header: u8) -> Option<(u8, bool)> {
     loop {
         let length = match next_header {
             // Next header, length in 8-octet units beyond the first.
@@ -154,14 +173,16 @@ fn extension_headers(input: &mut &[u8], mut next_header: u8) -> Option<Protocol>
             // Next header, reserved, offset (13 bits) and flags,
             // identification.
             IPV6_FRAGMENT => IPV6_FRAGMENT_HEADER_LENGTH,
-            _ => return Some(Protocol::from_ip_protocol(next_header)),
+            _ => return Some((next_header, false)),
         };
         let (header, rest) = input.split_at_checked(length)?;
         *input = rest;
-        if next_header == IPV6_FRAGMENT && u16::from_be_bytes([header[2], header[3]]) >> 3 != 0 {
-            return Some(Protocol::Fragment);
-        }
+        let later_fragment =
+            next_header == IPV6_FRAGMENT && u16::from_be_bytes([header[2], header[3]]) >> 3 != 0;
         next_header = header[0];
+        if later_fragment {
+            return Some((next_header, true));
+        }
     }
 }
 
@@ -197,6 +218,10 @@ mod tests {
         let mut input = bytes;
         let header = ipv6(&mut input);
         (header.protocol(), input.to_vec())
+    }
+
+    fn upper_layer_protocol(bytes: &[u8]) -> Option<u8> {
+        ipv6(&mut &bytes[..]).upper_layer_protocol()
     }
 
     #[test]
@@ -325,10 +350,12 @@ mod tests {
             after_ipv6(&bytes),
             (Some(Protocol::Gre), b"payload".to_vec())
         );
+        assert_eq!(upper_layer_protocol(&bytes), Some(47));
 
         // An extension header longer than what is there.
         let clipped = [ipv6_header(60), vec![17, 2, 0, 0]].concat();
         assert_eq!(after_ipv6(&clipped).0, None);
+        assert_eq!(upper_layer_protocol(&clipped), None);
         // ESP hides what follows it.
         assert_eq!(
             after_ipv6(&ipv6_header(50)),
@@ -344,5 +371,8 @@ mod tests {
         // Offset 1 (in 8-octet units).
         let later = [ipv6_header(44), vec![17, 0, 0x00, 0x08, 0, 0, 0, 9]].concat();
         assert_eq!(after_ipv6(&later), (Some(Protocol::Fragment), vec![]));
+        // The fragment header names the protocol in both.
+        assert_eq!(upper_layer_protocol(&first), Some(17));
+        assert_eq!(upper_layer_protocol(&later), Some(17));
     }
 }

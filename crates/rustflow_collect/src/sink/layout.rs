@@ -6,7 +6,9 @@ use std::fs;
 use std::ops::{Bound, RangeBounds};
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Datelike, NaiveDateTime, TimeZone, Timelike, Utc};
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan};
 
 pub const MAX_PARTITION_LEVEL: u8 = 3;
 
@@ -67,7 +69,7 @@ enum Span {
 pub struct Entry {
     pub path: PathBuf,
     /// Start of the window the file holds, from its name.
-    pub window: DateTime<Utc>,
+    pub window: Timestamp,
     /// Still being written, or left behind by a crash. Expiry removes
     /// these like any other; a reader of the tree must skip them.
     pub temporary: bool,
@@ -103,19 +105,20 @@ impl Layout {
     /// `root/`, `root/%Y/%m/%d/`, `root/%Y/%m/%d/%H/`, or
     /// `root/%Y/%m/%d/%H/%M/` in 5 minute steps; with Hive partitioning
     /// `root/date=%Y-%m-%d/hour=%H/minute=%M/`.
-    pub fn path_for(&self, stamp: DateTime<Utc>) -> PathBuf {
+    pub fn path_for(&self, stamp: Timestamp) -> PathBuf {
         let mut path = self.root.clone();
-        let bucket = stamp.minute() / LEVEL_3_MINUTES * LEVEL_3_MINUTES;
+        let minute = u32::from(TimeZone::UTC.to_datetime(stamp).minute().unsigned_abs());
+        let bucket = minute / LEVEL_3_MINUTES * LEVEL_3_MINUTES;
 
         match self.partitioning {
             Partitioning::Plain => {
                 if self.level >= 1 {
-                    path.push(stamp.format("%Y").to_string());
-                    path.push(stamp.format("%m").to_string());
-                    path.push(stamp.format("%d").to_string());
+                    path.push(stamp.strftime("%Y").to_string());
+                    path.push(stamp.strftime("%m").to_string());
+                    path.push(stamp.strftime("%d").to_string());
                 }
                 if self.level >= 2 {
-                    path.push(stamp.format("%H").to_string());
+                    path.push(stamp.strftime("%H").to_string());
                 }
                 if self.level >= 3 {
                     path.push(format!("{bucket:02}"));
@@ -123,10 +126,10 @@ impl Layout {
             }
             Partitioning::Hive => {
                 if self.level >= 1 {
-                    path.push(stamp.format("date=%Y-%m-%d").to_string());
+                    path.push(stamp.strftime("date=%Y-%m-%d").to_string());
                 }
                 if self.level >= 2 {
-                    path.push(stamp.format("hour=%H").to_string());
+                    path.push(stamp.strftime("hour=%H").to_string());
                 }
                 if self.level >= 3 {
                     path.push(format!("minute={bucket:02}"));
@@ -137,7 +140,7 @@ impl Layout {
         path.push(format!(
             "{}-{}.{}",
             self.prefix,
-            stamp.format(STAMP_FORMAT),
+            stamp.strftime(STAMP_FORMAT),
             self.extension
         ));
         path
@@ -150,7 +153,7 @@ impl Layout {
         let mut entries = Vec::new();
         self.walk(&self.root, &range, &mut |visit| {
             if let Visit::File(entry) = visit
-                && range.contains(&entry.window.timestamp())
+                && range.contains(&entry.window.as_second())
             {
                 entries.push(entry);
             }
@@ -204,7 +207,7 @@ impl Layout {
     /// The window in the name of a file this collector wrote, and whether
     /// the name is temporary: `<prefix>-<stamp>[-N].<extension>`, or
     /// `.<name>.<pid>.tmp` while being written.
-    pub fn name(&self, name: &str) -> Option<(DateTime<Utc>, bool)> {
+    pub fn name(&self, name: &str) -> Option<(Timestamp, bool)> {
         let (name, temporary) = match name.strip_prefix('.').and_then(|n| n.strip_suffix(".tmp")) {
             Some(tmp) => {
                 let (name, pid) = tmp.rsplit_once('.')?;
@@ -228,10 +231,7 @@ impl Layout {
         } else if !rest.is_empty() {
             return None;
         }
-        let window = NaiveDateTime::parse_from_str(stamp, STAMP_FORMAT)
-            .ok()?
-            .and_utc();
-        Some((window, temporary))
+        Some((parse_stamp(stamp)?, temporary))
     }
 
     /// The period of partition directory `name` under `parent`, or `None`
@@ -251,29 +251,26 @@ impl Layout {
             Partitioning::Plain => plain_period(&names)?,
             Partitioning::Hive => hive_period(&names)?,
         };
-        let end = match span {
-            Span::Year => start.with_year(start.year() + 1)?,
-            Span::Month => {
-                if start.month() == 12 {
-                    start.with_year(start.year() + 1)?.with_month(1)?
-                } else {
-                    start.with_month(start.month() + 1)?
-                }
-            }
-            Span::Day => start + chrono::Duration::days(1),
-            Span::Hour => start + chrono::Duration::hours(1),
-            Span::Bucket => start + chrono::Duration::minutes(i64::from(LEVEL_3_MINUTES)),
-        };
+        let end = start
+            .checked_add(match span {
+                Span::Year => 1.year(),
+                Span::Month => 1.month(),
+                Span::Day => 1.day(),
+                Span::Hour => 1.hour(),
+                Span::Bucket => i64::from(LEVEL_3_MINUTES).minutes(),
+            })
+            .ok()?;
+        let unix = |time| Some(TimeZone::UTC.to_timestamp(time).ok()?.as_second());
         Some(Period {
-            start: start.timestamp(),
-            end: end.timestamp(),
+            start: unix(start)?,
+            end: unix(end)?,
         })
     }
 }
 
 /// `2026/08/27/12/00`: a four-digit year, then a two-digit month, day,
 /// hour and minute bucket.
-fn plain_period(names: &[String]) -> Option<(DateTime<Utc>, Span)> {
+fn plain_period(names: &[String]) -> Option<(DateTime, Span)> {
     let parts: Vec<u32> = names
         .iter()
         .enumerate()
@@ -290,25 +287,22 @@ fn plain_period(names: &[String]) -> Option<(DateTime<Utc>, Span)> {
         return None;
     }
     let part = |i: usize, default: u32| parts.get(i).copied().unwrap_or(default);
-    let start = Utc
-        .with_ymd_and_hms(
-            i32::try_from(part(0, 1970)).ok()?,
-            part(1, 1),
-            part(2, 1),
-            part(3, 0),
-            part(4, 0),
-            0,
-        )
-        .single()?;
+    let start = partition_start(
+        part(0, 1970),
+        part(1, 1),
+        part(2, 1),
+        part(3, 0),
+        part(4, 0),
+    )?;
     Some((start, span))
 }
 
 /// `date=2026-08-27/hour=12/minute=00`.
-fn hive_period(names: &[String]) -> Option<(DateTime<Utc>, Span)> {
+fn hive_period(names: &[String]) -> Option<(DateTime, Span)> {
     let date = names.first()?.strip_prefix("date=")?;
     let (year, rest) = date.split_once('-')?;
     let (month, day) = rest.split_once('-')?;
-    let year = i32::try_from(partition_number(year, 4)?).ok()?;
+    let year = partition_number(year, 4)?;
     let month = partition_number(month, 2)?;
     let day = partition_number(day, 2)?;
     let hour = match names.get(1) {
@@ -330,10 +324,30 @@ fn hive_period(names: &[String]) -> Option<(DateTime<Utc>, Span)> {
         2 => Span::Hour,
         _ => Span::Bucket,
     };
-    let start = Utc
-        .with_ymd_and_hms(year, month, day, hour, minute, 0)
-        .single()?;
+    let start = partition_start(year, month, day, hour, minute)?;
     Some((start, span))
+}
+
+/// The start of a partition, when its parts are a date and a time of day.
+fn partition_start(year: u32, month: u32, day: u32, hour: u32, minute: u32) -> Option<DateTime> {
+    let part = |part: u32| i8::try_from(part).ok();
+    let year = i16::try_from(year).ok()?;
+    DateTime::new(
+        year,
+        part(month)?,
+        part(day)?,
+        part(hour)?,
+        part(minute)?,
+        0,
+        0,
+    )
+    .ok()
+}
+
+/// The time of a stamp in [`STAMP_FORMAT`].
+fn parse_stamp(stamp: &str) -> Option<Timestamp> {
+    let time = DateTime::strptime(STAMP_FORMAT, stamp).ok()?;
+    TimeZone::UTC.to_timestamp(time).ok()
 }
 
 enum Visit<'a> {
@@ -360,10 +374,8 @@ pub(crate) mod tests {
 
     use super::*;
 
-    pub(crate) fn stamp(s: &str) -> DateTime<Utc> {
-        NaiveDateTime::parse_from_str(s, STAMP_FORMAT)
-            .unwrap()
-            .and_utc()
+    pub(crate) fn stamp(s: &str) -> Timestamp {
+        parse_stamp(s).unwrap()
     }
 
     pub(crate) fn plain(root: &Path) -> Layout {
@@ -386,7 +398,7 @@ pub(crate) mod tests {
     #[test]
     fn paths_follow_the_level_and_the_partitioning() {
         let stamp = stamp("20260827T120000Z");
-        assert_eq!(stamp.format(STAMP_FORMAT).to_string().len(), STAMP_LEN);
+        assert_eq!(stamp.strftime(STAMP_FORMAT).to_string().len(), STAMP_LEN);
 
         for (partitioning, expected) in [
             (
@@ -429,8 +441,8 @@ pub(crate) mod tests {
     #[test]
     fn names_of_own_files_carry_their_window() {
         let layout = plain(Path::new("/out"));
-        let name = |name: &str| layout.name(name).map(|(w, tmp)| (w.timestamp(), tmp));
-        let t = stamp("20260820T120000Z").timestamp();
+        let name = |name: &str| layout.name(name).map(|(w, tmp)| (w.as_second(), tmp));
+        let t = stamp("20260820T120000Z").as_second();
 
         assert_eq!(name("flows-20260820T120000Z.parquet"), Some((t, false)));
         assert_eq!(name("flows-20260820T120000Z-3.parquet"), Some((t, false)));
@@ -461,7 +473,7 @@ pub(crate) mod tests {
         let layout = plain(root);
         let period =
             |parent: &Path, name: &str| layout.period(parent, name).map(|p| (p.start, p.end));
-        let at = |s: &str| stamp(s).timestamp();
+        let at = |s: &str| stamp(s).as_second();
 
         assert_eq!(
             period(root, "2026"),
@@ -499,7 +511,7 @@ pub(crate) mod tests {
         let layout = hive(root);
         let period =
             |parent: &Path, name: &str| layout.period(parent, name).map(|p| (p.start, p.end));
-        let at = |s: &str| stamp(s).timestamp();
+        let at = |s: &str| stamp(s).as_second();
 
         assert_eq!(
             period(root, "date=2026-08-20"),
@@ -583,7 +595,7 @@ pub(crate) mod tests {
         touch(root.join("2026/08/20/12/other-20260820T121500Z.parquet"));
         touch(root.join("archive/flows-20260820T121500Z.parquet"));
 
-        let range = stamp("20260820T120000Z").timestamp()..stamp("20260820T130000Z").timestamp();
+        let range = stamp("20260820T120000Z").as_second()..stamp("20260820T130000Z").as_second();
         let mut entries = layout.files(range);
         entries.sort_by_key(|e| e.window);
 
@@ -608,7 +620,7 @@ pub(crate) mod tests {
         fs::create_dir_all(root.join("2026/08/20/12")).unwrap();
         fs::create_dir_all(root.join("archive")).unwrap();
 
-        let dirs = layout.dirs(..stamp("20260820T120000Z").timestamp());
+        let dirs = layout.dirs(..stamp("20260820T120000Z").as_second());
 
         let relative: Vec<_> = dirs
             .iter()

@@ -96,6 +96,7 @@ for the complete CLI options.
 - [Collector](./docs/collector.md)
 - [Output formats and rotation](./docs/output.md)
 - [Flow enrichment](./docs/enrichment.md)
+- [Detection and alerts](./docs/detect.md)
 - [IPFIX exporter](./docs/exporter.md)
 - [IPFIX traffic generator](./docs/generator.md)
 - [Library usage](./docs/library.md)

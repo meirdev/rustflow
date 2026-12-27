@@ -10,14 +10,8 @@ pub use self::parser::parse;
 
 const VERSION: u16 = 5;
 
-/// The low 14 bits of the sampling field.
-const SAMPLING_INTERVAL_MASK: u16 = 0x3fff;
-
-/// Length of the packet header in octets.
-const HEADER_LENGTH: usize = 24;
-
-/// Length of a flow record in octets.
-const RECORD_LENGTH: usize = 48;
+/// The bits of the sampling field's interval; the mode takes the rest.
+const SAMPLING_INTERVAL_BITS: u32 = 14;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]

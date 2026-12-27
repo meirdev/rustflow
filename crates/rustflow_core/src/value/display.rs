@@ -4,7 +4,6 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use super::Value;
-use crate::information_element::DataType;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -12,7 +11,6 @@ pub enum TextError {
     StructuredData,
     TimestampOutOfRange,
     Null,
-    Unsupported(DataType),
     Fmt(fmt::Error),
 }
 
@@ -22,9 +20,6 @@ impl fmt::Display for TextError {
             Self::StructuredData => f.write_str("structured data has no textual representation"),
             Self::TimestampOutOfRange => f.write_str("timestamp out of range"),
             Self::Null => f.write_str("null value has no textual representation"),
-            Self::Unsupported(data_type) => {
-                write!(f, "{data_type} has no textual representation")
-            }
             Self::Fmt(_) => f.write_str("formatting failed"),
         }
     }
@@ -52,35 +47,16 @@ impl Value {
         Ok(text)
     }
 
-    pub fn to_text_relative_to(&self, reference: Timestamp) -> Result<String, TextError> {
-        let mut text = String::new();
-        self.write_text_relative_to(&mut text, reference)?;
-        Ok(text)
-    }
-
     pub fn write_text<W: Write>(&self, w: &mut W) -> Result<(), TextError> {
-        self.write_text_with(w, None)
-    }
-
-    pub fn write_text_relative_to<W: Write>(
-        &self,
-        w: &mut W,
-        reference: Timestamp,
-    ) -> Result<(), TextError> {
-        self.write_text_with(w, Some(reference))
-    }
-
-    fn write_text_with<W: Write>(
-        &self,
-        w: &mut W,
-        reference: Option<Timestamp>,
-    ) -> Result<(), TextError> {
         match self {
             Value::Unsigned8(v) => write!(w, "{v}")?,
             Value::Unsigned16(v) => write!(w, "{v}")?,
             Value::Unsigned32(v) => write!(w, "{v}")?,
             Value::Unsigned64(v) => write!(w, "{v}")?,
-            Value::Unsigned256(_) => return Err(TextError::Unsupported(DataType::Unsigned256)),
+            Value::Unsigned256(bytes) => {
+                w.write_str("0x")?;
+                write_hex(w, &bytes[..])?;
+            }
 
             Value::Signed8(v) => write!(w, "{v}")?,
             Value::Signed16(v) => write!(w, "{v}")?,
@@ -96,21 +72,13 @@ impl Value {
             Value::Ipv4Address(address) => write!(w, "{address}")?,
             Value::Ipv6Address(address) => write!(w, "{address}")?,
 
-            Value::OctetArray(bytes) => {
-                bytes.iter().try_for_each(|byte| write!(w, "{byte:02x}"))?;
-            }
+            Value::OctetArray(bytes) => write_hex(w, bytes)?,
             Value::String(v) => w.write_str(v)?,
 
-            Value::DateTimeSeconds(_) => write_datetime(w, self.to_timestamp_with(reference), 0)?,
-            Value::DateTimeMilliseconds(_) => {
-                write_datetime(w, self.to_timestamp_with(reference), 3)?;
-            }
-            Value::DateTimeMicroseconds(_) => {
-                write_datetime(w, self.to_timestamp_with(reference), 6)?;
-            }
-            Value::DateTimeNanoseconds(_) => {
-                write_datetime(w, self.to_timestamp_with(reference), 9)?;
-            }
+            Value::DateTimeSeconds(_) => write_datetime(w, self.to_timestamp(), 0)?,
+            Value::DateTimeMilliseconds(_) => write_datetime(w, self.to_timestamp(), 3)?,
+            Value::DateTimeMicroseconds(_) => write_datetime(w, self.to_timestamp(), 6)?,
+            Value::DateTimeNanoseconds(_) => write_datetime(w, self.to_timestamp(), 9)?,
 
             Value::BasicList(_) | Value::SubTemplateList(_) | Value::SubTemplateMultiList(_) => {
                 return Err(TextError::StructuredData);
@@ -121,12 +89,15 @@ impl Value {
     }
 }
 
+fn write_hex<W: Write>(w: &mut W, bytes: &[u8]) -> fmt::Result {
+    bytes.iter().try_for_each(|byte| write!(w, "{byte:02x}"))
+}
+
 fn write_datetime<W: Write>(
     w: &mut W,
     timestamp: Option<Timestamp>,
     precision: usize,
 ) -> Result<(), TextError> {
-    // Timestamps outside Jiff's supported range are not supported.
     let timestamp = timestamp.ok_or(TextError::TimestampOutOfRange)?;
 
     let utc = TimeZone::UTC.to_datetime(timestamp);
@@ -152,7 +123,7 @@ where
 mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr};
 
-    use crate::information_element::{DataType, ListSemantic};
+    use crate::information_element::ListSemantic;
     use crate::template::FieldSpecifier;
     use crate::value::{BasicList, TextError, Value};
 
@@ -232,10 +203,13 @@ mod tests {
     }
 
     #[test]
-    fn unsigned256_is_unsupported() {
+    fn unsigned256_is_hexadecimal() {
+        let mut bytes = [0; 32];
+        bytes[0] = 0xab;
+        bytes[31] = 7;
         assert_eq!(
-            Value::Unsigned256(Box::new([0; 32])).to_text(),
-            Err(TextError::Unsupported(DataType::Unsigned256))
+            Value::Unsigned256(Box::new(bytes)).to_text(),
+            Ok(format!("0xab{}07", "00".repeat(30)))
         );
     }
 }

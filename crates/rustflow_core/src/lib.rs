@@ -10,7 +10,7 @@ pub mod reader;
 pub mod set;
 pub mod sflow_v5;
 pub mod template;
-pub mod timed_map;
+mod timed_map;
 pub mod value;
 
 pub use self::parse_error::ParseError;

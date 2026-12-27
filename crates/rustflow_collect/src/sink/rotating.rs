@@ -1,6 +1,6 @@
 use std::io;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rustflow_core::common_flow::CommonFlow;
 
 use super::Serialization;
@@ -59,7 +59,13 @@ impl RotatingSink {
         schema: Schema,
         metrics: OutputMetrics,
     ) -> io::Result<Self> {
-        Self::open_at(serialization, destination, schema, metrics, Utc::now())
+        Self::open_at(
+            serialization,
+            destination,
+            schema,
+            metrics,
+            Timestamp::now(),
+        )
     }
 
     /// The first window is opened right away, so a bad path fails at startup.
@@ -68,7 +74,7 @@ impl RotatingSink {
         destination: Destination,
         schema: Schema,
         metrics: OutputMetrics,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> io::Result<Self> {
         let mut sink = Self {
             serialization,
@@ -95,7 +101,7 @@ impl RotatingSink {
         self
     }
 
-    fn open_window(&self, now: DateTime<Utc>) -> io::Result<Window> {
+    fn open_window(&self, now: Timestamp) -> io::Result<Window> {
         let Opened {
             writer,
             pending,
@@ -115,7 +121,7 @@ impl RotatingSink {
 
     fn window(&mut self) -> io::Result<&mut Window> {
         if self.current.is_none() {
-            let window = self.open_window(Utc::now())?;
+            let window = self.open_window(Timestamp::now())?;
             self.current = Some(window);
         }
         Ok(self.current.as_mut().expect("opened above"))
@@ -132,11 +138,11 @@ impl RotatingSink {
     /// Closes the current window if `now` is past its rotation boundary;
     /// the next window opens on the next write. `Ok(false)` when nothing
     /// was due.
-    pub fn rotate_if_due(&mut self, now: DateTime<Utc>) -> io::Result<bool> {
+    pub fn rotate_if_due(&mut self, now: Timestamp) -> io::Result<bool> {
         let Some(rotate_at) = self.current.as_ref().and_then(|w| w.rotate_at) else {
             return Ok(false);
         };
-        if now.timestamp() < rotate_at {
+        if now.as_second() < rotate_at {
             return Ok(false);
         }
         if let Some(previous) = self.current.take() {

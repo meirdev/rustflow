@@ -15,9 +15,8 @@ etherparse.workspace = true
 pcap = { version = "2.3", optional = true }
 anyhow.workspace = true
 clap.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 log.workspace = true
-env_logger.workspace = true
 ctrlc.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

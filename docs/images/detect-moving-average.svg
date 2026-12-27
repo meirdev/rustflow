@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 338" width="760" height="338" role="img" aria-labelledby="t d">
+<title id="t">A rule's rate is a moving average</title>
+<desc id="d">Columns show the packets arriving each second, from none to 120 thousand. A line shows the rule's rate: the sum of the last 10 seconds divided by 10. One window of 10 seconds is marked: 380 thousand packets, so 38 thousand packets per second.</desc>
+<style>
+  text { font-family: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 12px; fill: #191919; }
+  .title { font-size: 15px; font-weight: 600; }
+  .dim { fill: #666666; }
+  .tick { fill: #666666; font-size: 11px; font-variant-numeric: tabular-nums; }
+  .strong { font-weight: 600; }
+</style>
+<rect x="0.5" y="0.5" width="759" height="337" rx="8" fill="#ffffff" stroke="#0b0b0b" stroke-opacity="0.1"/>
+<text x="16" y="30" class="title">A rule's rate is a moving average</text>
+<text x="16" y="50" class="dim">With window: 10s, the packets that arrived in the last 10 seconds, divided by 10. Judged again every second.</text>
+<rect x="16" y="65" width="10" height="10" rx="2" fill="#a8a8a8"/>
+<text x="32" y="74" class="dim">Packets in the flow records that arrived each second</text>
+<line x1="372" y1="70" x2="390" y2="70" stroke="#257de0" stroke-width="2"/>
+<text x="396" y="74" class="dim">The rule's rate</text>
+<text x="16" y="112" class="tick">packets per second</text>
+<line x1="56" y1="298" x2="696" y2="298" stroke="#c2c2c2" stroke-width="1"/>
+<text x="48" y="302" class="tick" text-anchor="end">0</text>
+<line x1="56" y1="241.68" x2="696" y2="241.68" stroke="#e7e7e7" stroke-width="1"/>
+<text x="48" y="245.68" class="tick" text-anchor="end">40K</text>
+<line x1="56" y1="185.36" x2="696" y2="185.36" stroke="#e7e7e7" stroke-width="1"/>
+<text x="48" y="189.36" class="tick" text-anchor="end">80K</text>
+<line x1="56" y1="129.04" x2="696" y2="129.04" stroke="#e7e7e7" stroke-width="1"/>
+<text x="48" y="133.04" class="tick" text-anchor="end">120K</text>
+<rect x="344" y="122" width="160" height="176" fill="#257de0" fill-opacity="0.1"/>
+<line x1="344" y1="114" x2="504" y2="114" stroke="#666666" stroke-width="1"/>
+<line x1="344" y1="110" x2="344" y2="118" stroke="#666666" stroke-width="1"/>
+<line x1="504" y1="110" x2="504" y2="118" stroke="#666666" stroke-width="1"/>
+<text x="424" y="104" text-anchor="middle">these 10 seconds: 380k packets ÷ 10 = 38k pps</text>
+<path d="M59,298 V273.8 Q59,269.8 63,269.8 H65 Q69,269.8 69,273.8 V298 Z" fill="#a8a8a8"/>
+<path d="M91,298 V217.5 Q91,213.5 95,213.5 H97 Q101,213.5 101,217.5 V298 Z" fill="#a8a8a8"/>
+<path d="M107,298 V287.9 Q107,283.9 111,283.9 H113 Q117,283.9 117,287.9 V298 Z" fill="#a8a8a8"/>
+<path d="M139,298 V259.8 Q139,255.8 143,255.8 H145 Q149,255.8 149,259.8 V298 Z" fill="#a8a8a8"/>
+<path d="M171,298 V245.7 Q171,241.7 175,241.7 H177 Q181,241.7 181,245.7 V298 Z" fill="#a8a8a8"/>
+<path d="M187,298 V273.8 Q187,269.8 191,269.8 H193 Q197,269.8 197,273.8 V298 Z" fill="#a8a8a8"/>
+<path d="M203,298 V287.9 Q203,283.9 207,283.9 H209 Q213,283.9 213,287.9 V298 Z" fill="#a8a8a8"/>
+<path d="M235,298 V203.4 Q235,199.4 239,199.4 H241 Q245,199.4 245,203.4 V298 Z" fill="#a8a8a8"/>
+<path d="M251,298 V273.8 Q251,269.8 255,269.8 H257 Q261,269.8 261,273.8 V298 Z" fill="#a8a8a8"/>
+<path d="M283,298 V245.7 Q283,241.7 287,241.7 H289 Q293,241.7 293,245.7 V298 Z" fill="#a8a8a8"/>
+<path d="M299,298 V287.9 Q299,283.9 303,283.9 H305 Q309,283.9 309,287.9 V298 Z" fill="#a8a8a8"/>
+<path d="M315,298 V217.5 Q315,213.5 319,213.5 H321 Q325,213.5 325,217.5 V298 Z" fill="#a8a8a8"/>
+<path d="M347,298 V259.8 Q347,255.8 351,255.8 H353 Q357,255.8 357,259.8 V298 Z" fill="#666666"/>
+<path d="M363,298 V273.8 Q363,269.8 367,269.8 H369 Q373,269.8 373,273.8 V298 Z" fill="#666666"/>
+<path d="M379,298 V287.9 Q379,283.9 383,283.9 H385 Q389,283.9 389,287.9 V298 Z" fill="#666666"/>
+<path d="M395,298 V189.4 Q395,185.4 399,185.4 H401 Q405,185.4 405,189.4 V298 Z" fill="#666666"/>
+<path d="M427,298 V245.7 Q427,241.7 431,241.7 H433 Q437,241.7 437,245.7 V298 Z" fill="#666666"/>
+<path d="M443,298 V133.0 Q443,129.0 447,129.0 H449 Q453,129.0 453,133.0 V298 Z" fill="#666666"/>
+<path d="M459,298 V273.8 Q459,269.8 463,269.8 H465 Q469,269.8 469,273.8 V298 Z" fill="#666666"/>
+<path d="M475,298 V217.5 Q475,213.5 479,213.5 H481 Q485,213.5 485,217.5 V298 Z" fill="#666666"/>
+<path d="M507,298 V175.3 Q507,171.3 511,171.3 H513 Q517,171.3 517,175.3 V298 Z" fill="#a8a8a8"/>
+<path d="M523,298 V259.8 Q523,255.8 527,255.8 H529 Q533,255.8 533,259.8 V298 Z" fill="#a8a8a8"/>
+<path d="M539,298 V287.9 Q539,283.9 543,283.9 H545 Q549,283.9 549,287.9 V298 Z" fill="#a8a8a8"/>
+<path d="M571,298 V231.6 Q571,227.6 575,227.6 H577 Q581,227.6 581,231.6 V298 Z" fill="#a8a8a8"/>
+<path d="M587,298 V273.8 Q587,269.8 591,269.8 H593 Q597,269.8 597,273.8 V298 Z" fill="#a8a8a8"/>
+<path d="M619,298 V217.5 Q619,213.5 623,213.5 H625 Q629,213.5 629,217.5 V298 Z" fill="#a8a8a8"/>
+<path d="M635,298 V287.9 Q635,283.9 639,283.9 H641 Q645,283.9 645,287.9 V298 Z" fill="#a8a8a8"/>
+<path d="M667,298 V245.7 Q667,241.7 671,241.7 H673 Q677,241.7 677,245.7 V298 Z" fill="#a8a8a8"/>
+<path d="M683,298 V273.8 Q683,269.8 687,269.8 H689 Q693,269.8 693,273.8 V298 Z" fill="#a8a8a8"/>
+<line x1="56" y1="298" x2="696" y2="298" stroke="#c2c2c2" stroke-width="1"/>
+<polyline points="56.0,272.7 72.0,269.8 88.0,274.1 104.0,265.6 120.0,267.0 136.0,272.7 152.0,268.4 168.0,269.8 184.0,271.2 200.0,268.4 216.0,271.2 232.0,274.1 248.0,264.2 264.0,269.8 280.0,271.2 296.0,265.6 312.0,268.4 328.0,260.0 344.0,265.6 360.0,264.2 376.0,262.8 392.0,261.4 408.0,260.0 424.0,262.8 440.0,257.2 456.0,245.9 472.0,244.5 488.0,244.5 504.0,244.5 520.0,236.0 536.0,234.6 552.0,234.6 568.0,245.9 584.0,238.9 600.0,241.7 616.0,258.6 632.0,252.9 648.0,260.0 664.0,260.0 680.0,267.0 696.0,268.4" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="504" cy="244.5" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="56" y="316" class="tick" text-anchor="middle">0s</text>
+<text x="216" y="316" class="tick" text-anchor="middle">10s</text>
+<text x="376" y="316" class="tick" text-anchor="middle">20s</text>
+<text x="536" y="316" class="tick" text-anchor="middle">30s</text>
+<text x="696" y="316" class="tick" text-anchor="middle">40s</text>
+</svg>

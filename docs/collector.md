@@ -93,7 +93,7 @@ This can be used for enterprise-specific or vendor-specific Information Elements
 
 IPFIX exporters can also describe their own elements in type records ([RFC 5610](https://datatracker.ietf.org/doc/html/rfc5610)).
 RustFlow uses a type record for an element that neither the built-in mappings nor `--ie-mapping` define, for the exporter and observation domain that sent it.
-Elements described differently by two type records stay undecoded.
+An element that two type records give different types or semantics stays undecoded.
 
 ## Extra Fields
 
@@ -111,8 +111,9 @@ rustflow collect \
 ```
 
 `ELEMENT` is an element name, an ID (`61`), or `enterprise/ID` (`9/12235`). It must be an IANA
-element or one from `--ie-mapping`, whose data type sets the column's type. `@NUMBER` after it,
-as in `vrf=ingressVRFID@1000`, gives the field its [protobuf field number](output.md#protobuf).
+element or one from `--ie-mapping`, whose data type sets the column's type. A name that several
+elements have is an error: give the ID instead. `@NUMBER` after the element, as in
+`vrf=ingressVRFID@1000`, gives the field its [protobuf field number](output.md#protobuf).
 
 
 | Element data type                       | Column                                          |
@@ -245,6 +246,22 @@ rustflow collect \
 ```
 
 See [Enrichment](enrichment.md) for configuration and examples.
+
+## Detection
+
+`--detect` raises an alert when the traffic matching a rule crosses a threshold. Alerts are
+logged, and `--alert-exec COMMAND` runs a command for each:
+
+```bash
+rustflow collect \
+  --input netflow://:9995 \
+  -f common \
+  --detect rules.yaml \
+  --alert-exec /etc/rustflow/on-alert.sh
+```
+
+The rules file is reloaded when it changes. See [Detection](detect.md) for rules, timing
+and alerts.
 
 ## Prometheus Metrics
 

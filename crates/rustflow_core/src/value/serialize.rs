@@ -2,10 +2,10 @@ use std::borrow::Cow;
 
 use rustc_hash::FxHashMap;
 use serde::Serialize;
-use serde::ser::{SerializeMap, SerializeStruct, Serializer};
+use serde::ser::{Error, SerializeMap, SerializeStruct, Serializer};
 
 use super::{ListRecords, Value};
-use crate::template::{FieldSpecifier, TemplateRef};
+use crate::template::FieldSpecifier;
 
 impl Serialize for Value {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -14,99 +14,73 @@ impl Serialize for Value {
             Self::Unsigned16(v) => serializer.serialize_u16(*v),
             Self::Unsigned32(v) => serializer.serialize_u32(*v),
             Self::Unsigned64(v) => serializer.serialize_u64(*v),
-            Self::Unsigned256(v) => serializer.serialize_str(&format!("0x{}", hex::encode(&v[..]))),
             Self::Signed8(v) => serializer.serialize_i8(*v),
             Self::Signed16(v) => serializer.serialize_i16(*v),
             Self::Signed32(v) => serializer.serialize_i32(*v),
             Self::Signed64(v) => serializer.serialize_i64(*v),
             Self::Float32(v) if v.is_finite() => serializer.serialize_f32(*v),
             Self::Float64(v) if v.is_finite() => serializer.serialize_f64(*v),
-            // JSON has no form for these; RFC 7373 §4.4 writes them "NaN",
-            // "+inf" and "-inf".
-            Self::Float32(_) | Self::Float64(_) => match self.to_text() {
-                Ok(text) => serializer.serialize_str(&text),
-                Err(_) => serializer.serialize_none(),
-            },
             Self::Boolean(v) => serializer.serialize_bool(*v),
             Self::MacAddress(v) => v.serialize(serializer),
             Self::OctetArray(v) => hex::serialize(v, serializer),
             Self::String(v) => serializer.serialize_str(v),
-            // RFC 7373 §4.8: in UTC, without an offset.
-            Self::DateTimeSeconds(_)
-            | Self::DateTimeMilliseconds(_)
-            | Self::DateTimeMicroseconds(_)
-            | Self::DateTimeNanoseconds(_) => match self.to_text() {
+            // RFC 7373 §4.8 writes a year in four digits, so a time past 9999
+            // has no text and is given as the number it is.
+            Self::DateTimeMilliseconds(millis) => match self.to_text() {
                 Ok(text) => serializer.serialize_str(&text),
-                Err(_) => serializer.serialize_none(),
+                Err(_) => serializer.serialize_u64(*millis),
             },
+            // As RFC 7373 writes them: "NaN", "+inf" and "-inf", which JSON
+            // numbers have no form for (§4.4), unsigned256 in hexadecimal
+            // (§4.2), and times in UTC without an offset (§4.8).
+            Self::Float32(_)
+            | Self::Float64(_)
+            | Self::Unsigned256(_)
+            | Self::DateTimeSeconds(_)
+            | Self::DateTimeMicroseconds(_)
+            | Self::DateTimeNanoseconds(_) => {
+                serializer.serialize_str(&self.to_text().map_err(S::Error::custom)?)
+            }
             Self::Ipv4Address(v) => serializer.collect_str(v),
             Self::Ipv6Address(v) => serializer.collect_str(v),
             Self::BasicList(list) => list.serialize(serializer),
-            Self::SubTemplateList(list) => {
-                let mut map = serializer.serialize_map(Some(3))?;
-                map.serialize_entry("semantic", &list.semantic)?;
-                serialize_group(&mut map, &list.records)?;
-                map.end()
-            }
-            Self::SubTemplateMultiList(list) => {
-                let mut map = serializer.serialize_map(Some(2))?;
-                map.serialize_entry("semantic", &list.semantic)?;
-                map.serialize_entry("groups", &Groups(&list.groups))?;
-                map.end()
-            }
+            Self::SubTemplateList(list) => list.serialize(serializer),
+            Self::SubTemplateMultiList(list) => list.serialize(serializer),
             Self::Null => serializer.serialize_unit(),
         }
     }
 }
 
-struct Groups<'a>(&'a [ListRecords]);
-
-impl Serialize for Groups<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(Group))
-    }
-}
-
-struct Group<'a>(&'a ListRecords);
-
-impl Serialize for Group<'_> {
+/// The template ID and the records, or for a template the collector does
+/// not have, the octets: RFC 7011 §9 has it note what it cannot read.
+impl Serialize for ListRecords {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(2))?;
-        serialize_group(&mut map, self.0)?;
+        match self {
+            Self::Decoded { template, records } => {
+                map.serialize_entry("template_id", &template.template_id())?;
+                let shape = Shape::new(field_keys(template.fields()));
+                map.serialize_entry(
+                    "records",
+                    &Records {
+                        shape: &shape,
+                        records,
+                    },
+                )?;
+            }
+            Self::Undecoded { template_id, data } => {
+                map.serialize_entry("template_id", template_id)?;
+                map.serialize_entry("data", &hex::encode(data))?;
+            }
+        }
         map.end()
     }
 }
 
-/// The template ID and the records, or for a template the collector does
-/// not have, the octets: RFC 7011 §9 has it note what it cannot read.
-fn serialize_group<M: SerializeMap>(map: &mut M, group: &ListRecords) -> Result<(), M::Error> {
-    match group {
-        ListRecords::Decoded { template, records } => {
-            map.serialize_entry("template_id", &template.template_id())?;
-            let shape = Shape::new(template_keys(template));
-            map.serialize_entry(
-                "records",
-                &Records {
-                    shape: &shape,
-                    records,
-                },
-            )
-        }
-        ListRecords::Undecoded { template_id, data } => {
-            map.serialize_entry("template_id", template_id)?;
-            map.serialize_entry("data", &hex::encode(data))
-        }
-    }
-}
-
-pub(crate) fn field_keys(
-    fields: &[FieldSpecifier],
-) -> impl Iterator<Item = Cow<'static, str>> + '_ {
-    fields.iter().map(|field| field.element_id().key())
-}
-
-fn template_keys(template: &TemplateRef) -> impl Iterator<Item = Cow<'static, str>> + '_ {
-    template.fields().map(|field| field.element_id().key())
+pub(crate) fn field_keys<'a>(
+    fields: impl IntoIterator<Item = &'a FieldSpecifier>,
+) -> impl Iterator<Item = Cow<'static, str>> {
+    fields.into_iter().map(|field| field.element_id().key())
 }
 
 pub(crate) fn serialize_data_set<S: Serializer>(
@@ -127,6 +101,8 @@ pub(crate) fn serialize_data_set<S: Serializer>(
     data_set.end()
 }
 
+/// The keys of a record, each with the positions of its values: more than one
+/// when a template repeats an element.
 struct Shape {
     keys: Vec<(Cow<'static, str>, Vec<usize>)>,
 }

@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 
+use super::ReadError;
 use super::sequence::{Sequence, Sequences};
-use super::{ReadError, nanoseconds};
 use crate::common_flow::{
     CommonFlow, ExporterOptions, ExtraFields, FlowType, from_ipfix, from_netflow_v5,
     from_netflow_v9, from_sflow_v5,
@@ -37,7 +37,7 @@ pub trait Processor {
         packet: &Self::Packet,
         received_ns: i64,
         now: Instant,
-        flows: &mut impl Extend<CommonFlow>,
+        flows: &mut Vec<CommonFlow>,
     );
 
     /// What a packet holds. Its [`Summary::sequence`] is not known here;
@@ -46,8 +46,7 @@ pub trait Processor {
 
     /// Where the packet's sequence number stands in its stream, which the
     /// packet then moves on: to be asked once for each packet received, in
-    /// the order they were. Each source port of an exporter numbers its own
-    /// streams.
+    /// the order they were.
     fn sequence(&mut self, from: SocketAddr, packet: &Self::Packet, now: Instant) -> Sequence;
 
     /// Parses a datagram and adds its flows to `flows`, in one step.
@@ -57,7 +56,7 @@ pub trait Processor {
         payload: &[u8],
         received: Timestamp,
         now: Instant,
-        flows: &mut impl Extend<CommonFlow>,
+        flows: &mut Vec<CommonFlow>,
     ) -> Result<Summary, ReadError> {
         let packet = self.parse(from, payload, now)?;
         self.convert(from, &packet, nanoseconds(received), now, flows);
@@ -187,7 +186,7 @@ fn ipfix_records(sets: &[ipfix::Set]) -> Option<u32> {
             Set::Data(data_set) => data_set.records.len(),
             Set::OptionsData(data_set) => data_set.records.len(),
             Set::Undecoded { .. } => return None,
-            Set::Templates(_) | Set::OptionsTemplates(_) | Set::Unknown(_) => 0,
+            Set::Templates(_) | Set::OptionsTemplates(_) | Set::Unknown { .. } => 0,
         };
     }
     u32::try_from(records).ok()
@@ -226,15 +225,8 @@ struct Exporter {
 impl Exporter {
     fn new(registry: &Registry, ttl: Duration) -> Self {
         Self {
-            netflow_v9: netflow_v9::Parser::new(
-                registry.clone(),
-                BoundedTimedMap::new(TEMPLATE_CAPACITY, ttl),
-            ),
-            ipfix: ipfix::Parser::new(
-                registry.clone(),
-                BoundedTimedMap::new(TEMPLATE_CAPACITY, ttl),
-                BoundedTimedMap::new(OPTIONS_CAPACITY, ttl),
-            ),
+            netflow_v9: netflow_v9::Parser::new(registry.clone(), TEMPLATE_CAPACITY, ttl),
+            ipfix: ipfix::Parser::new(registry.clone(), TEMPLATE_CAPACITY, OPTIONS_CAPACITY, ttl),
             options: ExporterOptions::new(OPTIONS_CAPACITY, ttl),
         }
     }
@@ -273,13 +265,24 @@ impl NetflowProcessor {
     }
 
     fn exporter(&mut self, from: SocketAddr, now: Instant) -> &mut Exporter {
-        exporter(
-            &mut self.exporters,
-            &self.registry,
-            self.template_ttl,
-            exporter_key(from, self.per_port),
-            now,
-        )
+        self.exporter_and_extra_fields(from, now).0
+    }
+
+    /// The exporter at `from` with the extra fields, which a conversion
+    /// borrows together.
+    fn exporter_and_extra_fields(
+        &mut self,
+        from: SocketAddr,
+        now: Instant,
+    ) -> (&mut Exporter, &ExtraFields) {
+        let key = exporter_key(from, self.per_port);
+        let exporter = self
+            .exporters
+            .get_or_insert_with_at(key, now, || {
+                Exporter::new(&self.registry, self.template_ttl)
+            })
+            .expect("the exporter map has room");
+        (exporter, &self.extra_fields)
     }
 }
 
@@ -288,18 +291,6 @@ fn exporter_key(mut from: SocketAddr, per_port: bool) -> SocketAddr {
         from.set_port(0);
     }
     from
-}
-
-fn exporter<'a>(
-    exporters: &'a mut BoundedTimedMap<SocketAddr, Exporter>,
-    registry: &Registry,
-    ttl: Duration,
-    key: SocketAddr,
-    now: Instant,
-) -> &'a mut Exporter {
-    exporters
-        .get_or_insert_with_at(key, now, || Exporter::new(registry, ttl))
-        .expect("the exporter map has room")
 }
 
 impl Default for NetflowProcessor {
@@ -351,30 +342,22 @@ impl Processor for NetflowProcessor {
         packet: &NetflowPacket,
         received_ns: i64,
         now: Instant,
-        flows: &mut impl Extend<CommonFlow>,
+        flows: &mut Vec<CommonFlow>,
     ) {
-        let Self {
-            registry,
-            template_ttl,
-            exporters,
-            per_port,
-            extra_fields,
-            ..
-        } = self;
-        let key = exporter_key(from, *per_port);
-        let from = from.ip();
+        let address = from.ip();
         match packet {
-            NetflowPacket::V5(packet) => flows.extend(from_netflow_v5(packet, from, received_ns)),
+            NetflowPacket::V5(packet) => {
+                flows.extend(from_netflow_v5(packet, address, received_ns));
+            }
             NetflowPacket::V9(packet) => {
-                let options = &mut exporter(exporters, registry, *template_ttl, key, now).options;
-                let converted =
-                    from_netflow_v9(packet, from, received_ns, options, extra_fields, now);
-                flows.extend(converted);
+                let (exporter, extra) = self.exporter_and_extra_fields(from, now);
+                let options = &mut exporter.options;
+                from_netflow_v9(packet, address, received_ns, options, extra, now, flows);
             }
             NetflowPacket::Ipfix(packet) => {
-                let options = &mut exporter(exporters, registry, *template_ttl, key, now).options;
-                let converted = from_ipfix(packet, from, received_ns, options, extra_fields, now);
-                flows.extend(converted);
+                let (exporter, extra) = self.exporter_and_extra_fields(from, now);
+                let options = &mut exporter.options;
+                from_ipfix(packet, address, received_ns, options, extra, now, flows);
             }
         }
     }
@@ -386,6 +369,9 @@ impl Processor for NetflowProcessor {
 
     fn sequence(&mut self, from: SocketAddr, packet: &NetflowPacket, now: Instant) -> Sequence {
         let (stream, number, step) = packet.sequence();
+        // Each source port is a stream of its own, with or without
+        // `per_port`: IPFIX numbers the records of one UDP session
+        // (RFC 7011 section 3.1).
         self.sequences.observe((from, stream), number, step, now)
     }
 }
@@ -432,6 +418,8 @@ impl SflowProcessor {
 /// A sub-agent, which numbers its datagrams on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct SflowStream {
+    /// Without its port, unless the processor is told to tell the ports
+    /// apart: the sub-agent ID is what names an agent's processes.
     from: SocketAddr,
     agent_address: Option<IpAddr>,
     sub_agent_id: u32,
@@ -467,7 +455,7 @@ impl Processor for SflowProcessor {
         packet: &SflowPacket,
         received_ns: i64,
         _now: Instant,
-        flows: &mut impl Extend<CommonFlow>,
+        flows: &mut Vec<CommonFlow>,
     ) {
         match packet {
             SflowPacket::V5(packet) => flows.extend(from_sflow_v5(packet, received_ns)),
@@ -489,4 +477,8 @@ impl Processor for SflowProcessor {
         self.sequences
             .observe(stream, header.sequence_number, Some(1), now)
     }
+}
+
+fn nanoseconds(time: Timestamp) -> i64 {
+    i64::try_from(time.as_nanosecond()).unwrap_or(i64::MAX)
 }

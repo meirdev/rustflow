@@ -5,6 +5,8 @@ use anyhow::{Context, Result, bail};
 use log::{info, warn};
 use pcap::{Active, Linktype};
 
+#[cfg(target_os = "linux")]
+use super::af_packet::BPF_RET;
 use super::{Capture, Frame, Link, capture_time};
 
 /// Enough for link, network and transport headers.
@@ -24,6 +26,8 @@ enum LinkLayer {
 pub struct Libpcap {
     capture: pcap::Capture<Active>,
     link_layer: LinkLayer,
+    /// The dropped packets already reported, of libpcap's running count.
+    dropped: u32,
 }
 
 impl Libpcap {
@@ -73,11 +77,10 @@ impl Libpcap {
         Ok(Self {
             capture,
             link_layer,
+            dropped: 0,
         })
     }
-}
 
-impl Libpcap {
     /// Waits up to a second for the capture to become readable.
     #[cfg(target_os = "linux")]
     fn wait(&self) -> bool {
@@ -128,11 +131,16 @@ impl Capture for Libpcap {
             time: capture_time(ts.tv_sec as i64, ts.tv_usec as u32 * 1000),
         })
     }
-}
 
-/// Classic BPF `ret` with a constant; libpcap's accepting returns.
-#[cfg(target_os = "linux")]
-const BPF_RET_K: u16 = 0x06;
+    fn take_dropped(&mut self) -> u64 {
+        let Ok(stats) = self.capture.stats() else {
+            return 0;
+        };
+        let dropped = stats.dropped.wrapping_sub(self.dropped);
+        self.dropped = stats.dropped;
+        u64::from(dropped)
+    }
+}
 
 /// Compiles a tcpdump expression for Ethernet frames into a program an
 /// `AF_PACKET` socket runs in the kernel. Accepting returns are set to
@@ -151,7 +159,7 @@ pub fn compile(expression: &str, snaplen: u32) -> Result<Vec<libc::sock_filter>>
         .iter()
         .map(|instruction| {
             let mut instruction = *instruction;
-            if instruction.code == BPF_RET_K && instruction.k != 0 {
+            if instruction.code == BPF_RET && instruction.k != 0 {
                 instruction.k = snaplen;
             }
             instruction
@@ -168,7 +176,7 @@ mod tests {
         let program = compile("udp port 53", 2048).unwrap();
         let returns: Vec<u32> = program
             .iter()
-            .filter(|instruction| instruction.code == BPF_RET_K)
+            .filter(|instruction| instruction.code == BPF_RET)
             .map(|instruction| instruction.k)
             .collect();
         assert!(returns.contains(&2048), "{returns:?}");

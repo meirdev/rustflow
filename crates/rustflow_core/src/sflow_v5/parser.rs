@@ -57,11 +57,12 @@ fn parse_length(input: &mut &[u8]) -> Result<usize> {
 }
 
 /// Variable-length opaque data: its length, then its bytes, padded to a
-/// multiple of four.
+/// multiple of four. The padding may be missing at the end of the input, for
+/// an agent that leaves it out of the enclosing length.
 fn parse_opaque<'i>(input: &mut &'i [u8]) -> Result<&'i [u8]> {
     let length = parse_length(input)?;
     let bytes = take(length).parse_next(input)?;
-    take(xdr_padding(length)).parse_next(input)?;
+    take(xdr_padding(length).min(input.len())).parse_next(input)?;
 
     Ok(bytes)
 }
@@ -102,48 +103,45 @@ fn parse_mac(input: &mut &[u8]) -> Result<MacAddress> {
     Ok(mac)
 }
 
-/// A sample's or a record's format, then its data.
-fn parse_formatted<'i>(input: &mut &'i [u8]) -> Result<(DataFormat, &'i [u8])> {
+/// A sample or a record: its format, then its data, which `standard` parses if
+/// the format is one of sFlow's own. Another format, or data that does not
+/// parse, is kept as `unknown`.
+fn parse_formatted<T>(
+    input: &mut &[u8],
+    standard: impl FnOnce(&mut &[u8], u32) -> Result<T>,
+    unknown: impl FnOnce(DataFormat, Vec<u8>) -> T,
+) -> Result<T> {
     let format = be_u32.map(DataFormat::from).parse_next(input)?;
     let data = parse_opaque(input)?;
 
-    Ok((format, data))
-}
-
-/// Parses a structure from the start of `data`; `None` if it fails. An
-/// enterprise may extend its structures at the end, the standard ones
-/// included, so octets after the structure are skipped (sFlow v5,
-/// `data_format`).
-fn parse_whole<'i, T>(
-    data: &'i [u8],
-    mut parser: impl FnMut(&mut &'i [u8]) -> Result<T>,
-) -> Option<T> {
-    parser(&mut &*data).ok()
+    if format.enterprise == 0 {
+        // An enterprise may extend any structure at its end, the standard ones
+        // included, so octets left after it are not an error (sFlow v5,
+        // `data_format`).
+        if let Ok(parsed) = standard(&mut &*data, format.format) {
+            return Ok(parsed);
+        }
+    }
+    Ok(unknown(format, data.to_vec()))
 }
 
 // Samples.
 
 fn parse_sample(input: &mut &[u8]) -> Result<Sample> {
-    let (format, data) = parse_formatted(input)?;
-    let sample = match (format.enterprise, format.format) {
-        (0, FLOW_SAMPLE) => parse_whole(data, |i| parse_flow_sample(i, false)).map(Sample::Flow),
-        (0, COUNTERS_SAMPLE) => {
-            parse_whole(data, |i| parse_counters_sample(i, false)).map(Sample::Counters)
-        }
-        (0, FLOW_SAMPLE_EXPANDED) => {
-            parse_whole(data, |i| parse_flow_sample(i, true)).map(Sample::ExpandedFlow)
-        }
-        (0, COUNTERS_SAMPLE_EXPANDED) => {
-            parse_whole(data, |i| parse_counters_sample(i, true)).map(Sample::ExpandedCounters)
-        }
-        (0, DISCARDED_PACKET) => parse_whole(data, parse_discarded_packet).map(Sample::Discarded),
-        _ => None,
-    };
+    parse_formatted(input, parse_standard_sample, |format, data| {
+        Sample::Unknown { format, data }
+    })
+}
 
-    Ok(sample.unwrap_or_else(|| Sample::Unknown {
-        format,
-        data: data.to_vec(),
-    }))
+fn parse_standard_sample(input: &mut &[u8], format: u32) -> Result<Sample> {
+    Ok(match format {
+        FLOW_SAMPLE => Sample::Flow(parse_flow_sample(input, false)?),
+        COUNTERS_SAMPLE => Sample::Counters(parse_counters_sample(input, false)?),
+        FLOW_SAMPLE_EXPANDED => Sample::ExpandedFlow(parse_flow_sample(input, true)?),
+        COUNTERS_SAMPLE_EXPANDED => Sample::ExpandedCounters(parse_counters_sample(input, true)?),
+        DISCARDED_PACKET => Sample::Discarded(parse_discarded_packet(input)?),
+        _ => fail.parse_next(input)?,
+    })
 }
 
 /// A source ID, compact (8-bit type, 24-bit index) or `expanded`.
@@ -219,58 +217,38 @@ fn parse_discarded_packet(input: &mut &[u8]) -> Result<DiscardedPacket> {
 // Flow records.
 
 fn parse_flow_record(input: &mut &[u8]) -> Result<FlowRecord> {
-    let (format, data) = parse_formatted(input)?;
-    let record = match (format.enterprise, format.format) {
-        (0, SAMPLED_HEADER) => {
-            parse_whole(data, parse_sampled_header).map(FlowRecord::SampledHeader)
-        }
-        (0, SAMPLED_ETHERNET) => {
-            parse_whole(data, parse_sampled_ethernet).map(FlowRecord::SampledEthernet)
-        }
-        (0, SAMPLED_IPV4) => parse_whole(data, parse_sampled_ipv4).map(FlowRecord::SampledIpv4),
-        (0, SAMPLED_IPV6) => parse_whole(data, parse_sampled_ipv6).map(FlowRecord::SampledIpv6),
-        (0, EXTENDED_SWITCH) => {
-            parse_whole(data, parse_extended_switch).map(FlowRecord::ExtendedSwitch)
-        }
-        (0, EXTENDED_ROUTER) => {
-            parse_whole(data, parse_extended_router).map(FlowRecord::ExtendedRouter)
-        }
-        (0, EXTENDED_GATEWAY) => {
-            parse_whole(data, parse_extended_gateway).map(FlowRecord::ExtendedGateway)
-        }
-        (0, EXTENDED_USER) => parse_whole(data, parse_extended_user).map(FlowRecord::ExtendedUser),
-        (0, EXTENDED_URL) => parse_whole(data, parse_extended_url).map(FlowRecord::ExtendedUrl),
-        (0, EXTENDED_MPLS) => parse_whole(data, parse_extended_mpls).map(FlowRecord::ExtendedMpls),
-        (0, EXTENDED_NAT) => parse_whole(data, parse_extended_nat).map(FlowRecord::ExtendedNat),
-        (0, EXTENDED_MPLS_TUNNEL) => {
-            parse_whole(data, parse_extended_mpls_tunnel).map(FlowRecord::ExtendedMplsTunnel)
-        }
-        (0, EXTENDED_MPLS_VC) => {
-            parse_whole(data, parse_extended_mpls_vc).map(FlowRecord::ExtendedMplsVc)
-        }
-        (0, EXTENDED_MPLS_FTN) => {
-            parse_whole(data, parse_extended_mpls_ftn).map(FlowRecord::ExtendedMplsFtn)
-        }
-        (0, EXTENDED_MPLS_LDP_FEC) => {
-            parse_whole(data, parse_extended_mpls_ldp_fec).map(FlowRecord::ExtendedMplsLdpFec)
-        }
-        (0, EXTENDED_VLAN_TUNNEL) => {
-            parse_whole(data, parse_extended_vlan_tunnel).map(FlowRecord::ExtendedVlanTunnel)
-        }
-        (0, EXTENDED_EGRESS_QUEUE) => {
-            parse_whole(data, parse_extended_egress_queue).map(FlowRecord::ExtendedEgressQueue)
-        }
-        (0, EXTENDED_ACL) => parse_whole(data, parse_extended_acl).map(FlowRecord::ExtendedAcl),
-        (0, EXTENDED_FUNCTION) => {
-            parse_whole(data, parse_extended_function).map(FlowRecord::ExtendedFunction)
-        }
-        _ => None,
-    };
+    parse_formatted(input, parse_standard_flow_record, |format, data| {
+        FlowRecord::Unknown { format, data }
+    })
+}
 
-    Ok(record.unwrap_or_else(|| FlowRecord::Unknown {
-        format,
-        data: data.to_vec(),
-    }))
+fn parse_standard_flow_record(input: &mut &[u8], format: u32) -> Result<FlowRecord> {
+    Ok(match format {
+        SAMPLED_HEADER => FlowRecord::SampledHeader(parse_sampled_header(input)?),
+        SAMPLED_ETHERNET => FlowRecord::SampledEthernet(parse_sampled_ethernet(input)?),
+        SAMPLED_IPV4 => FlowRecord::SampledIpv4(parse_sampled_ipv4(input)?),
+        SAMPLED_IPV6 => FlowRecord::SampledIpv6(parse_sampled_ipv6(input)?),
+        EXTENDED_SWITCH => FlowRecord::ExtendedSwitch(parse_extended_switch(input)?),
+        EXTENDED_ROUTER => FlowRecord::ExtendedRouter(parse_extended_router(input)?),
+        EXTENDED_GATEWAY => FlowRecord::ExtendedGateway(parse_extended_gateway(input)?),
+        EXTENDED_USER => FlowRecord::ExtendedUser(parse_extended_user(input)?),
+        EXTENDED_URL => FlowRecord::ExtendedUrl(parse_extended_url(input)?),
+        EXTENDED_MPLS => FlowRecord::ExtendedMpls(parse_extended_mpls(input)?),
+        EXTENDED_NAT => FlowRecord::ExtendedNat(parse_extended_nat(input)?),
+        EXTENDED_MPLS_TUNNEL => FlowRecord::ExtendedMplsTunnel(parse_extended_mpls_tunnel(input)?),
+        EXTENDED_MPLS_VC => FlowRecord::ExtendedMplsVc(parse_extended_mpls_vc(input)?),
+        EXTENDED_MPLS_FTN => FlowRecord::ExtendedMplsFtn(parse_extended_mpls_ftn(input)?),
+        EXTENDED_MPLS_LDP_FEC => {
+            FlowRecord::ExtendedMplsLdpFec(parse_extended_mpls_ldp_fec(input)?)
+        }
+        EXTENDED_VLAN_TUNNEL => FlowRecord::ExtendedVlanTunnel(parse_extended_vlan_tunnel(input)?),
+        EXTENDED_EGRESS_QUEUE => {
+            FlowRecord::ExtendedEgressQueue(parse_extended_egress_queue(input)?)
+        }
+        EXTENDED_ACL => FlowRecord::ExtendedAcl(parse_extended_acl(input)?),
+        EXTENDED_FUNCTION => FlowRecord::ExtendedFunction(parse_extended_function(input)?),
+        _ => fail.parse_next(input)?,
+    })
 }
 
 fn parse_sampled_header(input: &mut &[u8]) -> Result<SampledHeader> {
@@ -459,27 +437,21 @@ fn parse_extended_function(input: &mut &[u8]) -> Result<ExtendedFunction> {
 // Counter records.
 
 fn parse_counter_record(input: &mut &[u8]) -> Result<CounterRecord> {
-    let (format, data) = parse_formatted(input)?;
-    let record = match (format.enterprise, format.format) {
-        (0, IF_COUNTERS) => parse_whole(data, parse_if_counters).map(CounterRecord::IfCounters),
-        (0, ETHERNET_COUNTERS) => {
-            parse_whole(data, parse_ethernet_counters).map(CounterRecord::EthernetCounters)
-        }
-        (0, TOKENRING_COUNTERS) => {
-            parse_whole(data, parse_tokenring_counters).map(CounterRecord::TokenringCounters)
-        }
-        (0, VG_COUNTERS) => parse_whole(data, parse_vg_counters).map(CounterRecord::VgCounters),
-        (0, VLAN_COUNTERS) => {
-            parse_whole(data, parse_vlan_counters).map(CounterRecord::VlanCounters)
-        }
-        (0, PROCESSOR) => parse_whole(data, parse_processor).map(CounterRecord::Processor),
-        _ => None,
-    };
+    parse_formatted(input, parse_standard_counter_record, |format, data| {
+        CounterRecord::Unknown { format, data }
+    })
+}
 
-    Ok(record.unwrap_or_else(|| CounterRecord::Unknown {
-        format,
-        data: data.to_vec(),
-    }))
+fn parse_standard_counter_record(input: &mut &[u8], format: u32) -> Result<CounterRecord> {
+    Ok(match format {
+        IF_COUNTERS => CounterRecord::IfCounters(parse_if_counters(input)?),
+        ETHERNET_COUNTERS => CounterRecord::EthernetCounters(parse_ethernet_counters(input)?),
+        TOKENRING_COUNTERS => CounterRecord::TokenringCounters(parse_tokenring_counters(input)?),
+        VG_COUNTERS => CounterRecord::VgCounters(parse_vg_counters(input)?),
+        VLAN_COUNTERS => CounterRecord::VlanCounters(parse_vlan_counters(input)?),
+        PROCESSOR => CounterRecord::Processor(parse_processor(input)?),
+        _ => fail.parse_next(input)?,
+    })
 }
 
 fn parse_if_counters(input: &mut &[u8]) -> Result<IfCounters> {

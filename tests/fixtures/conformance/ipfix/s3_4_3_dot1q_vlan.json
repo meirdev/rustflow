@@ -1,0 +1,107 @@
+{
+  "reference": "IANA IPFIX elements 58, 59, 243 and 254",
+  "description": "VLANs as dot1qVlanId and postDot1qVlanId, to which IANA's vlanId and postVlanId refer for 802.1Q: a record with only those, whose values the common flow has, and records with both pairs, in either order, where it has vlanId and postVlanId.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 104,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 243, "field_length": 2 },
+                  { "information_element_id": 254, "field_length": 2 }
+                ]
+              },
+              {
+                "template_id": 257,
+                "fields": [
+                  { "information_element_id": 58, "field_length": 2 },
+                  { "information_element_id": 59, "field_length": 2 },
+                  { "information_element_id": 243, "field_length": 2 },
+                  { "information_element_id": 254, "field_length": 2 }
+                ]
+              },
+              {
+                "template_id": 258,
+                "fields": [
+                  { "information_element_id": 243, "field_length": 2 },
+                  { "information_element_id": 254, "field_length": 2 },
+                  { "information_element_id": 58, "field_length": 2 },
+                  { "information_element_id": 59, "field_length": 2 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [{ "dot1qVlanId": 100, "postDot1qVlanId": 200 }]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "vlanId": 10,
+                "postVlanId": 20,
+                "dot1qVlanId": 100,
+                "postDot1qVlanId": 200
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 258,
+            "records": [
+              {
+                "dot1qVlanId": 100,
+                "postDot1qVlanId": 200,
+                "vlanId": 10,
+                "postVlanId": 20
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_vlan": 100,
+      "dst_vlan": 200
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_vlan": 10,
+      "dst_vlan": 20
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_vlan": 10,
+      "dst_vlan": 20
+    }
+  ]
+}

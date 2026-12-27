@@ -25,6 +25,8 @@ pub(crate) enum ReloadEvent {
     WatcherError(String),
 }
 
+/// Made before the first load and started after it: a file is watched from
+/// `new` on, so a change during that load is not missed.
 pub(crate) struct ReloadDriver {
     policy: ReloadPolicy,
     watcher: Option<Watcher>,
@@ -51,6 +53,7 @@ impl ReloadDriver {
 
     pub fn start(
         self,
+        thread: &str,
         mut callback: impl FnMut(ReloadEvent) + Send + 'static,
     ) -> Result<ReloadGuard> {
         let Self {
@@ -63,15 +66,11 @@ impl ReloadDriver {
         let worker = if policy == ReloadPolicy::Never {
             None
         } else {
-            Some(
-                thread::Builder::new()
-                    .name("enrichment-reload".into())
-                    .spawn(move || {
-                        while let Some(event) = next(policy, &rx) {
-                            callback(event);
-                        }
-                    })?,
-            )
+            Some(thread::Builder::new().name(thread.into()).spawn(move || {
+                while let Some(event) = next(policy, &rx) {
+                    callback(event);
+                }
+            })?)
         };
 
         Ok(ReloadGuard {

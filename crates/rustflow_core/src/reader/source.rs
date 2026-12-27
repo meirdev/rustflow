@@ -75,6 +75,9 @@ impl UdpSource {
         &self.socket
     }
 
+    /// A handle that ends the reading from another thread. A socket without
+    /// a read timeout gets one, or it would wait for its next datagram
+    /// before it saw the stop.
     pub fn stop_handle(&self) -> io::Result<StopHandle> {
         if self.socket.read_timeout()?.is_none() {
             self.socket.set_read_timeout(Some(STOP_CHECK_INTERVAL))?;

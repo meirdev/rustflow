@@ -1,7 +1,11 @@
 .PHONY: fmt fix bench fuzz fuzz-corpus compile-musl compile-musl-pcap
 
+# CI formats with the same nightly; a newer rustfmt formats some code
+# differently.
+RUSTFMT_TOOLCHAIN ?= nightly-2026-06-15
+
 fmt:
-	cargo +nightly fmt
+	cargo +$(RUSTFMT_TOOLCHAIN) fmt
 	bun fmt ./tests/**/*.json
 
 fix:

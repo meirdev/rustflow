@@ -24,7 +24,7 @@ enum Scope {
     AnySampler(u32),
     /// The data records of a domain that has no rate of its own: the latest
     /// rate of a record scoped to the whole exporter.
-    System,
+    Exporter,
 }
 
 /// What an options record speaks for.
@@ -35,8 +35,9 @@ pub(super) enum Extent {
     Partial,
     Domain,
     /// The whole exporter, every domain included: NetFlow v9's System scope,
-    /// which some exporters send under a source id of its own.
-    System,
+    /// which some exporters send under a source id of its own, or an IPFIX
+    /// record that names no domain.
+    Exporter,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +49,8 @@ enum Rate {
 #[derive(Debug)]
 pub struct ExporterOptions {
     sampling_rates: BoundedTimedMap<Scope, Rate>,
-    system_init_ms: BoundedTimedMap<u32, u64>,
+    /// By domain, with that of the whole exporter under `None`.
+    system_init_ms: BoundedTimedMap<Option<u32>, u64>,
     pub(super) common_properties: CommonProperties,
 }
 
@@ -75,7 +77,10 @@ impl ExporterOptions {
                 && extent != Extent::Partial
                 && let Value::DateTimeMilliseconds(millis) = *value
             {
-                self.system_init_ms.insert_at(domain, millis, now);
+                self.system_init_ms.insert_at(Some(domain), millis, now);
+                if extent == Extent::Exporter {
+                    self.system_init_ms.insert_at(None, millis, now);
+                }
             }
         }
         self.learn_sampling_rate(domain, extent, &params, now);
@@ -92,8 +97,8 @@ impl ExporterOptions {
             return;
         };
         let rates = &mut self.sampling_rates;
-        if extent == Extent::System {
-            rates.insert_at(Scope::System, Rate::OneIn(rate), now);
+        if extent == Extent::Exporter {
+            rates.insert_at(Scope::Exporter, Rate::OneIn(rate), now);
         }
         let Some(sampler) = params.sampler() else {
             let scope = match params.template() {
@@ -137,10 +142,13 @@ impl ExporterOptions {
             .or_else(|| get(Scope::Template(domain, template)))
             .or_else(|| get(Scope::Domain(domain)))
             .or_else(|| get(Scope::AnySampler(domain)))
-            .or_else(|| get(Scope::System))
+            .or_else(|| get(Scope::Exporter))
     }
 
     pub(super) fn system_init_ms(&self, domain: u32, now: Instant) -> Option<u64> {
-        self.system_init_ms.get_at(&domain, now).copied()
+        self.system_init_ms
+            .get_at(&Some(domain), now)
+            .or_else(|| self.system_init_ms.get_at(&None, now))
+            .copied()
     }
 }

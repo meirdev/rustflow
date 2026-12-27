@@ -2,6 +2,13 @@ use std::sync::Arc;
 
 use crate::information_element::{DataType, ElementId};
 
+/// Fields of no octets are allowed, but each still makes a [`Value`] in every
+/// record: without a limit, a template of thousands of them turns a small
+/// message into gigabytes.
+///
+/// [`Value`]: crate::value::Value
+const MAX_FIELDS_PER_OCTET: usize = 16;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Template {
@@ -37,7 +44,6 @@ impl FieldSpecifier {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub enum TemplateRef<S = FieldSpecifier> {
     Data(Arc<Template>),
     Options(Arc<OptionsTemplate<S>>),
@@ -50,20 +56,33 @@ impl<S> TemplateRef<S> {
             Self::Options(template) => template.template_id,
         }
     }
+
+    /// The scope fields, which only an options template has, and the others.
+    pub(crate) fn split_fields(&self) -> (&[S], &[FieldSpecifier]) {
+        match self {
+            Self::Data(template) => (&[], &template.fields),
+            Self::Options(template) => (&template.scope_fields, &template.option_fields),
+        }
+    }
 }
 
 impl TemplateRef {
     pub fn fields(&self) -> impl Iterator<Item = &FieldSpecifier> {
-        let (scope_fields, fields): (&[_], &[_]) = match self {
-            Self::Data(template) => (&[], &template.fields),
-            Self::Options(template) => (&template.scope_fields, &template.option_fields),
-        };
+        let (scope_fields, fields) = self.split_fields();
         scope_fields.iter().chain(fields)
     }
 }
 
 #[derive(Debug, Clone)]
-pub struct ResolvedTemplate<S = FieldSpecifier> {
+pub(crate) struct ResolvedTemplate<S = FieldSpecifier> {
     pub(crate) template: TemplateRef<S>,
     pub(crate) data_types: Box<[Option<DataType>]>,
+}
+
+impl<S> ResolvedTemplate<S> {
+    /// Whether records of at least `record_length` octets are safe to decode.
+    /// Those of no octets never are: any number of them fits in a set.
+    pub(crate) fn is_decodable(&self, record_length: usize) -> bool {
+        record_length > 0 && self.data_types.len() <= MAX_FIELDS_PER_OCTET * record_length
+    }
 }

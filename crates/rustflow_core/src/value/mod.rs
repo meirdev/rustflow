@@ -10,16 +10,20 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use jiff::Timestamp;
 
 pub use self::display::TextError;
-pub use self::encoder::{EncodeError, check_value, encode_value, natural_length};
+pub use self::encoder::{EncodeError, encode_value, natural_length};
 pub use self::list::{BasicList, ListRecords, SubTemplateList, SubTemplateMultiList};
 pub use self::parser::DecodeError;
-pub(crate) use self::parser::parse_value;
 #[cfg(feature = "serde")]
 pub(crate) use self::serialize::{field_keys, serialize_data_set};
 pub use crate::mac_address::MacAddress;
 
 const NANOS_PER_SECOND: u64 = 1_000_000_000;
+const MICROS_PER_SECOND: u64 = 1_000_000;
 const MILLIS_PER_SECOND: u64 = 1_000;
+
+/// The bits of an NTP fraction a dateTimeMicroseconds does not use (RFC 7011
+/// §6.1.9): what is left counts steps of 2^-21 seconds.
+const MICROS_IGNORED_BITS: u32 = 11;
 
 /// Seconds between 1900-01-01 and 1970-01-01.
 const NTP_UNIX_EPOCH_OFFSET: i64 = 2_208_988_800;
@@ -58,6 +62,19 @@ pub struct NtpTimestamp {
 
 impl NtpTimestamp {
     pub fn to_timestamp(self) -> Timestamp {
+        self.at(self.nanos(), None)
+    }
+
+    pub fn to_timestamp_relative_to(self, reference: Timestamp) -> Timestamp {
+        self.at(self.nanos(), Some(reference))
+    }
+
+    /// The time with `nanos` as its part of a second, in the era nearest
+    /// `reference`.
+    fn at(self, nanos: i32, reference: Option<Timestamp>) -> Timestamp {
+        if let Some(reference) = reference {
+            return nearest_era(self.seconds, -NTP_UNIX_EPOCH_OFFSET, nanos, reference);
+        }
         // Using the RFC 4330 pivot: top bit of `seconds` set means era 0
         // (1968..2036), clear means era 1 (2036..2104).
         let era = if self.seconds & 0x8000_0000 != 0 {
@@ -65,25 +82,25 @@ impl NtpTimestamp {
         } else {
             1
         };
-        self.in_era(era)
+        in_era(self.seconds, -NTP_UNIX_EPOCH_OFFSET, nanos, era)
             .expect("NTP eras 0 and 1 are within Timestamp range")
-    }
-
-    pub fn to_timestamp_relative_to(self, reference: Timestamp) -> Timestamp {
-        nearest_era(
-            self.seconds,
-            -NTP_UNIX_EPOCH_OFFSET,
-            self.nanos(),
-            reference,
-        )
-    }
-
-    fn in_era(self, era: i64) -> Option<Timestamp> {
-        in_era(self.seconds, -NTP_UNIX_EPOCH_OFFSET, self.nanos(), era)
     }
 
     fn nanos(self) -> i32 {
         ((u64::from(self.fraction) * NANOS_PER_SECOND) >> 32) as i32
+    }
+
+    /// The part of a second of a dateTimeMicroseconds, which is a whole
+    /// number of microseconds.
+    ///
+    /// Without its ignored bits a fraction is less than a step below the
+    /// microsecond the exporter wrote, however the exporter rounded it, so
+    /// it is taken a step up before it is cut to microseconds. A step is
+    /// under half a microsecond, which leaves the microsecond itself alone.
+    fn micros_as_nanos(self) -> i32 {
+        let steps = u64::from(self.fraction >> MICROS_IGNORED_BITS) + 1;
+        let micros = (steps * MICROS_PER_SECOND) >> (32 - MICROS_IGNORED_BITS);
+        (micros.min(MICROS_PER_SECOND - 1) * 1_000) as i32
     }
 }
 
@@ -144,18 +161,14 @@ impl Value {
                 None => in_era(seconds, 0, 0, 0).expect("era 0 is within Timestamp range"),
             }),
             Self::DateTimeMilliseconds(millis) => {
-                // Divide before converting, avoiding a lossy u64 -> i64 cast.
+                // Not `Timestamp::from_millisecond`, which rejects the last 999
+                // milliseconds of jiff's range.
                 let seconds = (millis / MILLIS_PER_SECOND) as i64;
                 let nanos = ((millis % MILLIS_PER_SECOND) * 1_000_000) as i32;
-
                 Timestamp::new(seconds, nanos).ok()
             }
-            Self::DateTimeMicroseconds(ntp) | Self::DateTimeNanoseconds(ntp) => {
-                Some(match reference {
-                    Some(reference) => ntp.to_timestamp_relative_to(reference),
-                    None => ntp.to_timestamp(),
-                })
-            }
+            Self::DateTimeMicroseconds(ntp) => Some(ntp.at(ntp.micros_as_nanos(), reference)),
+            Self::DateTimeNanoseconds(ntp) => Some(ntp.at(ntp.nanos(), reference)),
             _ => None,
         }
     }

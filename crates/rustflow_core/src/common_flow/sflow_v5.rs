@@ -11,8 +11,8 @@ use crate::sflow_v5::{
 
 /// An interface given by its ifIndex.
 const INTERFACE_FORMAT_INDEX: u32 = 0;
-/// The ifIndex standing for the agent itself, in a compact sample only; the
-/// expanded encoding defines no such value.
+/// The ifIndex standing for the agent itself. The specification defines it for
+/// compact samples only, but Host sFlow sends it in expanded ones too.
 const INTERFACE_INTERNAL: u32 = 0x3fff_ffff;
 
 pub fn from_sflow_v5(
@@ -25,32 +25,25 @@ pub fn from_sflow_v5(
         .agent_address
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     let flow_samples = packet.samples.iter().filter_map(|sample| match sample {
-        Sample::Flow(sample) => Some((sample, Encoding::Compact)),
-        Sample::ExpandedFlow(sample) => Some((sample, Encoding::Expanded)),
+        Sample::Flow(sample) | Sample::ExpandedFlow(sample) => Some(sample),
         _ => None,
     });
-    flow_samples.map(move |(sample, encoding)| {
+    flow_samples.map(move |sample| {
         let flow = CommonFlow::new(
             FlowType::SflowV5,
             time_received_ns,
             sampler_address,
             header.sequence_number,
         );
-        flow_of(flow, sample, encoding)
+        flow_of(flow, sample)
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Encoding {
-    Compact,
-    Expanded,
-}
-
-fn flow_of(flow: CommonFlow, sample: &FlowSample, encoding: Encoding) -> CommonFlow {
+fn flow_of(flow: CommonFlow, sample: &FlowSample) -> CommonFlow {
     let mut flow = CommonFlow {
         sampling_rate: (sample.sampling_rate != 0).then_some(sample.sampling_rate),
-        in_if: interface(sample.input, encoding),
-        out_if: interface(sample.output, encoding),
+        in_if: interface(sample.input),
+        out_if: interface(sample.output),
         packets: Some(1),
         ..flow
     };
@@ -71,9 +64,8 @@ fn flow_of(flow: CommonFlow, sample: &FlowSample, encoding: Encoding) -> CommonF
 
 /// The ifIndex of an interface, unless it is unknown (0), the agent itself,
 /// or not an ifIndex at all (a drop reason, a count of interfaces).
-fn interface(Interface { format, value }: Interface, encoding: Encoding) -> Option<u32> {
-    let internal = encoding == Encoding::Compact && value == INTERFACE_INTERNAL;
-    let known = format == INTERFACE_FORMAT_INDEX && value != 0 && !internal;
+fn interface(Interface { format, value }: Interface) -> Option<u32> {
+    let known = format == INTERFACE_FORMAT_INDEX && value != 0 && value != INTERFACE_INTERNAL;
     known.then_some(value)
 }
 
@@ -83,9 +75,9 @@ fn add_header(flow: &mut CommonFlow, sampled: &SampledHeader) {
         HeaderProtocol::EthernetIso88023 => Protocol::Ethernet,
         HeaderProtocol::Ipv4 => Protocol::Ipv4,
         HeaderProtocol::Ipv6 => Protocol::Ipv6,
+        HeaderProtocol::Mpls => Protocol::Mpls,
         _ => return,
     };
-    // The header is clipped; what was read before the end still counts.
     dissect(flow, protocol, &mut sampled.header.as_slice());
 }
 

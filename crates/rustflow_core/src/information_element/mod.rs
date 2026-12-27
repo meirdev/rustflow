@@ -3,21 +3,11 @@ mod registry;
 
 use std::borrow::Cow;
 use std::fmt;
-use std::ops::RangeInclusive;
 
 pub use self::registry::{Registry, RegistryError};
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    strum::Display,
-    strum::EnumString,
-    strum::IntoStaticStr,
-    num_enum::TryFromPrimitive,
-    num_enum::IntoPrimitive,
+    Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::EnumString, num_enum::TryFromPrimitive,
 )]
 #[strum(serialize_all = "camelCase")]
 #[repr(u8)]
@@ -49,18 +39,7 @@ pub enum DataType {
     Unsigned256 = 23,
 }
 
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    strum::Display,
-    strum::EnumString,
-    strum::IntoStaticStr,
-    num_enum::TryFromPrimitive,
-    num_enum::IntoPrimitive,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, num_enum::TryFromPrimitive)]
 #[strum(serialize_all = "camelCase")]
 #[repr(u8)]
 #[non_exhaustive]
@@ -77,21 +56,10 @@ pub enum Semantic {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    strum::Display,
-    strum::EnumString,
-    strum::IntoStaticStr,
-    num_enum::FromPrimitive,
-    num_enum::IntoPrimitive,
+    Debug, Clone, Copy, PartialEq, Eq, Hash, num_enum::FromPrimitive, num_enum::IntoPrimitive,
 )]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
-#[strum(serialize_all = "camelCase")]
 #[repr(u8)]
 #[non_exhaustive]
 pub enum ListSemantic {
@@ -107,17 +75,13 @@ pub enum ListSemantic {
     Ordered = 0x04,
     /// A value IANA has not assigned, as sent.
     #[num_enum(catch_all)]
-    #[strum(to_string = "{0}")]
     Unassigned(u8),
     /// The semantic is not specified; the Collecting Process draws its own
     /// conclusions.
     Undefined = 0xff,
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, num_enum::TryFromPrimitive, num_enum::IntoPrimitive,
-)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::IntoPrimitive)]
 #[repr(u8)]
 #[non_exhaustive]
 pub enum FlowEndReason {
@@ -135,105 +99,41 @@ pub enum FlowEndReason {
     LackOfResources = 0x05,
 }
 
-/// The top two bits of `forwardingStatus`'s low byte; the low six are the
-/// reason.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, num_enum::TryFromPrimitive, num_enum::IntoPrimitive,
-)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[repr(u8)]
-pub enum ForwardingStatus {
-    Unknown = 0b00,
-    Forwarded = 0b01,
-    Dropped = 0b10,
-    Consumed = 0b11,
-}
-
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    strum::Display,
-    strum::EnumString,
-    strum::IntoStaticStr,
-    num_enum::TryFromPrimitive,
-    num_enum::IntoPrimitive,
-)]
-#[strum(serialize_all = "camelCase")]
-#[repr(u16)]
-#[non_exhaustive]
-pub enum Unit {
-    None = 0,
-    Bits = 1,
-    Octets = 2,
-    Packets = 3,
-    Flows = 4,
-    Seconds = 5,
-    Milliseconds = 6,
-    Microseconds = 7,
-    Nanoseconds = 8,
-    #[strum(serialize = "4-octet words")]
-    FourOctetWords = 9,
-    Messages = 10,
-    Hops = 11,
-    Entries = 12,
-    Frames = 13,
-    Ports = 14,
-    Inferred = 15,
-}
-
 impl DataType {
+    /// Whether an element of this type can have `semantic` (RFC 5610 §3.10).
     pub const fn supports_semantic(self, semantic: Semantic) -> bool {
-        use DataType as D;
-        use Semantic as S;
-
-        match semantic {
-            S::List => matches!(
-                self,
-                D::BasicList | D::SubTemplateList | D::SubTemplateMultiList
-            ),
-
-            // Restrict SNMP semantics to the unsigned types corresponding to Counter32/64 and
-            // Gauge32/64.
-            S::SnmpCounter | S::SnmpGauge => {
-                matches!(self, D::Unsigned32 | D::Unsigned64)
+        match self {
+            // unsigned256 came later (RFC 9740), without a rule of its own.
+            Self::Unsigned8
+            | Self::Unsigned16
+            | Self::Unsigned32
+            | Self::Unsigned64
+            | Self::Unsigned256 => true,
+            Self::Signed8 | Self::Signed16 | Self::Signed32 | Self::Signed64 => {
+                !matches!(semantic, Semantic::Flags)
             }
-
-            S::Default
-            | S::Quantity
-            | S::TotalCounter
-            | S::DeltaCounter
-            | S::Identifier
-            | S::Flags => match self {
-                // Apply the unsigned-integer rules to unsigned256 too.
-                D::Unsigned8 | D::Unsigned16 | D::Unsigned32 | D::Unsigned64 | D::Unsigned256 => {
-                    true
-                }
-
-                D::Signed8 | D::Signed16 | D::Signed32 | D::Signed64 => {
-                    !matches!(semantic, S::Flags)
-                }
-
-                D::Float32 | D::Float64 => !matches!(semantic, S::Identifier | S::Flags),
-
-                // IANA uses octetArray with flags and identifier
-                D::OctetArray => matches!(semantic, S::Default | S::Identifier | S::Flags),
-
-                D::Boolean
-                | D::MacAddress
-                | D::String
-                | D::DateTimeSeconds
-                | D::DateTimeMilliseconds
-                | D::DateTimeMicroseconds
-                | D::DateTimeNanoseconds
-                | D::Ipv4Address
-                | D::Ipv6Address => matches!(semantic, S::Default),
-
-                D::BasicList | D::SubTemplateList | D::SubTemplateMultiList => false,
-            },
+            Self::Float32 | Self::Float64 => {
+                !matches!(semantic, Semantic::Identifier | Semantic::Flags)
+            }
+            // The RFC allows an octetArray only the default, but IANA has
+            // since registered some that are identifiers and flags.
+            Self::OctetArray => matches!(
+                semantic,
+                Semantic::Default | Semantic::Identifier | Semantic::Flags
+            ),
+            // Lists came later too (RFC 6313), with a semantic of their own.
+            Self::BasicList | Self::SubTemplateList | Self::SubTemplateMultiList => {
+                matches!(semantic, Semantic::Default | Semantic::List)
+            }
+            Self::Boolean
+            | Self::MacAddress
+            | Self::String
+            | Self::DateTimeSeconds
+            | Self::DateTimeMilliseconds
+            | Self::DateTimeMicroseconds
+            | Self::DateTimeNanoseconds
+            | Self::Ipv4Address
+            | Self::Ipv6Address => matches!(semantic, Semantic::Default),
         }
     }
 }
@@ -247,8 +147,8 @@ pub struct ElementId {
 impl fmt::Display for ElementId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.enterprise {
-            None => write!(f, "({})", self.id),
-            Some(enterprise) => write!(f, "({enterprise}/{})", self.id),
+            None => write!(f, "{}", self.id),
+            Some(enterprise) => write!(f, "{enterprise}/{}", self.id),
         }
     }
 }
@@ -271,15 +171,12 @@ impl std::error::Error for InvalidElementId {}
 impl ElementId {
     #[cfg(feature = "serde")]
     pub(crate) fn key(self) -> Cow<'static, str> {
-        match self.enterprise {
-            None => iana::ELEMENTS
-                .binary_search_by_key(&self.id, |&(id, ..)| id)
-                .map_or_else(
-                    |_| self.id.to_string().into(),
-                    |index| iana::ELEMENTS[index].1.into(),
-                ),
-            Some(enterprise) => format!("{enterprise}/{}", self.id).into(),
+        if self.enterprise.is_none()
+            && let Ok(index) = iana::ELEMENTS.binary_search_by_key(&self.id, |&(id, ..)| id)
+        {
+            return iana::ELEMENTS[index].1.into();
         }
+        self.to_string().into()
     }
 
     pub const fn new(enterprise: Option<u32>, id: u16) -> Result<Self, InvalidElementId> {
@@ -287,14 +184,6 @@ impl ElementId {
             return Err(InvalidElementId(id));
         }
         Ok(Self { enterprise, id })
-    }
-
-    pub const fn try_iana(id: u16) -> Result<Self, InvalidElementId> {
-        Self::new(None, id)
-    }
-
-    pub const fn try_enterprise(pen: u32, id: u16) -> Result<Self, InvalidElementId> {
-        Self::new(Some(pen), id)
     }
 
     pub const fn enterprise(self) -> Option<u32> {
@@ -313,7 +202,7 @@ impl ElementId {
 
     /// Used for the built-in IANA elements (see the `iana` module).
     pub(crate) const fn iana(id: u16) -> Self {
-        match Self::try_iana(id) {
+        match Self::new(None, id) {
             Ok(element) => element,
             Err(_) => panic!("IANA Information Element ID exceeds 15 bits"),
         }
@@ -326,22 +215,4 @@ pub struct InformationElement {
     pub name: Cow<'static, str>,
     pub data_type: DataType,
     pub semantic: Option<Semantic>,
-    pub unit: Option<Unit>,
-    pub range: Option<RangeInclusive<u64>>,
-    pub description: Option<Cow<'static, str>>,
-}
-
-impl InformationElement {
-    pub fn check(&self) -> Result<(), RegistryError> {
-        match self.semantic {
-            Some(semantic) if !self.data_type.supports_semantic(semantic) => {
-                Err(RegistryError::UnsupportedSemantic {
-                    id: self.id,
-                    data_type: self.data_type,
-                    semantic,
-                })
-            }
-            _ => Ok(()),
-        }
-    }
 }

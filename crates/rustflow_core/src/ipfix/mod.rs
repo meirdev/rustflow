@@ -1,4 +1,5 @@
 mod encoder;
+mod learned;
 mod parser;
 
 use std::sync::Arc;
@@ -6,8 +7,10 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 pub use self::encoder::{EncodeError, encode_packet};
-pub use self::parser::{LearnedElement, Parser};
+pub use self::parser::Parser;
+use crate::information_element::Registry;
 pub use crate::set::{DataSet, Set};
+use crate::template::ResolvedTemplate;
 pub use crate::template::{FieldSpecifier, OptionsTemplate, Template, TemplateRef};
 
 pub const VERSION: u16 = 10;
@@ -61,6 +64,27 @@ pub fn is_options_withdrawal(template: &OptionsTemplate) -> bool {
 
 pub fn withdraws_all_options(template: &OptionsTemplate) -> bool {
     is_options_withdrawal(template) && template.template_id == OPTIONS_TEMPLATE_SET_ID
+}
+
+fn min_record_length(template: &TemplateRef) -> usize {
+    template
+        .fields()
+        .map(|field| match field.field_length {
+            VARIABLE_LENGTH => 1,
+            length => usize::from(length),
+        })
+        .sum()
+}
+
+fn resolve(template: TemplateRef, registry: &Registry) -> ResolvedTemplate {
+    let data_types = template
+        .fields()
+        .map(|field| registry.data_type(field.element_id()))
+        .collect();
+    ResolvedTemplate {
+        template,
+        data_types,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -68,20 +68,8 @@ impl<K: Hash + Eq + Clone, V> BoundedTimedMap<K, V> {
         self.map.remove(key).map(|entry| entry.value)
     }
 
-    pub fn purge_expired_at(&mut self, now: Instant) {
+    fn purge_expired_at(&mut self, now: Instant) {
         self.map.retain(|_, entry| entry.expires_at > now);
-    }
-
-    pub fn clear(&mut self) {
-        self.map.clear();
-    }
-
-    pub fn len(&self) -> usize {
-        self.map.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
     }
 
     fn evict_soonest_expiring(&mut self) {
@@ -136,7 +124,7 @@ mod tests {
         // Key 1 has expired by now, so it goes instead of a live entry.
         let now = t0 + Duration::from_secs(70);
         map.insert_at(3, "new", now);
-        assert_eq!(map.len(), 2);
+        assert_eq!(map.map.len(), 2);
         assert_eq!(map.get_at(&2, now), Some(&"live"));
         assert_eq!(map.get_at(&3, now), Some(&"new"));
     }
@@ -150,7 +138,7 @@ mod tests {
 
         let now = t0 + Duration::from_secs(20);
         map.insert_at(3, "c", now);
-        assert_eq!(map.len(), 2);
+        assert_eq!(map.map.len(), 2);
         assert_eq!(map.get_at(&1, now), None);
         assert_eq!(map.get_at(&2, now), Some(&"b"));
         assert_eq!(map.get_at(&3, now), Some(&"c"));
@@ -164,7 +152,7 @@ mod tests {
         map.insert_at(2, "b", t0);
         map.insert_at(1, "a2", t0);
 
-        assert_eq!(map.len(), 2);
+        assert_eq!(map.map.len(), 2);
         assert_eq!(map.get_at(&2, t0), Some(&"b"));
     }
 
@@ -173,6 +161,6 @@ mod tests {
         let t0 = Instant::now();
         let mut map = BoundedTimedMap::new(0, TTL);
         assert_eq!(map.insert_at(1, "a", t0), None);
-        assert!(map.is_empty());
+        assert!(map.map.is_empty());
     }
 }

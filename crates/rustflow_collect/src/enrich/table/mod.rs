@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use log::error;
@@ -16,8 +16,6 @@ use crate::enrich::{Result, Source, SourceConfig, source};
 struct Shared {
     config: SourceConfig,
     source: RwLock<Arc<dyn Source>>,
-    // Serialize explicit and scheduled reloads so older loads cannot replace newer ones.
-    loading: Mutex<()>,
     /// Set when the table goes away, to give up on a load in progress.
     cancel: AtomicBool,
     metrics: SourceMetrics,
@@ -32,8 +30,8 @@ impl Shared {
         self.source.write().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn reload(&self) -> Result<usize> {
-        let _loading = self.loading.lock().unwrap_or_else(PoisonError::into_inner);
+    /// Loads the source again. The one in use stays when that fails.
+    fn reload(&self) {
         match source::open(&self.config, &self.cancel) {
             Ok(source) => {
                 let count = source.len();
@@ -42,12 +40,10 @@ impl Shared {
                 let previous = std::mem::replace(&mut *self.source_mut(), Arc::from(source));
                 drop(previous);
                 self.record_load(count);
-                Ok(count)
             }
             Err(error) => {
                 self.metrics.reload_failures_total.inc();
                 error!("{error}");
-                Err(error)
             }
         }
     }
@@ -77,16 +73,12 @@ impl Table {
             metrics: metrics.for_source(&config.source().display().to_string()),
             config,
             source: RwLock::new(Arc::from(source)),
-            loading: Mutex::new(()),
             cancel,
         });
         shared.record_load(shared.source().len());
         let worker_shared = Arc::clone(&shared);
-        let guard = driver.start(move |event| match event {
-            // A failed reload is already counted and reported.
-            ReloadEvent::Reload => {
-                let _ = worker_shared.reload();
-            }
+        let guard = driver.start("enrichment-reload", move |event| match event {
+            ReloadEvent::Reload => worker_shared.reload(),
             ReloadEvent::WatcherError(message) => {
                 worker_shared.metrics.watcher_failures_total.inc();
                 error!(

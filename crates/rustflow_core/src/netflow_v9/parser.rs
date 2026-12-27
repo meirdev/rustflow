@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use winnow::binary::{be_u16, be_u32};
 use winnow::combinator::{empty, repeat, seq};
@@ -13,7 +13,7 @@ use crate::information_element::{DataType, Registry};
 use crate::set::DataSet;
 use crate::template::{FieldSpecifier, OptionsTemplate, ResolvedTemplate, Template};
 use crate::timed_map::BoundedTimedMap;
-use crate::value::{Value, parse_value};
+use crate::value::Value;
 
 type SourceId = u32;
 type TemplateId = u16;
@@ -22,17 +22,17 @@ type TemplateId = u16;
 pub struct Parser {
     registry: Registry,
     templates: BoundedTimedMap<(SourceId, TemplateId), ResolvedTemplate<ScopeField>>,
+    /// When the packet being parsed was received, which templates expire by.
     now: Instant,
 }
 
 impl Parser {
-    pub fn new(
-        registry: Registry,
-        templates: BoundedTimedMap<(SourceId, TemplateId), ResolvedTemplate<ScopeField>>,
-    ) -> Self {
+    /// Keeps up to `template_capacity` templates, each until `ttl` after it
+    /// was last received.
+    pub fn new(registry: Registry, template_capacity: usize, ttl: Duration) -> Self {
         Self {
             registry,
-            templates,
+            templates: BoundedTimedMap::new(template_capacity, ttl),
             now: Instant::now(),
         }
     }
@@ -49,6 +49,8 @@ impl Parser {
     fn parse_packet(&mut self, input: &mut &[u8]) -> Result<Packet> {
         let header = parse_header(input)?;
 
+        // A malformed FlowSet discards the packet, but the templates before it
+        // are kept: only IPFIX says to discard them too (RFC 7011 §9.1).
         let mut flow_sets = Vec::new();
         while input.len() >= usize::from(FLOW_SET_HEADER_LENGTH) {
             flow_sets.push(self.parse_flow_set(input, header.source_id)?);
@@ -78,11 +80,7 @@ impl Parser {
                     parse_template.map(Arc::new),
                 )?;
                 for template in &templates {
-                    self.insert(
-                        source_id,
-                        template.template_id,
-                        TemplateRef::Data(Arc::clone(template)),
-                    );
+                    self.insert(source_id, TemplateRef::Data(Arc::clone(template)));
                 }
                 FlowSet::Templates(templates)
             }
@@ -93,51 +91,23 @@ impl Parser {
                     parse_options_template.map(Arc::new),
                 )?;
                 for template in &templates {
-                    self.insert(
-                        source_id,
-                        template.template_id,
-                        TemplateRef::Options(Arc::clone(template)),
-                    );
+                    self.insert(source_id, TemplateRef::Options(Arc::clone(template)));
                 }
                 FlowSet::OptionsTemplates(templates)
             }
             id if id >= MIN_TEMPLATE_ID => self.decode_data_flow_set(source_id, id, body),
-            id => FlowSet::Unknown(id),
+            id => FlowSet::Unknown {
+                set_id: id,
+                body: body.to_vec(),
+            },
         };
         Ok(flow_set)
     }
 
-    fn insert(&mut self, source_id: SourceId, template_id: TemplateId, template: TemplateRef) {
-        let data_types = match &template {
-            TemplateRef::Data(template) => template
-                .fields
-                .iter()
-                .map(|field| self.data_type(field))
-                .collect(),
-            TemplateRef::Options(template) => template
-                .scope_fields
-                .iter()
-                .map(|_| Some(DataType::Unsigned64))
-                .chain(
-                    template
-                        .option_fields
-                        .iter()
-                        .map(|field| self.data_type(field)),
-                )
-                .collect(),
-        };
-        let template = ResolvedTemplate {
-            template,
-            data_types,
-        };
-        self.templates
-            .insert_at((source_id, template_id), template, self.now);
-    }
-
-    fn data_type(&self, field: &FieldSpecifier) -> Option<DataType> {
-        self.registry
-            .get(field.element_id())
-            .map(|element| element.data_type)
+    fn insert(&mut self, source_id: SourceId, template: TemplateRef) {
+        let key = (source_id, template.template_id());
+        let template = resolve(template, &self.registry);
+        self.templates.insert_at(key, template, self.now);
     }
 
     fn decode_data_flow_set(&self, source_id: SourceId, flow_set_id: u16, body: &[u8]) -> FlowSet {
@@ -148,19 +118,20 @@ impl Parser {
         let Some(resolved) = self.templates.get_at(&(source_id, flow_set_id), self.now) else {
             return undecoded();
         };
-        let record_length = record_length(&resolved.template);
-        if record_length == 0 {
+        let record_length = field_lengths(&resolved.template).map(usize::from).sum();
+        if !resolved.is_decodable(record_length) {
+            return undecoded();
+        }
+        // A FlowSet is one or more records (RFC 3954 §2), so this is not
+        // padding but data of another template.
+        if !body.is_empty() && body.len() < record_length {
             return undecoded();
         }
 
-        let mut input = body;
-        let mut records = Vec::new();
-        while input.len() >= record_length {
-            match self.parse_record(&mut input, resolved) {
-                Ok(record) => records.push(record),
-                Err(_) => return undecoded(),
-            }
-        }
+        let records = body
+            .chunks_exact(record_length)
+            .map(|record| decode_record(resolved, record))
+            .collect();
 
         match &resolved.template {
             TemplateRef::Data(template) => FlowSet::Data(DataSet {
@@ -173,27 +144,19 @@ impl Parser {
             }),
         }
     }
+}
 
-    fn parse_record(
-        &self,
-        input: &mut &[u8],
-        template: &ResolvedTemplate<ScopeField>,
-    ) -> Result<Vec<Value>> {
-        let (scope_fields, fields): (&[ScopeField], &[FieldSpecifier]) = match &template.template {
-            TemplateRef::Data(template) => (&[], &template.fields),
-            TemplateRef::Options(template) => (&template.scope_fields, &template.option_fields),
-        };
-        let lengths = scope_fields
-            .iter()
-            .map(|scope| scope.length)
-            .chain(fields.iter().map(|field| field.field_length));
-        let mut record = Vec::with_capacity(template.data_types.len());
-        for (length, data_type) in lengths.zip(&template.data_types) {
-            let data_type = data_type.unwrap_or(DataType::OctetArray);
-            record.push(parse_value(data_type, length.into()).parse_next(input)?);
-        }
-        Ok(record)
-    }
+fn decode_record(template: &ResolvedTemplate<ScopeField>, mut record: &[u8]) -> Vec<Value> {
+    field_lengths(&template.template)
+        .zip(&template.data_types)
+        .map(|(length, data_type)| {
+            let (value, rest) = record.split_at(length.into());
+            record = rest;
+            data_type
+                .unwrap_or(DataType::OctetArray)
+                .decode_or_octets(value)
+        })
+        .collect()
 }
 
 fn parse_records<'i, T>(
@@ -202,31 +165,12 @@ fn parse_records<'i, T>(
     mut record: impl winnow::Parser<&'i [u8], T, ContextError>,
 ) -> Result<Vec<T>> {
     let mut records = Vec::new();
-    while body.len() >= min_record_length {
+    // What follows the last record is padding: octets too few for another,
+    // or zeros, as no record starts with Template ID 0.
+    while body.len() >= min_record_length && body.iter().any(|&octet| octet != 0) {
         records.push(record.parse_next(body)?);
     }
     Ok(records)
-}
-
-fn record_length(template: &TemplateRef) -> usize {
-    match template {
-        TemplateRef::Data(template) => fields_length(&template.fields),
-        TemplateRef::Options(template) => {
-            let scope: usize = template
-                .scope_fields
-                .iter()
-                .map(|scope| usize::from(scope.length))
-                .sum();
-            scope + fields_length(&template.option_fields)
-        }
-    }
-}
-
-fn fields_length(fields: &[FieldSpecifier]) -> usize {
-    fields
-        .iter()
-        .map(|field| usize::from(field.field_length))
-        .sum()
 }
 
 fn parse_header(input: &mut &[u8]) -> Result<Header> {

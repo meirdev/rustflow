@@ -55,7 +55,6 @@ macro_rules! flow_fields {
                 }
             )*
         }
-
     };
 }
 for_each_flow_field!(flow_fields);

@@ -1,11 +1,11 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use chrono::Utc;
+use jiff::Timestamp;
 use log::{debug, info};
+use rustflow_core::information_element::Registry;
 use rustflow_core::ipfix::{
     DataSet, HEADER_LENGTH, Header, OptionsTemplate, Packet, SET_HEADER_LENGTH, Set, Template,
     VARIABLE_LENGTH, VERSION, encode_packet,
@@ -14,7 +14,7 @@ use rustflow_core::value::{Value, natural_length};
 
 use crate::ExportArgs;
 use crate::flow::Flow;
-use crate::ipfix::data::{OptionsData, PacketData};
+use crate::ipfix::data::{PacketData, options_record};
 use crate::ipfix::template::{create_options_template, create_templates, data_template};
 use crate::meter::Records;
 
@@ -31,9 +31,10 @@ pub struct Exporter {
     /// Resolved once at startup.
     collector_addr: SocketAddr,
     args: ExportArgs,
-    sequence_number: AtomicU32,
+    sequence_number: u32,
     last_template_send: Instant,
     options_template: Arc<OptionsTemplate>,
+    registry: Registry,
 }
 
 impl Exporter {
@@ -57,8 +58,9 @@ impl Exporter {
             collector_addr,
             options_template: create_options_template(args.sampling()),
             args,
-            sequence_number: AtomicU32::new(0),
+            sequence_number: 0,
             last_template_send: Instant::now(),
+            registry: Registry::iana(),
         })
     }
 
@@ -71,26 +73,28 @@ impl Exporter {
     }
 
     pub fn should_send_template(&self) -> bool {
-        let elapsed = Instant::now().duration_since(self.last_template_send);
-        elapsed >= Duration::from_secs(self.args.template_refresh_rate)
+        self.last_template_send.elapsed() >= Duration::from_secs(self.args.template_refresh_rate)
     }
 
-    /// Sends one message with `sets`; returns its size.
-    fn send_sets(&mut self, sets: Vec<Set>) -> Result<usize> {
+    /// Sends one message with `sets`, which hold `records` data records;
+    /// returns its size.
+    fn send_sets(&mut self, sets: Vec<Set>, records: u32) -> Result<usize> {
         let packet = Packet {
             header: Header {
                 version: VERSION,
                 length: 0, // Will be calculated during encoding
-                export_time: Utc::now().timestamp() as u32,
-                sequence_number: self.sequence_number.load(Ordering::SeqCst),
+                export_time: Timestamp::now().as_second() as u32,
+                sequence_number: self.sequence_number,
                 observation_domain_id: self.args.observation_domain_id,
             },
             sets,
         };
 
         let mut encoded = Vec::new();
-        encode_packet(&mut encoded, &packet).context("Failed to encode an IPFIX message")?;
+        encode_packet(&mut encoded, &packet, &self.registry)
+            .context("Failed to encode an IPFIX message")?;
         self.socket.send_to(&encoded, self.collector_addr)?;
+        self.sequence_number = self.sequence_number.wrapping_add(records);
 
         Ok(encoded.len())
     }
@@ -98,8 +102,7 @@ impl Exporter {
     /// Sends one message with one set of data records of `template`.
     fn send_data(&mut self, template: Arc<Template>, records: Vec<Vec<Value>>) -> Result<()> {
         let count = records.len() as u32;
-        let size = self.send_sets(vec![Set::Data(DataSet { template, records })])?;
-        self.sequence_number.fetch_add(count, Ordering::SeqCst);
+        let size = self.send_sets(vec![Set::Data(DataSet { template, records })], count)?;
 
         debug!("Sent packet with {} records ({} bytes)", count, size);
 
@@ -109,10 +112,13 @@ impl Exporter {
     pub fn send_templates(&mut self) -> Result<()> {
         info!("Sending templates to collector");
 
-        self.send_sets(vec![
-            Set::Templates(create_templates(self.args.mode)),
-            Set::OptionsTemplates(vec![Arc::clone(&self.options_template)]),
-        ])?;
+        self.send_sets(
+            vec![
+                Set::Templates(create_templates(self.args.mode)),
+                Set::OptionsTemplates(vec![Arc::clone(&self.options_template)]),
+            ],
+            0,
+        )?;
 
         self.last_template_send = Instant::now();
         debug!("Templates sent successfully");
@@ -123,16 +129,16 @@ impl Exporter {
     pub fn send_options_data(&mut self) -> Result<()> {
         debug!("Sending options data");
 
+        let record = options_record(self.args.observation_domain_id, self.args.sampling());
         // Options Data Records count toward the sequence number (RFC 7011
         // section 3.1), like any other Data Record.
-        let options_data = OptionsData::new(self.args.observation_domain_id, self.args.sampling());
-        let records = vec![options_data.to_record()];
-        let count = records.len() as u32;
-        self.send_sets(vec![Set::OptionsData(DataSet {
-            template: Arc::clone(&self.options_template),
-            records,
-        })])?;
-        self.sequence_number.fetch_add(count, Ordering::SeqCst);
+        self.send_sets(
+            vec![Set::OptionsData(DataSet {
+                template: Arc::clone(&self.options_template),
+                records: vec![record],
+            })],
+            1,
+        )?;
 
         debug!("Options data sent successfully");
 
@@ -151,27 +157,25 @@ impl Exporter {
             return Ok(());
         }
 
-        info!("Exporting {} flows", flows.len());
+        debug!("Exporting {} flows", flows.len());
 
         // A set holds records of one template, so IPv4 and IPv6 flows are
         // sent apart rather than interleaved.
-        let (ipv4, ipv6): (Vec<_>, Vec<_>) = flows
-            .iter()
-            .map(Flow::to_flow_data)
-            .partition(|data| data.source_ip.is_ipv4());
+        let (ipv4, ipv6): (Vec<_>, Vec<_>) =
+            flows.iter().partition(|flow| flow.key.source_ip.is_ipv4());
 
         self.send_records(
-            ipv4.iter()
-                .chain(&ipv6)
-                .map(|data| (data.template_id(), data.to_record())),
+            ipv4.into_iter()
+                .chain(ipv6)
+                .map(|flow| (flow.template_id(), flow.to_record())),
         )
     }
 
     fn send_packets(&mut self, packets: Vec<PacketData>) -> Result<()> {
         self.send_records(
             packets
-                .iter()
-                .map(|packet| (packet.template_id(), packet.to_record())),
+                .into_iter()
+                .map(|packet| (packet.template_id(), packet.into_record())),
         )
     }
 
@@ -242,9 +246,7 @@ mod tests {
     use std::time::Duration;
 
     use clap::Parser;
-    use rustflow_core::information_element::Registry;
     use rustflow_core::ipfix;
-    use rustflow_core::timed_map::BoundedTimedMap;
 
     use super::*;
     use crate::capture::Link;
@@ -264,12 +266,7 @@ mod tests {
     }
 
     fn parser() -> ipfix::Parser {
-        let ttl = Duration::from_mins(10);
-        ipfix::Parser::new(
-            Registry::iana(),
-            BoundedTimedMap::new(16, ttl),
-            BoundedTimedMap::new(16, ttl),
-        )
+        ipfix::Parser::new(Registry::iana(), 16, 16, Duration::from_mins(10))
     }
 
     /// The data records of a message, options records left out.
@@ -309,10 +306,14 @@ mod tests {
     }
 
     fn flow() -> Flow {
+        flow_between("10.0.0.1", "10.0.0.2")
+    }
+
+    fn flow_between(source: &str, destination: &str) -> Flow {
         let mut flow = Flow::new(
             FlowKey {
-                source_ip: "10.0.0.1".parse().unwrap(),
-                destination_ip: "10.0.0.2".parse().unwrap(),
+                source_ip: source.parse().unwrap(),
+                destination_ip: destination.parse().unwrap(),
                 protocol: 6,
                 source_port: 1,
                 destination_port: 2,
@@ -364,7 +365,24 @@ mod tests {
         // Templates do not count; one options record, three packets, one
         // options record, one flow.
         assert_eq!(sequence, [0, 0, 1, 4, 5]);
-        assert_eq!(exporter.sequence_number.load(Ordering::SeqCst), 6);
+        assert_eq!(exporter.sequence_number, 6);
+    }
+
+    #[test]
+    fn ipv4_and_ipv6_flows_are_sent() {
+        let receiver = receiver();
+        let mut exporter = exporter(&receiver, &[]);
+        let ipv6 = flow_between("2001:db8::1", "2001:db8::2");
+
+        exporter.send_templates().unwrap();
+        exporter.send(Records::Flows(vec![flow(), ipv6])).unwrap();
+
+        let mut parser = parser();
+        let records: usize = datagrams(&receiver)
+            .iter()
+            .map(|message| data_records(&parser.parse(message).unwrap()))
+            .sum();
+        assert_eq!(records, 2);
     }
 
     #[test]

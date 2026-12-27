@@ -6,8 +6,10 @@ use std::time::Duration;
 use anyhow::{Result, bail};
 use clap::builder::PossibleValue;
 use clap::{Args as ClapArgs, ValueEnum};
+use rustflow_detect::AlertCommand;
 use strum::VariantArray;
 
+use crate::duration;
 use crate::extra_field::ExtraFieldArg;
 use crate::sink::{
     LEVEL_3_MINUTES, MAX_PARTITION_LEVEL, OutputFormat, Partitioning, Serialization, SinkConfig,
@@ -51,7 +53,7 @@ pub struct CollectArgs {
         long,
         value_name = "DURATION",
         requires = "output",
-        value_parser = |value: &str| duration_str::parse(value.trim())
+        value_parser = |value: &str| duration::parse(value.trim())
     )]
     pub(crate) interval: Option<Duration>,
 
@@ -94,7 +96,7 @@ pub struct CollectArgs {
         long,
         value_name = "DURATION",
         requires = "interval",
-        value_parser = |value: &str| duration_str::parse(value.trim())
+        value_parser = |value: &str| duration::parse(value.trim())
     )]
     pub(crate) expire: Option<Duration>,
 
@@ -134,7 +136,7 @@ pub struct CollectArgs {
         long,
         default_value = "600",
         value_name = "DURATION",
-        value_parser = |value: &str| duration_str::parse(value.trim())
+        value_parser = |value: &str| duration::parse(value.trim())
     )]
     pub(crate) template_timeout: Duration,
 
@@ -151,6 +153,19 @@ pub struct CollectArgs {
     /// in_if_name
     #[arg(long = "enrich")]
     pub(crate) enrich: Vec<String>,
+
+    /// Raise an alert when the traffic matching a rule crosses its
+    /// threshold. FILE holds the rules, in YAML; see docs/detect.md.
+    /// The file is reloaded when it changes. Alerts are logged, and also go
+    /// to --alert-exec. Requires `--format common`
+    #[arg(long, value_name = "FILE")]
+    pub(crate) detect: Option<PathBuf>,
+
+    /// A command run each time an alert is raised, updated or cleared,
+    /// with the event as JSON on its standard input. It is split on
+    /// whitespace, without a shell: `/usr/local/bin/notify --to ops`
+    #[arg(long, value_name = "COMMAND", requires = "detect")]
+    pub(crate) alert_exec: Option<AlertCommand>,
 }
 
 impl ValueEnum for OutputFormat {
@@ -299,6 +314,9 @@ impl CollectArgs {
         if self.format == OutputFormat::Raw && !self.fields.is_empty() {
             bail!("--fields requires --format common");
         }
+        if self.format == OutputFormat::Raw && self.detect.is_some() {
+            bail!("--detect requires --format common");
+        }
         if let Some(interval) = self.interval {
             check_interval(interval, self.level)?;
         }
@@ -355,7 +373,7 @@ fn check_interval(interval: Duration, level: Option<u8>) -> Result<()> {
 fn examples(period: u64) -> String {
     [3600, 1800, 600, 300, 60, 30, 10]
         .into_iter()
-        .filter(|candidate| period.is_multiple_of(*candidate) && *candidate <= period)
+        .filter(|candidate| period.is_multiple_of(*candidate))
         .take(3)
         .map(|secs| {
             if secs >= 3600 {

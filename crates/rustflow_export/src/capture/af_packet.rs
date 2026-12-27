@@ -31,8 +31,14 @@ const BLOCK_TIMEOUT_MS: u32 = 100;
 /// parsed, and a V3 frame is otherwise as large as the packet.
 pub const SNAPLEN: u32 = 2048;
 
+/// Octets of an 802.1Q tag: its protocol ID, then its control information.
+const VLAN_TAG_LEN: usize = 4;
+
+/// Where the tag goes in an Ethernet frame: after the two addresses.
+const VLAN_TAG_OFFSET: usize = 12;
+
 /// Classic BPF `ret k`: accept the packet, truncated to `k` bytes.
-const BPF_RET: u16 = 0x06;
+pub const BPF_RET: u16 = 0x06;
 
 pub struct AfPacket {
     socket: OwnedFd,
@@ -149,6 +155,13 @@ impl AfPacket {
         set_option(&socket, libc::SOL_SOCKET, libc::SO_ATTACH_FILTER, &filter)
             .map_err(|e| anyhow!("Failed to attach the packet filter: {}", e))?;
 
+        // Room in front of every frame for its VLAN tag; see
+        // `restore_vlan_tag`. The ring takes its frame layout from this, so
+        // it is set first.
+        let reserve = VLAN_TAG_LEN as libc::c_uint;
+        set_option(&socket, libc::SOL_PACKET, libc::PACKET_RESERVE, &reserve)
+            .map_err(|e| anyhow!("Failed to reserve room for VLAN tags: {}", e))?;
+
         let req = libc::tpacket_req3 {
             tp_block_size: BLOCK_SIZE,
             tp_block_nr: BLOCK_NR,
@@ -164,7 +177,7 @@ impl AfPacket {
         let ring = Ring::map(&socket, (BLOCK_SIZE * BLOCK_NR) as usize)
             .map_err(|e| anyhow!("Failed to mmap ring buffer: {}", e))?;
 
-        let ifindex = get_interface_index(&socket, interface)?;
+        let ifindex = interface_index(interface)?;
 
         let addr = libc::sockaddr_ll {
             sll_family: libc::AF_PACKET as u16,
@@ -336,17 +349,57 @@ impl Capture for AfPacket {
             if unsafe { is_loopback_echo(frame) } {
                 continue;
             }
-            // SAFETY: the kernel put `tp_snaplen` bytes of the packet at
-            // `tp_mac`, within the frame. The slice borrows `self`, so the
-            // block is not handed back while it lives.
-            let data = unsafe {
-                slice::from_raw_parts(frame.add(hdr.tp_mac as usize), hdr.tp_snaplen as usize)
-            };
-            return Some(Frame {
-                data,
-                length: hdr.tp_len,
-                time: capture_time(i64::from(hdr.tp_sec), hdr.tp_nsec),
-            });
+            let (status, vlan) = (hdr.tp_status, hdr.hv1);
+            let (mut captured, mut length) = (hdr.tp_snaplen as usize, hdr.tp_len);
+            let time = capture_time(i64::from(hdr.tp_sec), hdr.tp_nsec);
+            // SAFETY: the kernel put the packet at `tp_mac`, within the frame.
+            let mut packet = unsafe { frame.add(hdr.tp_mac as usize) };
+
+            let tagged = status & libc::TP_STATUS_VLAN_VALID != 0 || vlan.tp_vlan_tci != 0;
+            if tagged && captured >= VLAN_TAG_OFFSET {
+                let protocol = if status & libc::TP_STATUS_VLAN_TPID_VALID != 0 {
+                    vlan.tp_vlan_tpid
+                } else {
+                    libc::ETH_P_8021Q as u16
+                };
+                // SAFETY: `packet` has the two addresses, and in front of it
+                // the room `PACKET_RESERVE` asked for. The block is held, so
+                // only this thread reads or writes it.
+                packet = unsafe { restore_vlan_tag(packet, protocol, vlan.tp_vlan_tci as u16) };
+                captured += VLAN_TAG_LEN;
+                length += VLAN_TAG_LEN as u32;
+            }
+
+            // SAFETY: `captured` bytes of the packet are at `packet`, within
+            // the frame. The slice borrows `self`, so the block is not handed
+            // back while it lives.
+            let data = unsafe { slice::from_raw_parts(packet, captured) };
+            return Some(Frame { data, length, time });
+        }
+    }
+
+    fn take_dropped(&mut self) -> u64 {
+        let mut stats = libc::tpacket_stats_v3 {
+            tp_packets: 0,
+            tp_drops: 0,
+            tp_freeze_q_cnt: 0,
+        };
+        let mut length = mem::size_of::<libc::tpacket_stats_v3>() as libc::socklen_t;
+        // SAFETY: the kernel writes at most `length` bytes, the size of
+        // `stats`. Reading the counters resets them.
+        let ret = unsafe {
+            libc::getsockopt(
+                self.socket.as_raw_fd(),
+                libc::SOL_PACKET,
+                libc::PACKET_STATISTICS,
+                ptr::from_mut(&mut stats).cast(),
+                &mut length,
+            )
+        };
+        if ret < 0 {
+            0
+        } else {
+            u64::from(stats.tp_drops)
         }
     }
 }
@@ -364,6 +417,31 @@ unsafe fn is_loopback_echo(frame: *const u8) -> bool {
     // header, aligned, ending at `TPACKET3_HDRLEN`.
     let sll = unsafe { &*(frame.add(offset) as *const libc::sockaddr_ll) };
     sll.sll_pkttype == libc::PACKET_OUTGOING && sll.sll_hatype == libc::ARPHRD_LOOPBACK
+}
+
+/// Puts a frame's 802.1Q tag back, as libpcap does. The kernel takes the
+/// tag out of a frame and reports it in the frame's header instead, so
+/// without this a tagged frame reads as an untagged one. The addresses move
+/// into the room in front of the frame and the tag follows them. Returns
+/// the new start of the frame.
+///
+/// # Safety
+///
+/// `packet` must point to at least [`VLAN_TAG_OFFSET`] bytes, with
+/// [`VLAN_TAG_LEN`] bytes in front of them, all writable and not accessed
+/// by anything else.
+unsafe fn restore_vlan_tag(packet: *mut u8, protocol: u16, control: u16) -> *mut u8 {
+    let [p0, p1] = protocol.to_be_bytes();
+    let [c0, c1] = control.to_be_bytes();
+    let tag = [p0, p1, c0, c1];
+    // SAFETY: the caller grants `VLAN_TAG_LEN` bytes before `packet` and
+    // `VLAN_TAG_OFFSET` from it; `copy` allows the two ranges to overlap.
+    unsafe {
+        let start = packet.sub(VLAN_TAG_LEN);
+        ptr::copy(packet, start, VLAN_TAG_OFFSET);
+        ptr::copy_nonoverlapping(tag.as_ptr(), start.add(VLAN_TAG_OFFSET), VLAN_TAG_LEN);
+        start
+    }
 }
 
 /// Reads and clears the socket's pending error.
@@ -386,40 +464,40 @@ fn take_error(socket: &OwnedFd) -> io::Result<Option<io::Error>> {
     Ok((error != 0).then(|| io::Error::from_raw_os_error(error)))
 }
 
-fn get_interface_index(socket: &OwnedFd, interface: &str) -> Result<libc::c_int> {
-    let ifname = CString::new(interface)?;
-    // SAFETY: `ifreq` is plain data, for which all zeros is a valid value.
-    let mut ifr: libc::ifreq = unsafe { mem::zeroed() };
-
-    // Copy interface name (max 15 chars + null)
-    let name_bytes = ifname.as_bytes_with_nul();
-    let copy_len = name_bytes.len().min(libc::IFNAMSIZ);
-    // SAFETY: `copy_len` is within both the name and `ifr_name`, which is
-    // IFNAMSIZ long.
-    unsafe {
-        ptr::copy_nonoverlapping(
-            name_bytes.as_ptr(),
-            ifr.ifr_name.as_mut_ptr().cast(),
-            copy_len,
-        );
-    }
-
-    // ioctl request type differs between glibc (c_ulong) and musl (c_int)
-    #[cfg(target_env = "musl")]
-    let request = libc::SIOCGIFINDEX as libc::c_int;
-    #[cfg(not(target_env = "musl"))]
-    let request = libc::SIOCGIFINDEX as libc::c_ulong;
-
-    // SAFETY: SIOCGIFINDEX reads and writes one `ifreq`, `ifr`.
-    let ret = unsafe { libc::ioctl(socket.as_raw_fd(), request, &mut ifr) };
-    if ret < 0 {
+fn interface_index(interface: &str) -> Result<libc::c_int> {
+    let name = CString::new(interface)?;
+    // SAFETY: `name` is a NUL-terminated string.
+    let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+    if index == 0 {
         return Err(anyhow!(
             "Interface '{}' not found: {}",
             interface,
             io::Error::last_os_error()
         ));
     }
+    Ok(libc::c_int::try_from(index)?)
+}
 
-    // SAFETY: a successful SIOCGIFINDEX sets `ifru_ifindex`.
-    Ok(unsafe { ifr.ifr_ifru.ifru_ifindex })
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_vlan_tag_goes_back_after_the_addresses() {
+        let mut buffer = [0u8; VLAN_TAG_LEN + 16];
+        let frame: [u8; 16] = std::array::from_fn(|i| i as u8 + 1);
+        buffer[VLAN_TAG_LEN..].copy_from_slice(&frame);
+
+        // SAFETY: the frame starts `VLAN_TAG_LEN` into `buffer`, which is
+        // borrowed only here.
+        let start = unsafe {
+            let packet = buffer.as_mut_ptr().add(VLAN_TAG_LEN);
+            restore_vlan_tag(packet, 0x8100, 0x2005)
+        };
+
+        assert_eq!(start, buffer.as_mut_ptr());
+        assert_eq!(buffer[..12], frame[..12]);
+        assert_eq!(buffer[12..16], [0x81, 0x00, 0x20, 0x05]);
+        assert_eq!(buffer[16..], frame[12..]);
+    }
 }

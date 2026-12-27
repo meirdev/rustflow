@@ -19,6 +19,11 @@ use crate::net::{self, Protocol};
 /// How a pcapng file starts: its Section Header Block type.
 const PCAPNG_MAGIC: [u8; 4] = [0x0a, 0x0d, 0x0d, 0x0a];
 
+/// The most a capture's clock runs ahead of its first datagram: more than
+/// any capture spans, and little enough that a timestamp no clock gave
+/// overflows neither the `Instant` nor the timeouts later added to it.
+const MAX_ELAPSED: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
+
 /// The UDP datagrams of a pcap or pcapng capture, received when they were
 /// captured.
 pub struct PcapSource<R: Read> {
@@ -59,8 +64,7 @@ impl Interface {
     fn new(block: &InterfaceDescriptionBlock<'_>) -> Self {
         let mut interface = Self {
             link: block.linktype,
-            resolution: Self::DEFAULT_RESOLUTION,
-            offset: 0,
+            ..Self::default()
         };
         for option in &block.options {
             match *option {
@@ -196,9 +200,11 @@ impl<R: Read> Source for PcapSource<R> {
             return Ok(Recv::Datagram(Datagram {
                 payload: &self.buffer,
                 from,
-                received: Timestamp::new(captured.as_secs() as i64, captured.subsec_nanos() as i32)
+                // A time past what a `Timestamp` holds is one no clock gave.
+                received: Timestamp::UNIX_EPOCH
+                    .checked_add(captured)
                     .unwrap_or(Timestamp::UNIX_EPOCH),
-                now: first_instant + captured.saturating_sub(first_capture),
+                now: first_instant + captured.saturating_sub(first_capture).min(MAX_ELAPSED),
             }));
         }
     }
@@ -206,7 +212,8 @@ impl<R: Read> Source for PcapSource<R> {
 
 /// Copies the UDP payload of a link-layer frame into `buffer`, if it is one
 /// to or from `port`, and gives its source. Tunnels are not looked into:
-/// this is the outermost UDP datagram.
+/// this is the outermost UDP datagram. Fragments are not put together: the
+/// first one gives the part of the datagram it holds, the others nothing.
 fn udp_payload(
     link: DataLink,
     frame: &[u8],

@@ -23,19 +23,32 @@ NAMES = {
     6: "tcpControlBits",
     7: "sourceTransportPort",
     8: "sourceIPv4Address",
+    9: "sourceIPv4PrefixLength",
     10: "ingressInterface",
     11: "destinationTransportPort",
     12: "destinationIPv4Address",
+    13: "destinationIPv4PrefixLength",
     14: "egressInterface",
     15: "ipNextHopIPv4Address",
     16: "bgpSourceAsNumber",
+    18: "bgpNextHopIPv4Address",
+    21: "flowEndSysUpTime",
+    22: "flowStartSysUpTime",
     27: "sourceIPv6Address",
     28: "destinationIPv6Address",
+    29: "sourceIPv6PrefixLength",
+    30: "destinationIPv6PrefixLength",
+    32: "icmpTypeCodeIPv4",
     34: "samplingInterval",
     40: "exportedOctetTotalCount",
     41: "exportedMessageTotalCount",
     42: "exportedFlowRecordTotalCount",
     56: "sourceMacAddress",
+    58: "vlanId",
+    59: "postVlanId",
+    60: "ipVersion",
+    62: "ipNextHopIPv6Address",
+    63: "bgpNextHopIPv6Address",
     82: "interfaceName",
     83: "interfaceDescription",
     85: "octetTotalCount",
@@ -43,17 +56,22 @@ NAMES = {
     90: "mplsVpnRouteDistinguisher",
     130: "exporterIPv4Address",
     137: "commonPropertiesId",
+    139: "icmpTypeCodeIPv6",
     141: "lineCardId",
     143: "meteringProcessId",
+    144: "exportingProcessId",
     145: "templateId",
     149: "observationDomainId",
     150: "flowStartSeconds",
     151: "flowEndSeconds",
     152: "flowStartMilliseconds",
+    153: "flowEndMilliseconds",
     154: "flowStartMicroseconds",
+    155: "flowEndMicroseconds",
     156: "flowStartNanoseconds",
     158: "flowStartDeltaMicroseconds",
     159: "flowEndDeltaMicroseconds",
+    160: "systemInitTimeMilliseconds",
     164: "ignoredPacketTotalCount",
     165: "ignoredOctetTotalCount",
     166: "notSentFlowTotalCount",
@@ -63,11 +81,16 @@ NAMES = {
     195: "ipDiffServCodePoint",
     210: "paddingOctets",
     224: "ipTotalLength",
+    243: "dot1qVlanId",
+    254: "postDot1qVlanId",
+    256: "ethernetType",
     276: "dataRecordsReliability",
     291: "basicList",
     292: "subTemplateList",
     293: "subTemplateMultiList",
     303: "informationElementId",
+    305: "samplingPacketInterval",
+    306: "samplingPacketSpace",
     311: "samplingProbability",
     322: "observationTimeSeconds",
     323: "observationTimeMilliseconds",
@@ -668,7 +691,10 @@ def section_3() -> list[Case]:
     )
 
     reserved = [
-        Pair(a_set(i, bytes([i]) * 8), {"type": "unknown", "set_id": i})
+        Pair(
+            a_set(i, bytes([i]) * 8),
+            {"type": "unknown", "set_id": i, "body": f"{i:02x}" * 8},
+        )
         for i in (0, 1, 4, 255)
     ]
     out.append(
@@ -1158,6 +1184,43 @@ def section_6() -> list[Case]:
                 ],
                 "cflow.sampling_probability": ["0.5", "-2.5", "0"],
             },
+        )
+    )
+
+    def micros(micro: int, fraction: int) -> Pair:
+        return ntp(1_700_000_000, fraction, f"2023-11-14T22:13:20.{micro:06}")
+
+    span = [(154, 8), (155, 8)]
+    exact = 123_456 * 2**32 // 10**6
+    out.append(
+        case(
+            "s6_1_9_microsecond_fraction",
+            "RFC 7011 section 6.1.9",
+            "A dateTimeMicroseconds is an NTP timestamp whose fraction "
+            "counts 2^-32 seconds, and the bottom 11 bits of the fraction "
+            "must be ignored. Each record holds one microsecond written "
+            "two ways, which must read the same: with the ignored bits "
+            "clear and set, with the fraction cut and rounded up to a "
+            "whole unit, and with the ignored bits cut off a fraction "
+            "that used them. The last record is the highest fraction, "
+            "which is the last microsecond of its second.",
+            [
+                message(
+                    [
+                        templates(template(256, span)),
+                        data(
+                            256,
+                            names(span),
+                            [
+                                [micros(1, 0x1000), micros(1, 0x17FF)],
+                                [micros(123_456, exact), micros(123_456, exact + 1)],
+                                [micros(123_456, exact), micros(123_456, exact & ~0x7FF)],
+                                [micros(500_000, 0x8000_07FF), micros(999_999, 0xFFFF_FFFF)],
+                            ],
+                        ),
+                    ]
+                )
+            ],
         )
     )
 
@@ -2322,6 +2385,34 @@ def padding_and_malformed_templates() -> list[Case]:
         )
     )
 
+    out.append(
+        case(
+            "s3_4_3_set_shorter_than_a_record",
+            "RFC 7011 sections 2 and 3.4.3 (robustness)",
+            "A Data Set is one or more records, so 8 octets sent by a "
+            "template of 16-octet records are not padding: the template is "
+            "not the one they were sent by, and they are reported as they "
+            "are. A Set of no octets at all loses nothing, and has no "
+            "records.",
+            [
+                message([templates(template(256, V4))]),
+                message([undecoded(256, bytes(range(1, 9)))]),
+                message([data(256, names(V4), [])], sequence_number=1),
+                message(
+                    [
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.1", "198.51.100.1", 1, 100)],
+                        )
+                    ],
+                    sequence_number=1,
+                ),
+            ],
+            clean=False,
+        )
+    )
+
     return out
 
 
@@ -2329,6 +2420,44 @@ def encodings() -> list[Case]:
     """RFC 7011 section 6, RFC 7012 and RFC 7373: values at the edges of
     their encodings."""
     out = []
+
+    times = [(152, 8), (153, 8)]
+    out.append(
+        case(
+            "s6_1_8_milliseconds_past_the_year_9999",
+            "RFC 7011 section 6.1.8; RFC 7373 section 4.8",
+            "dateTimeMilliseconds counts milliseconds for some 500 million "
+            "years, while its text form has a year of four digits. A time "
+            "past the year 9999, such as microseconds sent for "
+            "milliseconds, has no text: the packet shows the number as "
+            "sent and the flow has no such time. The record after it is "
+            "read.",
+            [
+                message(
+                    [
+                        templates(template(256, times)),
+                        data(
+                            256,
+                            names(times),
+                            [
+                                [U(1_700_000_000_000_000, 8), U(2**64 - 1, 8)],
+                                [
+                                    Pair(
+                                        (1_700_000_000_000).to_bytes(8, "big"),
+                                        "2023-11-14T22:13:20.000",
+                                    ),
+                                    Pair(
+                                        (1_700_000_000_500).to_bytes(8, "big"),
+                                        "2023-11-14T22:13:20.500",
+                                    ),
+                                ],
+                            ],
+                        ),
+                    ]
+                )
+            ],
+        )
+    )
 
     not_reducible = [(8, 2), (56, 4), (152, 4), (150, 8), (311, 2), (10, 4)]
     out.append(
@@ -2876,6 +3005,123 @@ def more_type_information() -> list[Case]:
         )
     )
 
+    # Element, data type, semantics, its value, and whether the two go together.
+    UNSIGNED8, UNSIGNED16, SIGNED32, FLOAT64, BASIC_LIST = 1, 2, 7, 10, 20
+    COUNTER, FLAGS, LIST, SNMP_COUNTER, SNMP_GAUGE = 3, 5, 6, 7, 8
+    combinations = [
+        (10, UNSIGNED8, SNMP_COUNTER, U(200, 1), True),
+        (11, UNSIGNED16, SNMP_GAUGE, U(300, 2), True),
+        (12, UNSIGNED32, LIST, U(400, 4), True),
+        (13, UNSIGNED32, FLAGS, U(5, 4), True),
+        (14, SIGNED32, SNMP_GAUGE, S(-1, 4), True),
+        (15, SIGNED32, FLAGS, S(-1, 4), False),
+        (16, FLOAT64, COUNTER, F64(1.5), True),
+        (17, FLOAT64, IDENTIFIER, F64(1.5), False),
+        (18, STRING, IDENTIFIER, STR("text"), False),
+    ]
+    combined = [(e, len(value.wire), PEN) for e, _, _, value, _ in combinations]
+    lists = [(19, VARIABLE, PEN), (20, VARIABLE, PEN)]
+    combined += lists
+    port = (7, 2)
+    a_list = Pair(
+        bytes([3]) + spec_wire(port) + u16(80) + u16(443),
+        listed(3, port, [80, 443]),
+    )
+    out.append(
+        case(
+            "rfc5610_3_10_types_and_semantics",
+            "RFC 5610 section 3.10",
+            "Type records with every kind of data type and semantics. Any "
+            "semantics is valid for an unsigned type, any but flags for a "
+            "signed one, any but identifier and flags for a float, and only "
+            "default for a string: records that keep to this take effect, "
+            "and the others are ignored, their values keeping their octets. "
+            "The RFC is older than lists; one described with the semantics "
+            "list and one with default are both read.",
+            [
+                message(
+                    [
+                        type_template,
+                        options_data(
+                            256,
+                            keys,
+                            [
+                                described(e, PEN, data_type, semantics)
+                                for e, data_type, semantics, _, _ in combinations
+                            ]
+                            + [
+                                described(19, PEN, BASIC_LIST, LIST),
+                                described(20, PEN, BASIC_LIST, DEFAULT),
+                            ],
+                        ),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(257, combined)),
+                        data(
+                            257,
+                            names(combined),
+                            [
+                                [
+                                    value if valid else HEX(value.wire)
+                                    for *_, value, valid in combinations
+                                ]
+                                + [short(a_list), short(a_list)]
+                            ],
+                        ),
+                    ],
+                    sequence_number=11,
+                ),
+            ],
+        )
+    )
+
+    labels = [(341, VARIABLE)]
+    renamed = [(21, 4, PEN), (22, 4, PEN)]
+    out.append(
+        case(
+            "rfc5610_3_9_renamed_element",
+            "RFC 5610 section 3.9",
+            "Two type records for element 21 of enterprise 32473 that give "
+            "it different names but the same type and semantics, and two "
+            "for element 22 that differ in semantics only. An exporter must "
+            "not do either, but only conflicting semantic or type "
+            "information has to be ignored: element 21 is read as an "
+            "unsigned32, and element 22 keeps its octets.",
+            [
+                message(
+                    [
+                        options_templates(options_template(258, scope, options + labels)),
+                        options_data(
+                            258,
+                            names(scope + options + labels),
+                            [
+                                [
+                                    *described(e, PEN, UNSIGNED32, semantics),
+                                    short(STR(label)),
+                                ]
+                                for e, semantics, label in [
+                                    (21, QUANTITY, "before"),
+                                    (21, QUANTITY, "after"),
+                                    (22, QUANTITY, "same"),
+                                    (22, IDENTIFIER, "same"),
+                                ]
+                            ],
+                        ),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(257, renamed)),
+                        data(257, names(renamed), [[U(1, 4), HEX("00000002")]]),
+                    ],
+                    sequence_number=4,
+                ),
+            ],
+        )
+    )
+
     late = [(9, 4, PEN)]
     out.append(
         case(
@@ -3088,6 +3334,207 @@ def rfc5471() -> list[Case]:
                     [templates(template(256, V4)), data(256, names(V4), [row])],
                     sequence_number=3,
                 ),
+            ],
+        )
+    )
+
+    return out
+
+
+def flow_values() -> list[Case]:
+    """What the common flow takes from elements that give the same thing,
+    where RFC 7011 leaves it to the collector."""
+    out = []
+
+    v4 = [(8, 4), (12, 4), (9, 1), (13, 1), (15, 4), (18, 4), (32, 2)]
+    v6 = [(27, 16), (28, 16), (29, 1), (30, 1), (62, 16), (63, 16), (139, 2)]
+    v4_values = [
+        IP("192.0.2.10"),
+        IP("198.51.100.20"),
+        U(24, 1),
+        U(25, 1),
+        IP("192.0.2.254"),
+        IP("203.0.113.1"),
+        U(0x0301, 2),
+    ]
+    v6_values = [
+        IP("2001:db8:1::10"),
+        IP("2001:db8:2::20"),
+        U(48, 1),
+        U(56, 1),
+        IP("2001:db8:1::fe"),
+        IP("2001:db8:3::1"),
+        U(0x8000, 2),
+    ]
+    no_v4 = [IP("0.0.0.0") if length == 4 else U(0, length) for _, length in v4]
+    no_v6 = [IP("::") if length == 16 else U(0, length) for _, length in v6]
+    out.append(
+        case(
+            "s3_4_3_dual_stack_template",
+            "RFC 7011 section 3.4.3",
+            "Templates with the IPv4 and the IPv6 elements both, in either "
+            "order, whose records have zeros in those the flow does not "
+            "use: an IPv4 flow and an IPv6 one of each. RFC 7011 has no "
+            "way to say a field is not used. The common flow has the "
+            "addresses, prefix lengths, next hops and ICMP type of the "
+            "version in use, whichever comes last.",
+            [
+                message(
+                    [
+                        templates(template(256, v4 + v6), template(257, v6 + v4)),
+                        data(
+                            256,
+                            names(v4 + v6),
+                            [v4_values + no_v6, no_v4 + v6_values],
+                        ),
+                        data(
+                            257,
+                            names(v6 + v4),
+                            [no_v6 + v4_values, v6_values + no_v4],
+                        ),
+                    ]
+                )
+            ],
+        )
+    )
+
+    type_first, version_first = [(256, 2), (60, 1)], [(60, 1), (256, 2)]
+    out.append(
+        case(
+            "s3_4_3_ethernet_type_and_ip_version",
+            "RFC 7011 section 3.4.3; IANA IPFIX elements 60 and 256",
+            "Records of an MPLS frame with an IPv4 packet: ethernetType "
+            "0x8847 and ipVersion 4, in either order. The common flow's "
+            "EtherType is the one sent, and is derived from the version "
+            "only in a record without it.",
+            [
+                message(
+                    [
+                        templates(
+                            template(256, type_first),
+                            template(257, version_first),
+                            template(258, [(60, 1), (4, 1)]),
+                        ),
+                        data(
+                            256,
+                            names(type_first),
+                            [[U(0x8847, 2), U(4, 1)]],
+                            padding=b"\0",
+                        ),
+                        data(
+                            257,
+                            names(version_first),
+                            [[U(4, 1), U(0x8847, 2)]],
+                            padding=b"\0",
+                        ),
+                        data(
+                            258,
+                            names([(60, 1), (4, 1)]),
+                            [[U(6, 1), U(17, 1)]],
+                        ),
+                    ]
+                )
+            ],
+        )
+    )
+
+    vlan, dot1q = [(58, 2), (59, 2)], [(243, 2), (254, 2)]
+    vlan_values, dot1q_values = [U(10, 2), U(20, 2)], [U(100, 2), U(200, 2)]
+    out.append(
+        case(
+            "s3_4_3_dot1q_vlan",
+            "IANA IPFIX elements 58, 59, 243 and 254",
+            "VLANs as dot1qVlanId and postDot1qVlanId, to which IANA's "
+            "vlanId and postVlanId refer for 802.1Q: a record with only "
+            "those, whose values the common flow has, and records with "
+            "both pairs, in either order, where it has vlanId and "
+            "postVlanId.",
+            [
+                message(
+                    [
+                        templates(
+                            template(256, dot1q),
+                            template(257, vlan + dot1q),
+                            template(258, dot1q + vlan),
+                        ),
+                        data(256, names(dot1q), [dot1q_values]),
+                        data(257, names(vlan + dot1q), [vlan_values + dot1q_values]),
+                        data(258, names(dot1q + vlan), [dot1q_values + vlan_values]),
+                    ]
+                )
+            ],
+        )
+    )
+
+    sampling = [(305, 4), (306, 4)]
+    about_domain = options_template(300, [(149, 4)], sampling)
+    about_exporter = options_template(301, [(144, 4)], [*sampling, (160, 8)])
+    flow = [*V4, (22, 4), (21, 4)]
+
+    def flows(domain: int, sequence_number: int) -> tuple[Datagram, dict]:
+        row = [*v4_row("192.0.2.1", "198.51.100.1", 1, 100), U(1000, 4), U(2000, 4)]
+        return message(
+            [templates(template(256, flow)), data(256, names(flow), [row])],
+            domain=domain,
+            sequence_number=sequence_number,
+        )
+
+    def domain_rate(sent_in: int, about: int, one_in: int, sequence_number: int):
+        return message(
+            [
+                options_templates(about_domain),
+                options_data(
+                    300,
+                    names([(149, 4), *sampling]),
+                    [[U(about, 4), U(1, 4), U(one_in - 1, 4)]],
+                ),
+            ],
+            domain=sent_in,
+            sequence_number=sequence_number,
+        )
+
+    out.append(
+        case(
+            "s3_4_2_1_options_about_another_domain",
+            "RFC 7011 sections 3.1 and 3.4.2.1",
+            "Options records scoped by observationDomainId are about the "
+            "domain they name, not the one they are sent in: a sampling "
+            "rate for domain 5 sent in domain 0, which domain 6 does not "
+            "get, and one for domain 6 sent in domain 5. Then one sent in "
+            "domain 0 and scoped by exportingProcessId, so about the whole "
+            "exporter, with the time its uptimes count from: domain 7, "
+            "which has no rate of its own, gets both, and domain 5 keeps "
+            "its rate.",
+            [
+                domain_rate(0, 5, 100, 0),
+                flows(5, 0),
+                flows(6, 0),
+                domain_rate(5, 6, 200, 1),
+                flows(5, 2),
+                flows(6, 1),
+                message(
+                    [
+                        options_templates(about_exporter),
+                        options_data(
+                            301,
+                            names([(144, 4), *sampling, (160, 8)]),
+                            [
+                                [
+                                    U(1, 4),
+                                    U(1, 4),
+                                    U(299, 4),
+                                    Pair(
+                                        (1_699_990_000_000).to_bytes(8, "big"),
+                                        "2023-11-14T19:26:40.000",
+                                    ),
+                                ]
+                            ],
+                        ),
+                    ],
+                    sequence_number=1,
+                ),
+                flows(7, 0),
+                flows(5, 3),
             ],
         )
     )
@@ -3411,5 +3858,6 @@ def cases() -> list[Case]:
         *more_structured_data(),
         *more_type_information(),
         *rfc5471(),
+        *flow_values(),
         *rfc5473(),
     ]

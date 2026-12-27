@@ -11,5 +11,5 @@ anyhow.workspace = true
 rustflow_core.workspace = true
 clap.workspace = true
 rand = "0.9"
-chrono.workspace = true
+jiff.workspace = true
 ipnet.workspace = true

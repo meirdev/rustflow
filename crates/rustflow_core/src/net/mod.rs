@@ -1,3 +1,8 @@
+//! Parsers of the headers of a packet that may be cut short, as the header
+//! of a sampled packet is. Each takes its header off the front of the
+//! input, as much of it as is there, and gives `None` for a field past the
+//! cut: none of them fails.
+
 mod icmp;
 mod ip;
 mod link;
@@ -39,32 +44,23 @@ const IP_PROTOCOL_MPLS: u8 = 137;
 const UDP_PORT_VXLAN: u16 = 4789;
 const UDP_PORT_GENEVE: u16 = 6081;
 
+/// What a header says comes after it. The first variants are the headers
+/// this module has a parser for, of the same name; [`icmp`] is for both
+/// ICMP and ICMPv6.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Protocol {
-    /// An Ethernet frame; see [`ethernet`].
     Ethernet,
-    /// A VLAN tag; see [`vlan`].
     Vlan,
-    /// See [`ipv4`].
     Ipv4,
-    /// See [`ipv6`].
     Ipv6,
-    /// An MPLS label stack; see [`mpls`].
     Mpls,
-    /// See [`tcp`].
     Tcp,
-    /// See [`icmp`].
     Icmp,
-    /// See [`icmp`].
     Icmpv6,
-    /// See [`udp`].
     Udp,
-    /// See [`gre`].
     Gre,
-    /// See [`vxlan`].
     Vxlan,
-    /// See [`geneve`].
     Geneve,
     /// Something this module does not step over, by its EtherType.
     EtherType(u16),
@@ -102,30 +98,6 @@ impl Protocol {
             IP_PROTOCOL_MPLS => Self::Mpls,
             other => Self::IpProtocol(other),
         }
-    }
-
-    /// The IP protocol number, the reverse of
-    /// [`from_ip_protocol`](Self::from_ip_protocol); `None` for what is not
-    /// carried over IP by a protocol number, such as a fragment.
-    pub fn ip_protocol(self) -> Option<u8> {
-        Some(match self {
-            Self::Ipv4 => IP_PROTOCOL_IPV4,
-            Self::Ipv6 => IP_PROTOCOL_IPV6,
-            Self::Icmp => IP_PROTOCOL_ICMP,
-            Self::Icmpv6 => IP_PROTOCOL_ICMPV6,
-            Self::Tcp => IP_PROTOCOL_TCP,
-            Self::Udp => IP_PROTOCOL_UDP,
-            Self::Gre => IP_PROTOCOL_GRE,
-            Self::Mpls => IP_PROTOCOL_MPLS,
-            Self::IpProtocol(protocol) => protocol,
-            Self::Ethernet
-            | Self::Vlan
-            | Self::Vxlan
-            | Self::Geneve
-            | Self::EtherType(_)
-            | Self::UdpPort(_)
-            | Self::Fragment => return None,
-        })
     }
 
     /// By UDP destination port.

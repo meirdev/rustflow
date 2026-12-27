@@ -8,12 +8,12 @@ use crate::set::Set;
 use crate::template::FieldSpecifier;
 use crate::value::Value;
 
-pub(super) trait Scope {
+pub(super) trait Scope: Sized {
     fn element_id(&self) -> Option<ElementId>;
 
-    fn is_partial(&self) -> bool;
-
-    fn is_system(&self) -> bool;
+    /// The domain, and how much of it, that an options record sent in
+    /// `domain` is about; `values` are those of its scope fields.
+    fn subject(scopes: &[Self], values: &[Value], domain: u32) -> (u32, Extent);
 }
 
 impl Scope for FieldSpecifier {
@@ -21,18 +21,43 @@ impl Scope for FieldSpecifier {
         Some(FieldSpecifier::element_id(self))
     }
 
-    fn is_partial(&self) -> bool {
-        matches!(
-            FieldSpecifier::element_id(self),
-            ElementId::INGRESS_INTERFACE
-                | ElementId::EGRESS_INTERFACE
-                | ElementId::LINE_CARD_ID
-                | ElementId::COMMON_PROPERTIES_ID
-        )
-    }
-
-    fn is_system(&self) -> bool {
-        false
+    /// The record can name the domain. If it does not, the one it was sent in
+    /// is implied, unless that is 0, which stands for none in particular
+    /// (RFC 7011 §3.4.2.1).
+    fn subject(scopes: &[Self], values: &[Value], domain: u32) -> (u32, Extent) {
+        let domain = scopes
+            .iter()
+            .zip(values)
+            .filter(|(scope, _)| scope.element_id() == ElementId::OBSERVATION_DOMAIN_ID)
+            .find_map(|(_, value)| u32::try_from(value.as_u64()?).ok())
+            .filter(|&stated| stated != 0)
+            .unwrap_or(domain);
+        let is_partial = |scope: &Self| {
+            matches!(
+                scope.element_id(),
+                ElementId::INGRESS_INTERFACE
+                    | ElementId::EGRESS_INTERFACE
+                    | ElementId::LINE_CARD_ID
+                    | ElementId::COMMON_PROPERTIES_ID
+            )
+        };
+        let is_exporter = |scope: &Self| {
+            matches!(
+                scope.element_id(),
+                ElementId::OBSERVATION_DOMAIN_ID
+                    | ElementId::EXPORTING_PROCESS_ID
+                    | ElementId::EXPORTER_IPV4_ADDRESS
+                    | ElementId::EXPORTER_IPV6_ADDRESS
+            )
+        };
+        let extent = if scopes.iter().any(is_partial) {
+            Extent::Partial
+        } else if domain == 0 && scopes.iter().all(is_exporter) {
+            Extent::Exporter
+        } else {
+            Extent::Domain
+        };
+        (domain, extent)
     }
 }
 
@@ -41,29 +66,25 @@ impl Scope for ScopeField {
         None
     }
 
-    fn is_partial(&self) -> bool {
+    fn subject(scopes: &[Self], _: &[Value], domain: u32) -> (u32, Extent) {
         // A scope this crate does not know may be any part of the domain.
-        matches!(
-            self.field_type,
-            ScopeType::Interface
-                | ScopeType::LineCard
-                | ScopeType::Template
-                | ScopeType::Unassigned(_)
-        )
-    }
-
-    fn is_system(&self) -> bool {
-        self.field_type == ScopeType::System
-    }
-}
-
-fn extent<S: Scope>(scopes: &[S]) -> Extent {
-    if scopes.iter().any(Scope::is_partial) {
-        Extent::Partial
-    } else if scopes.iter().any(Scope::is_system) {
-        Extent::System
-    } else {
-        Extent::Domain
+        let is_partial = |scope: &Self| {
+            matches!(
+                scope.field_type,
+                ScopeType::Interface
+                    | ScopeType::LineCard
+                    | ScopeType::Template
+                    | ScopeType::Unassigned(_)
+            )
+        };
+        let extent = if scopes.iter().any(is_partial) {
+            Extent::Partial
+        } else if (scopes.iter()).any(|scope| scope.field_type == ScopeType::System) {
+            Extent::Exporter
+        } else {
+            Extent::Domain
+        };
+        (domain, extent)
     }
 }
 
@@ -85,11 +106,17 @@ impl<'a> Records<'a> {
             values: values.as_slice(),
         })
     }
+
+    /// Whether a record may have an element `is_one` holds for: the
+    /// template has one, or the records name common properties, which may.
+    pub(super) fn may_have(&self, is_one: impl Fn(ElementId) -> bool) -> bool {
+        self.common.is_some() || self.fields.iter().any(|field| is_one(field.element_id()))
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Record<'a> {
-    pub(super) set: Records<'a>,
+    set: Records<'a>,
     pub(super) values: &'a [Value],
 }
 
@@ -119,12 +146,16 @@ pub(super) fn visit_elements<'a>(
     common: Option<DomainProperties<'a>>,
     mut visit: impl FnMut(ElementId, &'a Value),
 ) {
+    let Some(common) = common else {
+        for (field, value) in fields.iter().zip(values) {
+            visit(field.element_id(), value);
+        }
+        return;
+    };
     for (field, value) in fields.iter().zip(values) {
         let id = field.element_id();
         visit(id, value);
-        if let Some(common) = common
-            && id == ElementId::COMMON_PROPERTIES_ID
-        {
+        if id == ElementId::COMMON_PROPERTIES_ID {
             for (id, value) in common.get(value).into_iter().flatten() {
                 visit(*id, value);
             }
@@ -132,6 +163,8 @@ pub(super) fn visit_elements<'a>(
     }
 }
 
+/// The records of each data set. Those of a template with a
+/// commonPropertiesId take the properties it names from `common`.
 pub(super) fn data_sets<'a, S>(
     sets: &'a [Set<S>],
     common: Option<DomainProperties<'a>>,
@@ -169,7 +202,6 @@ pub(super) fn learn_options<S: Scope>(
             }
             continue;
         }
-        let extent = extent(&template.scope_fields);
         let scope = template.scope_fields.iter().map(Scope::element_id);
         let option = template
             .option_fields
@@ -177,6 +209,7 @@ pub(super) fn learn_options<S: Scope>(
             .map(|field| Some(field.element_id()));
         let ids = scope.chain(option);
         for record in &data_set.records {
+            let (domain, extent) = S::subject(&template.scope_fields, record, domain);
             let fields = ids
                 .clone()
                 .zip(record)

@@ -317,7 +317,7 @@ def test_a_protocol_without_elements_leaves_extra_fields_empty(common, name):
         ),
         (
             ["--format", "common", "--extra-field", "x=noSuchElement"],
-            "unknown element 'noSuchElement'",
+            "cannot look up element 'noSuchElement'",
         ),
         (
             ["--format", "common", "--extra-field", "x=basicList"],
@@ -379,3 +379,32 @@ def test_bad_fields_stop_the_collector(rustflow_bin, pcap_dir, tmp_path, args, m
     assert result.returncode != 0
     assert message in result.stderr.decode()
     assert not output.exists()
+
+
+def test_a_name_of_several_elements_needs_an_id(rustflow_bin, pcap_dir, tmp_path):
+    mapping = tmp_path / "mapping.csv"
+    mapping.write_text(
+        "id,enterprise_number,name,data_type\n1,9,octetDeltaCount,string\n"
+    )
+
+    def extra(element: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [
+                rustflow_bin, "collect",
+                "--input", f"netflow+pcap://{pcap_dir / 'ipfix_sanity.pcap'}",
+                "--ie-mapping", mapping,
+                "--format", "common",
+                "--fields", "bytes,x",
+                "--extra-field", f"x={element}",
+            ],
+            capture_output=True, check=False, timeout=30,
+        )  # fmt: skip
+
+    by_name = extra("octetDeltaCount")
+    assert by_name.returncode != 0
+    assert "elements 1 and 9/1 both have that name" in by_name.stderr.decode()
+
+    rows = ndjson_rows(extra("1").stdout)
+    assert rows
+    assert all(row["x"] == row["bytes"] for row in rows)
+    assert ndjson_rows(extra("9/1").stdout) == [{"bytes": row["bytes"]} for row in rows]

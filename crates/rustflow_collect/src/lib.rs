@@ -1,213 +1,34 @@
 mod args;
+mod duration;
 mod enrich;
 mod extra_field;
 mod field;
 mod ie_mapping;
+mod ingest;
 mod metrics;
 mod schema;
 mod sink;
 
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 pub use args::CollectArgs;
-use args::{FlowType, Input, InputOptions};
+use args::Input;
+use enrich::config::DEFAULT_DEBOUNCE;
+use enrich::table::reload::{ReloadDriver, ReloadEvent, ReloadGuard, ReloadPolicy};
 use enrich::{EnrichmentEngine, parse_enrich_arg};
 use field::Field;
+use ingest::{Decoding, Feed, Ingest, Shutdown};
 use log::{error, info, warn};
+use prometheus_client::metrics::counter::Counter;
 use rustflow_core::common_flow::ExtraFields;
 use rustflow_core::information_element::Registry;
-use rustflow_core::reader::{
-    NetflowProcessor, PcapSource, Processor, ReadError, Recv, SflowProcessor, Source, UdpSource,
-};
+use rustflow_detect::{AlertCommand, Detection, Reloader, Rules};
 use schema::Schema;
-use serde::Serialize;
-use sink::OutputFormat;
-use sink::pipeline::{CHUNK_FLUSH_TIMEOUT, EncoderGone, Pipeline, Producer};
-
-/// Ends every input on its next read, so the pipeline can drain:
-/// requested on Ctrl-C or SIGTERM, or when the output is gone.
-#[derive(Clone, Default)]
-struct Shutdown(Arc<AtomicBool>);
-
-impl Shutdown {
-    /// Returns whether shutdown had already been requested.
-    fn request(&self) -> bool {
-        self.0.swap(true, Ordering::SeqCst)
-    }
-
-    fn requested(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
-    }
-}
-
-/// One input's datagrams.
-struct Feed {
-    flow_type: FlowType,
-    options: InputOptions,
-    source: Box<dyn Source + Send>,
-    /// A capture file cannot be read past an error; a socket can.
-    ends_on_error: bool,
-}
-
-/// What every ingest thread decodes with.
-#[derive(Clone)]
-struct Decoding {
-    format: OutputFormat,
-    registry: Registry,
-    template_timeout: Duration,
-    extra_fields: ExtraFields,
-}
-
-fn ingest(
-    feed: &mut Feed,
-    decoding: &Decoding,
-    metrics: Arc<metrics::Metrics>,
-    output: Producer,
-    shutdown: &Shutdown,
-) {
-    let result = match feed.flow_type {
-        FlowType::Netflow => {
-            let mut processor = NetflowProcessor::new(decoding.registry.clone())
-                .with_template_ttl(decoding.template_timeout)
-                .with_extra_fields(decoding.extra_fields.clone())
-                .with_per_port(feed.options.per_port);
-            collect(
-                feed,
-                &mut processor,
-                decoding.format,
-                metrics,
-                output,
-                shutdown,
-            )
-        }
-        FlowType::Sflow => collect(
-            feed,
-            &mut SflowProcessor::default().with_per_port(feed.options.per_port),
-            decoding.format,
-            metrics,
-            output,
-            shutdown,
-        ),
-    };
-    // Without an encoder nothing more can be written; stop the other
-    // sources too.
-    if let Err(EncoderGone) = result {
-        shutdown.request();
-    }
-}
-
-fn collect<P: Processor>(
-    feed: &mut Feed,
-    processor: &mut P,
-    format: OutputFormat,
-    metrics: Arc<metrics::Metrics>,
-    mut output: Producer,
-    shutdown: &Shutdown,
-) -> Result<(), EncoderGone>
-where
-    P::Packet: Serialize,
-{
-    let mut exporters = metrics::ExporterMetrics::new(metrics, feed.flow_type.name());
-
-    while !shutdown.requested() {
-        let datagram = match feed.source.recv() {
-            Ok(Recv::Datagram(datagram)) => datagram,
-            Ok(Recv::Timeout) => {
-                output.flush()?;
-                continue;
-            }
-            Ok(Recv::End) => break,
-            Err(e) => {
-                error!("Failed to receive: {e}");
-                if feed.ends_on_error {
-                    break;
-                }
-                continue;
-            }
-        };
-        let from = datagram.from;
-        let src = from.ip();
-        let payload = datagram.payload;
-        let received_ns = i64::try_from(datagram.received.as_nanosecond()).unwrap_or(i64::MAX);
-        exporters.heard_from(src, received_ns);
-
-        let processed = match format {
-            OutputFormat::Raw => match processor.parse(from, payload, datagram.now) {
-                Ok(packet) => {
-                    let sequence = processor.sequence(from, &packet, datagram.now);
-                    let summary = P::summary(&packet).with_sequence(sequence);
-                    output.push_raw(&packet, summary.flows)?;
-                    Ok(summary)
-                }
-                Err(error) => Err(error),
-            },
-            OutputFormat::Common => output.push(|flows| {
-                processor.process(from, payload, datagram.received, datagram.now, flows)
-            })?,
-        };
-
-        match processed {
-            Ok(summary) => exporters.record_packet(src, payload.len(), &summary),
-            Err(ReadError::Parse { flow_type, .. }) => {
-                exporters.record_parse_error(src, flow_type.name(), payload.len());
-            }
-            Err(_) => exporters.record_unknown_version(src, payload.len()),
-        }
-    }
-    Ok(())
-}
-
-fn open(input: &Input, recv_buffer: usize) -> Result<Feed> {
-    match *input {
-        Input::Pcap {
-            flow_type,
-            ref path,
-            options,
-        } => {
-            let source = PcapSource::open(path)
-                .with_context(|| format!("Failed to open pcap file {}", path.display()))?;
-            Ok(Feed {
-                flow_type,
-                options,
-                source: Box::new(source),
-                ends_on_error: true,
-            })
-        }
-        Input::Listen {
-            flow_type,
-            addr,
-            options,
-        } => {
-            let source = UdpSource::bind(addr)
-                .and_then(|source| source.with_read_timeout(Some(CHUNK_FLUSH_TIMEOUT)))
-                .and_then(|source| source.with_recv_buffer_size(recv_buffer))
-                .with_context(|| format!("Failed to bind to {addr}"))?;
-            let granted = source.recv_buffer_size().unwrap_or(0);
-            if granted < recv_buffer {
-                warn!(
-                    "Receive buffer limited to {granted} bytes by the system; raise its limit (net.core.rmem_max on Linux) to get {recv_buffer}"
-                );
-            }
-            info!(
-                "Listening for {} data on {} (receive buffer {} bytes)",
-                flow_type.name(),
-                source.socket().local_addr()?,
-                granted
-            );
-            Ok(Feed {
-                flow_type,
-                options,
-                source: Box::new(source),
-                ends_on_error: false,
-            })
-        }
-    }
-}
+use sink::Serialization;
+use sink::pipeline::Pipeline;
 
 fn load_ie_registry(path: Option<&Path>) -> Result<Registry> {
     let mut registry = Registry::iana();
@@ -221,6 +42,61 @@ fn load_ie_registry(path: Option<&Path>) -> Result<Registry> {
         );
     }
     Ok(registry)
+}
+
+fn load_rules(path: &Path) -> Result<Rules> {
+    let rules = Rules::load(path)
+        .with_context(|| format!("Failed to load rules from {}", path.display()))?;
+    info!(
+        "Loaded {} rules from {}",
+        rules.rules().len(),
+        path.display()
+    );
+    if rules.unindexed() > 0 {
+        info!(
+            "{} rules have neither dst_addr nor src_addr, so every flow is tested against them",
+            rules.unindexed()
+        );
+    }
+    Ok(rules)
+}
+
+/// Reloads the `--detect` rules whenever their file changes. When the new
+/// rules fail to load, the ones in use stay.
+fn watch_rules(path: &Path, reloader: Reloader, failures: Counter) -> Result<ReloadGuard> {
+    let policy = ReloadPolicy::Watch {
+        debounce: DEFAULT_DEBOUNCE,
+    };
+    let driver = ReloadDriver::new(path, policy)
+        .with_context(|| format!("Failed to watch {}", path.display()))?;
+    let path = path.to_path_buf();
+    let guard = driver.start("rules-reload", move |event| match event {
+        ReloadEvent::Reload => match load_rules(&path) {
+            Ok(rules) => reloader.reload(rules),
+            Err(e) => {
+                failures.inc();
+                error!("{e:#}; keeping the rules in use");
+            }
+        },
+        ReloadEvent::WatcherError(message) => {
+            error!("Watcher error on {}: {message}", path.display());
+        }
+    })?;
+    Ok(guard)
+}
+
+/// Detects with the rules at `path`, for as long as the guard is held
+/// reloading them when they change.
+fn start_detection(
+    path: &Path,
+    alert_exec: Option<&AlertCommand>,
+    metrics: &metrics::Metrics,
+) -> Result<(Detection, ReloadGuard)> {
+    let detection = Detection::spawn(load_rules(path)?, alert_exec)?;
+    metrics.detect.attach(detection.stats());
+    let failures = metrics.detect.reload_failures.clone();
+    let watch = watch_rules(path, detection.reloader(), failures)?;
+    Ok((detection, watch))
 }
 
 /// Loads the tables of the `--enrich` arguments. Their lookup keys are the
@@ -241,6 +117,18 @@ fn load_enrichment(
         info!("Loaded {count} rows from {source}");
     }
     Ok(engine)
+}
+
+/// What to write of a flow: its own fields and the added ones, or only the
+/// `selected`. The extra fields come before the enrichment's, the order the
+/// encoder puts a flow's added values in.
+fn build_schema(extra: &[Field], enriched: &[Field], selected: &[String]) -> Result<Schema> {
+    let schema = Schema::new(&[extra, enriched].concat())?;
+    if selected.is_empty() {
+        Ok(schema)
+    } else {
+        schema.select(selected)
+    }
 }
 
 /// Request shutdown on Ctrl-C or SIGTERM so the pipeline can drain and
@@ -268,19 +156,13 @@ pub fn run(cli: CollectArgs) -> Result<()> {
         .iter()
         .map(|arg| arg.resolve(&registry))
         .collect::<Result<Vec<_>>>()?;
-    let mut fields: Vec<_> = extra_fields
+    let extra: Vec<_> = extra_fields
         .iter()
         .map(|extra| extra.field.clone())
         .collect();
-    let extra_kinds: Vec<_> = fields.iter().map(|field| field.kind).collect();
-    let enrichment = load_enrichment(&cli.enrich, &fields, &metrics)?;
-    // The order of a flow's added values: see `encoder_loop`.
-    fields.extend_from_slice(enrichment.output_fields());
-    let mut schema = Schema::new(&fields)?;
-    if !cli.fields.is_empty() {
-        schema = schema.select(&cli.fields)?;
-    }
-    if sink_config.serialization == sink::Serialization::Protobuf {
+    let enrichment = load_enrichment(&cli.enrich, &extra, &metrics)?;
+    let schema = build_schema(&extra, enrichment.output_fields(), &cli.fields)?;
+    if sink_config.serialization == Serialization::Protobuf {
         for line in schema.proto_lines() {
             info!("Add to CommonFlow in rustflow.proto: {line}");
         }
@@ -291,7 +173,7 @@ pub fn run(cli: CollectArgs) -> Result<()> {
     let feeds = cli
         .input
         .iter()
-        .map(|input| open(input, cli.recv_buffer))
+        .map(|input| Feed::open(input, cli.recv_buffer))
         .collect::<Result<Vec<_>>>()?;
     if cli
         .input
@@ -303,8 +185,16 @@ pub fn run(cli: CollectArgs) -> Result<()> {
             .context("Failed to start the metrics server")?;
     }
 
+    let detection = cli
+        .detect
+        .as_deref()
+        .map(|path| start_detection(path, cli.alert_exec.as_ref(), &metrics))
+        .transpose()?;
+
     let sink = sink::build(&sink_config, schema, &metrics.output)?;
-    let output = Pipeline::spawn(sink, extra_kinds, enrichment, metrics.output.clone());
+    let extra_kinds = extra.iter().map(|field| field.kind).collect();
+    let output = Pipeline::spawn(sink, extra_kinds, enrichment, metrics.output.clone())
+        .context("Failed to start the encoder thread")?;
     let decoding = Decoding {
         format: cli.format,
         registry,
@@ -316,20 +206,31 @@ pub fn run(cli: CollectArgs) -> Result<()> {
 
     let threads: Vec<_> = feeds
         .into_iter()
-        .map(|mut feed| {
-            let decoding = decoding.clone();
-            let metrics = Arc::clone(&metrics);
-            let producer = output.producer();
-            let shutdown = shutdown.clone();
-            thread::spawn(move || ingest(&mut feed, &decoding, metrics, producer, &shutdown))
+        .enumerate()
+        .map(|(index, feed)| {
+            Ingest {
+                feed,
+                decoding: decoding.clone(),
+                metrics: Arc::clone(&metrics),
+                output: output.producer(),
+                probe: detection.as_ref().map(|(detection, _)| detection.probe()),
+                shutdown: shutdown.clone(),
+            }
+            .spawn(index)
         })
-        .collect();
+        .collect::<io::Result<_>>()
+        .context("Failed to start an ingest thread")?;
     let mut panicked = false;
     for thread in threads {
         panicked |= thread.join().is_err();
     }
 
     output.drain().context("Failed to finalize output")?;
+    if let Some((detection, watch)) = detection {
+        // The watcher holds a reloader, which keeps detection running.
+        drop(watch);
+        detection.finish().context("Failed to finish detection")?;
+    }
     if panicked {
         bail!("An ingest thread panicked");
     }

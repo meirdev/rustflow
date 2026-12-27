@@ -8,8 +8,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use std::{io, thread};
 
-use chrono::Utc;
 pub use errors::SinkErrors;
+use jiff::Timestamp;
 use rustflow_core::common_flow::CommonFlow;
 use serde::Serialize;
 pub use timer::FlushTimer;
@@ -71,17 +71,19 @@ impl Pipeline {
         extra: Vec<Kind>,
         enrichment: EnrichmentEngine,
         metrics: OutputMetrics,
-    ) -> Self {
+    ) -> io::Result<Self> {
         let discard = sink.serialization() == Serialization::Discard;
         let (tx, rx) = mpsc::sync_channel::<Chunk>(PIPELINE_DEPTH);
         // Returns once the channel is closed (ingest ended) and the output
         // is finished; for parquet that includes the footer.
-        let handle = thread::spawn(move || encoder_loop(rx, sink, &extra, &enrichment, &metrics));
-        Self {
+        let handle = thread::Builder::new()
+            .name("encoder".into())
+            .spawn(move || encoder_loop(rx, sink, &extra, &enrichment, &metrics))?;
+        Ok(Self {
             tx,
             handle,
             discard,
-        }
+        })
     }
 
     /// An ingest thread's end of the pipeline.
@@ -216,7 +218,7 @@ pub fn encoder_loop(
     loop {
         match rx.recv_timeout(timer.remaining()) {
             Ok(chunk) => {
-                errors.rotate(sink.rotate_if_due(Utc::now()));
+                errors.rotate(sink.rotate_if_due(Timestamp::now()));
                 match chunk {
                     Chunk::Flows(flows) => {
                         let tables = enrichment.snapshot();
@@ -241,7 +243,7 @@ pub fn encoder_loop(
             Err(RecvTimeoutError::Disconnected) => break,
         }
         if timer.due() {
-            errors.rotate(sink.rotate_if_due(Utc::now()));
+            errors.rotate(sink.rotate_if_due(Timestamp::now()));
             errors.flush(sink.flush());
         }
     }

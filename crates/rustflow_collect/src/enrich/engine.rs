@@ -58,12 +58,11 @@ impl EnrichmentEngine {
                 .iter()
                 .position(|(c, _)| *c == mapping.source_column)
                 .expect("mapping columns are the source columns");
-            let field = (column, output);
             match groups.iter_mut().find(|g| g.keys == mapping.keys) {
-                Some(group) => group.fields.push(field),
+                Some(group) => group.fields.push((column, output)),
                 None => groups.push(Group {
                     keys: mapping.keys.clone(),
-                    fields: vec![field],
+                    fields: vec![(column, output)],
                 }),
             }
         }

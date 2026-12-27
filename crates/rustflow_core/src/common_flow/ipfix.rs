@@ -1,11 +1,11 @@
 use std::net::IpAddr;
 use std::time::Instant;
 
-use super::extra::{ExtraFields, extra_rows, with_extra};
-use super::fields::{ExportTime, record_flow};
+use super::extra::{ExtraFields, add_extra};
+use super::fields::{ExportTime, Sampling, record_flow};
 use super::options::ExporterOptions;
 use super::packet::dissect;
-use super::sets::{Record, Records, data_sets, learn_options};
+use super::sets::{Record, data_sets, learn_options};
 use super::{CommonFlow, FlowType};
 use crate::information_element::ElementId;
 use crate::ipfix::Packet;
@@ -15,14 +15,17 @@ use crate::value::Value;
 /// IEEE 802.3 Ethernet, as `dataLinkFrameType` names it.
 const DATA_LINK_FRAME_TYPE_ETHERNET: u64 = 0x0001;
 
-pub fn from_ipfix<'a>(
-    packet: &'a Packet,
+/// Adds a flow to `flows` for each data record of `packet`, with the values
+/// of `extra` from the record.
+pub fn from_ipfix(
+    packet: &Packet,
     sampler_address: IpAddr,
     time_received_ns: i64,
-    options: &'a mut ExporterOptions,
+    options: &mut ExporterOptions,
     extra: &ExtraFields,
     now: Instant,
-) -> impl Iterator<Item = CommonFlow> + 'a {
+    flows: &mut Vec<CommonFlow>,
+) {
     let header = &packet.header;
     let domain = header.observation_domain_id;
 
@@ -42,36 +45,43 @@ pub fn from_ipfix<'a>(
             header.sequence_number,
         )
     };
-    let data_sets = || {
-        let common = options.common_properties.of_domain(domain, now);
-        data_sets(&packet.sets, Some(common))
-    };
-    let flows = data_sets().flat_map(Records::iter).map(move |record| {
-        // A PSAMP packet report carries the sampled packet's first octets.
-        // Its headers go in first, so that the elements the record states
-        // overwrite them, whatever their order in the template.
-        let mut flow = base.clone();
-        let section = packet_section(record);
-        if let Some((protocol, mut octets)) = section {
-            // The octets are clipped; what was read before the end still
-            // counts.
-            dissect(&mut flow, protocol, &mut octets);
-        }
-        let mut flow = record_flow(flow, &export, record, |sampler| {
-            options.sampling_rate(domain, record.set.template_id, sampler, now)
+    let start = flows.len();
+    let common = Some(options.common_properties.of_domain(domain, now));
+    for set in data_sets(&packet.sets, common) {
+        let sampling = Sampling::new(set, |sampler| {
+            options.sampling_rate(domain, set.template_id, sampler, now)
         });
-        if section.is_some() {
-            // A packet report is about one packet.
-            flow.packets.get_or_insert(1);
+        let sections = set.may_have(is_section);
+        for record in set.iter() {
+            let flow = flows.push_mut(base.clone());
+            // A PSAMP packet report carries the sampled packet's first
+            // octets. Its headers go in first, so that the elements the
+            // record states overwrite them, whatever their order in the
+            // template.
+            let section = sections.then(|| packet_section(record)).flatten();
+            if let Some((protocol, mut octets)) = section {
+                dissect(flow, protocol, &mut octets);
+            }
+            record_flow(flow, &export, record, &sampling);
+            if section.is_some() {
+                // A packet report is about one packet.
+                flow.packets.get_or_insert(1);
+            }
         }
-        flow
-    });
-    with_extra(flows, extra_rows(data_sets(), extra))
+    }
+    add_extra(&mut flows[start..], data_sets(&packet.sets, common), extra);
 }
 
 fn uptime_at(export_time: u32, init_ms: u64) -> Option<u32> {
     let uptime_ms = (u64::from(export_time) * 1_000).checked_sub(init_ms)?;
     Some(uptime_ms as u32) // modulo 2^32, as the counter wraps
+}
+
+fn is_section(id: ElementId) -> bool {
+    matches!(
+        id,
+        ElementId::DATA_LINK_FRAME_SECTION | ElementId::IP_HEADER_PACKET_SECTION
+    )
 }
 
 fn packet_section<'a>(record: Record<'a>) -> Option<(Protocol, &'a [u8])> {

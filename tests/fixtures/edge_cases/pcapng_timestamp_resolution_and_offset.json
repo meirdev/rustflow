@@ -1,0 +1,25 @@
+{
+  "description": "Each interface of a pcapng file has its own clock. Five of them capture a packet a second apart: in microseconds, which is the unit when if_tsresol is absent; in nanoseconds (if_tsresol 9); in units of 2^-10 seconds (if_tsresol 0x8A); with an if_tsoffset that is the whole date; and with a negative if_tsoffset.",
+  "flows": [
+    {
+      "time_received_ns": 1700000000250000000,
+      "bytes": 100
+    },
+    {
+      "time_received_ns": 1700000001000000005,
+      "bytes": 200
+    },
+    {
+      "time_received_ns": 1700000002500000000,
+      "bytes": 300
+    },
+    {
+      "time_received_ns": 1700000003000000000,
+      "bytes": 400
+    },
+    {
+      "time_received_ns": 1700000004000000000,
+      "bytes": 500
+    }
+  ]
+}

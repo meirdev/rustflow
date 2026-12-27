@@ -19,10 +19,6 @@ pub struct TableMetrics {
 }
 
 impl TableMetrics {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     pub fn register(&self, registry: &mut Registry) {
         registry.register(
             "enrichment_loaded_rows",

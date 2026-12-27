@@ -57,22 +57,18 @@ fn packet_info(sliced: &LaxSlicedPacket) -> Option<PacketInfo> {
 
     let (source_port, dest_port, tcp_flags) = match &sliced.transport {
         Some(TransportSlice::Tcp(tcp)) => {
-            let header = tcp.to_header();
-            let flags = (header.ns as u16) << 8
-                | (header.fin as u16)
-                | ((header.syn as u16) << 1)
-                | ((header.rst as u16) << 2)
-                | ((header.psh as u16) << 3)
-                | ((header.ack as u16) << 4)
-                | ((header.urg as u16) << 5)
-                | ((header.ece as u16) << 6)
-                | ((header.cwr as u16) << 7);
-            (header.source_port, header.destination_port, flags)
+            let flags = u16::from(tcp.fin())
+                | (u16::from(tcp.syn()) << 1)
+                | (u16::from(tcp.rst()) << 2)
+                | (u16::from(tcp.psh()) << 3)
+                | (u16::from(tcp.ack()) << 4)
+                | (u16::from(tcp.urg()) << 5)
+                | (u16::from(tcp.ece()) << 6)
+                | (u16::from(tcp.cwr()) << 7)
+                | (u16::from(tcp.ns()) << 8);
+            (tcp.source_port(), tcp.destination_port(), flags)
         }
-        Some(TransportSlice::Udp(udp)) => {
-            let header = udp.to_header();
-            (header.source_port, header.destination_port, 0)
-        }
+        Some(TransportSlice::Udp(udp)) => (udp.source_port(), udp.destination_port(), 0),
         _ => (0, 0, 0),
     };
 

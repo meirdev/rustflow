@@ -33,7 +33,7 @@ const MPLS_BOTTOM_OF_STACK: u32 = 0x100;
 /// A pseudowire control word (RFC 4385).
 const MPLS_CONTROL_WORD_LENGTH: usize = 4;
 
-/// A VXLAN header (RFC 7348), as much of it as there is.
+/// A VXLAN header (RFC 7348).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Vxlan<'a> {
     header: &'a [u8],
@@ -50,7 +50,7 @@ impl Vxlan<'_> {
     }
 }
 
-/// A Geneve header (RFC 8926), with its options, as much of it as there is.
+/// A Geneve header (RFC 8926), with its options.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Geneve<'a> {
     header: &'a [u8],
@@ -70,7 +70,7 @@ impl Geneve<'_> {
 }
 
 /// A GRE header (RFC 2784, RFC 2890), with its optional fields and an ERSPAN
-/// header behind it, as much of it as there is.
+/// header behind it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Gre<'a> {
     header: &'a [u8],
@@ -94,7 +94,8 @@ impl Gre<'_> {
     }
 }
 
-/// An MPLS label stack (RFC 3032), to its bottom, as much of it as there is.
+/// An MPLS label stack (RFC 3032), to its bottom, with a pseudowire control
+/// word behind it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Mpls<'a> {
     header: &'a [u8],
@@ -144,14 +145,12 @@ impl fmt::Debug for Mpls<'_> {
     }
 }
 
-/// As much of the header as there is, perhaps none of it.
 pub fn vxlan<'a>(input: &mut &'a [u8]) -> Vxlan<'a> {
     Vxlan {
         header: clipped(input, VXLAN_LENGTH),
     }
 }
 
-/// As much of the header and its options as there is, perhaps none of it.
 pub fn geneve<'a>(input: &mut &'a [u8]) -> Geneve<'a> {
     let length = input.first().map_or(GENEVE_LENGTH, |&first| {
         GENEVE_LENGTH + usize::from(first & GENEVE_OPTIONS_LENGTH_MASK) * 4
@@ -161,8 +160,6 @@ pub fn geneve<'a>(input: &mut &'a [u8]) -> Geneve<'a> {
     }
 }
 
-/// As much of the header, its optional fields and an ERSPAN header behind
-/// it as there is, perhaps none of it.
 pub fn gre<'a>(input: &mut &'a [u8]) -> Gre<'a> {
     let flags = octets_at(input, 0).map_or(0, u16::from_be_bytes);
     let mut length = GRE_LENGTH;
@@ -184,8 +181,6 @@ pub fn gre<'a>(input: &mut &'a [u8]) -> Gre<'a> {
     }
 }
 
-/// As much of the label stack, and a control word after it, as there is,
-/// perhaps none of it.
 pub fn mpls<'a>(input: &mut &'a [u8]) -> Mpls<'a> {
     let mut length = 0;
     loop {
@@ -250,7 +245,7 @@ mod tests {
         );
         assert_eq!(input, b"frame");
 
-        // Clipped: the VNI, but nothing to step to.
+        // Clipped inside the VNI: neither it nor anything to step to.
         let header = vxlan(&mut &bytes[..7]);
         assert_eq!((header.vni(), header.protocol()), (None, None));
     }

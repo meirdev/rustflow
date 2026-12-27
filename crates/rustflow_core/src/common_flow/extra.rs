@@ -60,18 +60,35 @@ impl CommonFlow {
     }
 }
 
-/// The values of `extra` from each record of `sets`, or `None` if it has no
-/// fields.
-pub(super) fn extra_rows<'a>(
+/// Gives `flows`, the flows of the data records of `sets`, the values of
+/// `extra` from their records.
+pub(super) fn add_extra<'a>(
+    flows: &mut [CommonFlow],
     sets: impl Iterator<Item = Records<'a>>,
     extra: &ExtraFields,
-) -> Option<Arc<ExtraRows>> {
+) {
     if extra.is_empty() {
-        return None;
+        return;
     }
+    // The conversions give one flow for each data record, in order.
+    let rows = Arc::new(ExtraRows {
+        width: extra.ids().len(),
+        values: extra_values(sets, extra),
+    });
+    for (row, flow) in (0..).zip(flows) {
+        flow.extra_rows = Some(Arc::clone(&rows));
+        flow.extra_row = row;
+    }
+}
+
+fn extra_values<'a>(
+    sets: impl Iterator<Item = Records<'a>>,
+    extra: &ExtraFields,
+) -> Vec<Option<Value>> {
     let mut values = Vec::new();
     for set in sets {
-        // An element the template repeats gives its first value.
+        // An element the template repeats gives its first value. One it
+        // does not have may be among the record's common properties.
         let positions: Vec<_> = (extra.ids().iter())
             .map(|&id| set.fields.iter().position(|field| field.element_id() == id))
             .collect();
@@ -84,23 +101,5 @@ pub(super) fn extra_rows<'a>(
             }));
         }
     }
-    Some(Arc::new(ExtraRows {
-        width: extra.ids().len(),
-        values,
-    }))
-}
-
-/// Gives each of `flows`, the flows of the records `rows` was made from in
-/// order, its row.
-pub(super) fn with_extra(
-    flows: impl Iterator<Item = CommonFlow>,
-    rows: Option<Arc<ExtraRows>>,
-) -> impl Iterator<Item = CommonFlow> {
-    (0..).zip(flows).map(move |(row, mut flow)| {
-        if let Some(rows) = &rows {
-            flow.extra_rows = Some(Arc::clone(rows));
-            flow.extra_row = row;
-        }
-        flow
-    })
+    values
 }

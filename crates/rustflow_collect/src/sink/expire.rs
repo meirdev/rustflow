@@ -6,7 +6,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use std::{fs, io};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use log::{error, info};
 
 use super::OutputMetrics;
@@ -36,8 +36,8 @@ pub struct Outcome {
 
 impl Expiry {
     /// Removes every file whose window started before `now - max_age`.
-    pub fn run(&self, now: DateTime<Utc>) -> Outcome {
-        let cutoff = now.timestamp() - self.max_age.as_secs() as i64;
+    pub fn run(&self, now: Timestamp) -> Outcome {
+        let cutoff = now.as_second() - self.max_age.as_secs() as i64;
         let mut outcome = Outcome::default();
         for entry in self.layout.files(..cutoff) {
             match remove_file(&entry.path) {
@@ -84,7 +84,7 @@ fn remove_file(path: &Path) -> io::Result<()> {
 /// Runs an [`Expiry`] on its own thread: once right away, then at every
 /// interval.
 pub struct Expirer {
-    _tx: Sender<()>,
+    stop: Sender<()>,
     worker: JoinHandle<()>,
 }
 
@@ -95,19 +95,19 @@ impl Expirer {
         let worker = thread::Builder::new()
             .name("expire".into())
             .spawn(move || run(expiry, every, &metrics, rx))?;
-        Ok(Self { _tx: tx, worker })
+        Ok(Self { stop: tx, worker })
     }
 
     /// Lets a sweep in progress complete, then stops.
     pub fn finish(self) {
-        drop(self._tx);
+        drop(self.stop);
         let _ = self.worker.join();
     }
 }
 
 fn run(expiry: Expiry, every: Duration, metrics: &OutputMetrics, rx: Receiver<()>) {
     loop {
-        let outcome = expiry.run(Utc::now());
+        let outcome = expiry.run(Timestamp::now());
         metrics.expired_files.inc_by(outcome.removed);
         metrics.expire_errors.inc_by(outcome.failures);
         if outcome.removed > 0 {
@@ -168,7 +168,7 @@ mod tests {
             Hook::ExpireExec,
             &format!("touch {}/%t", heard.display()),
             root,
-            &OutputMetrics::new(),
+            &OutputMetrics::default(),
         )
         .unwrap();
         let mut expiry = expiry(root, Duration::from_secs(86400));
@@ -266,7 +266,7 @@ mod tests {
             Path::new("/nonexistent/rustflow-output"),
             Duration::from_secs(3600),
         );
-        let outcome = expiry.run(Utc::now());
+        let outcome = expiry.run(Timestamp::now());
         assert_eq!((outcome.removed, outcome.failures), (0, 0));
     }
 }

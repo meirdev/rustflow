@@ -47,16 +47,13 @@ impl Registry {
 
     pub fn iana() -> Self {
         let mut registry = Self::empty();
-        for &(id, name, data_type, semantics) in iana::ELEMENTS {
+        for &(id, name, data_type, semantic) in iana::ELEMENTS {
             registry
                 .insert(InformationElement {
                     id: ElementId::iana(id),
                     name: Cow::Borrowed(name),
                     data_type,
-                    semantic: semantics,
-                    unit: None,
-                    range: None,
-                    description: None,
+                    semantic,
                 })
                 .expect("IANA elements have valid semantics");
         }
@@ -67,7 +64,15 @@ impl Registry {
         &mut self,
         element: InformationElement,
     ) -> Result<Option<InformationElement>, RegistryError> {
-        element.check()?;
+        if let Some(semantic) = element.semantic
+            && !element.data_type.supports_semantic(semantic)
+        {
+            return Err(RegistryError::UnsupportedSemantic {
+                id: element.id,
+                data_type: element.data_type,
+                semantic,
+            });
+        }
         Ok(Arc::make_mut(&mut self.elements).insert(element.id, element))
     }
 
@@ -75,11 +80,21 @@ impl Registry {
         self.elements.get(&element)
     }
 
-    pub fn find(&self, name: &str) -> Option<ElementId> {
-        self.elements
+    pub(crate) fn data_type(&self, element: ElementId) -> Option<DataType> {
+        self.get(element).map(|element| element.data_type)
+    }
+
+    /// The elements named `name`, IANA's first. Enterprises name their
+    /// elements themselves, so there can be several.
+    pub fn find(&self, name: &str) -> Vec<ElementId> {
+        let mut ids: Vec<_> = self
+            .elements
             .values()
-            .find(|element| element.name == name)
+            .filter(|element| element.name == name)
             .map(|element| element.id)
+            .collect();
+        ids.sort_unstable_by_key(|id| (id.enterprise(), id.id()));
+        ids
     }
 
     pub fn len(&self) -> usize {

@@ -1,0 +1,116 @@
+{
+  "reference": "RFC 5610 section 3.9",
+  "description": "Two type records for element 21 of enterprise 32473 that give it different names but the same type and semantics, and two for element 22 that differ in semantics only. An exporter must not do either, but only conflicting semantic or type information has to be ignored: element 21 is read as an unsigned32, and element 22 keeps its octets.",
+  "datagrams": 2,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 105,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 258,
+                "scope_fields": [
+                  { "information_element_id": 303, "field_length": 2 },
+                  { "information_element_id": 346, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 339, "field_length": 1 },
+                  { "information_element_id": 344, "field_length": 1 },
+                  { "information_element_id": 341, "field_length": 65535 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 258,
+            "records": [
+              {
+                "informationElementId": 21,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 3,
+                "informationElementSemantics": 1,
+                "informationElementName": "before"
+              },
+              {
+                "informationElementId": 21,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 3,
+                "informationElementSemantics": 1,
+                "informationElementName": "after"
+              },
+              {
+                "informationElementId": 22,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 3,
+                "informationElementSemantics": 1,
+                "informationElementName": "same"
+              },
+              {
+                "informationElementId": 22,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 3,
+                "informationElementSemantics": 4,
+                "informationElementName": "same"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 52,
+        "export_time": 1700000000,
+        "sequence_number": 4,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 257,
+                "fields": [
+                  {
+                    "information_element_id": 21,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 22,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [{ "32473/21": 1, "32473/22": "00000002" }]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 4,
+      "observation_domain_id": 0
+    }
+  ]
+}

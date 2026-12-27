@@ -11,8 +11,8 @@ use crate::ParseError;
 impl From<u16> for Sampling {
     fn from(field: u16) -> Self {
         Self {
-            mode: field.to_be_bytes()[0] >> 6,
-            interval: field & SAMPLING_INTERVAL_MASK,
+            mode: (field >> SAMPLING_INTERVAL_BITS) as u8,
+            interval: field & ((1 << SAMPLING_INTERVAL_BITS) - 1),
         }
     }
 }

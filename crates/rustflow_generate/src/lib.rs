@@ -6,13 +6,13 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
 use clap::Args as ClapArgs;
 use ipnet::IpNet;
+use jiff::{SignedDuration, Timestamp};
 use rand::Rng;
 use rand::distr::uniform::SampleUniform;
 use rand::seq::IndexedRandom;
-use rustflow_core::information_element::ElementId;
+use rustflow_core::information_element::{ElementId, Registry};
 use rustflow_core::ipfix::{
     DataSet, FieldSpecifier, Header, OptionsTemplate, Packet, Set, Template, VERSION, encode_packet,
 };
@@ -238,37 +238,9 @@ fn create_options_template() -> Arc<OptionsTemplate> {
     })
 }
 
-struct Flow {
-    src_ip: IpAddr,
-    dst_ip: IpAddr,
-    protocol: u8,
-    tcp_flags: u16,
-    src_port: u16,
-    dst_port: u16,
-    octets: u16,
-    packets: u16,
-    flow_start: DateTime<Utc>,
-    flow_end: DateTime<Utc>,
-}
-
 /// A time before 1970 cannot be sent, so it is sent as 1970.
-fn unix_millis(time: DateTime<Utc>) -> Value {
-    Value::DateTimeMilliseconds(u64::try_from(time.timestamp_millis()).unwrap_or(0))
-}
-
-fn create_flow_record(flow: &Flow) -> Vec<Value> {
-    vec![
-        address(flow.src_ip),
-        address(flow.dst_ip),
-        Value::Unsigned8(flow.protocol),
-        Value::Unsigned16(flow.tcp_flags),
-        Value::Unsigned16(flow.src_port),
-        Value::Unsigned16(flow.dst_port),
-        Value::Unsigned64(u64::from(flow.octets)),
-        Value::Unsigned64(u64::from(flow.packets)),
-        unix_millis(flow.flow_start),
-        unix_millis(flow.flow_end),
-    ]
+fn unix_millis(time: Timestamp) -> Value {
+    Value::DateTimeMilliseconds(u64::try_from(time.as_millisecond()).unwrap_or(0))
 }
 
 fn create_options_record(observation_domain_id: u32, sampling_interval: u32) -> Vec<Value> {
@@ -279,6 +251,7 @@ fn create_options_record(observation_domain_id: u32, sampling_interval: u32) -> 
 }
 
 struct IpfixGenerator {
+    registry: Registry,
     socket: UdpSocket,
     target: SocketAddr,
     observation_domain_id: u32,
@@ -296,22 +269,14 @@ struct IpfixGenerator {
     dst_port_range: InclusiveRange<u16>,
 }
 
-fn invalid_input(message: String) -> std::io::Error {
-    std::io::Error::new(std::io::ErrorKind::InvalidInput, message)
-}
-
 impl IpfixGenerator {
-    fn new(args: &GenerateArgs) -> std::io::Result<Self> {
+    fn new(args: &GenerateArgs) -> anyhow::Result<Self> {
         let family = AddressFamily::of(&args.src_cidr);
         if AddressFamily::of(&args.dst_cidr) != family {
-            return Err(invalid_input(
-                "--src-cidr and --dst-cidr must use the same IP address family".to_string(),
-            ));
+            anyhow::bail!("--src-cidr and --dst-cidr must use the same IP address family");
         }
         if args.protocols.is_empty() {
-            return Err(invalid_input(
-                "--protocols must contain at least one protocol number".to_string(),
-            ));
+            anyhow::bail!("--protocols must contain at least one protocol number");
         }
 
         // `--host` may be an IP address or a hostname (e.g. a compose service).
@@ -319,10 +284,11 @@ impl IpfixGenerator {
             .to_socket_addrs()?
             .next()
             .ok_or_else(|| {
-                invalid_input(format!(
+                anyhow::anyhow!(
                     "cannot resolve collector address {}:{}",
-                    args.host, args.port
-                ))
+                    args.host,
+                    args.port
+                )
             })?;
         let socket = UdpSocket::bind(if target.is_ipv6() {
             "[::]:0"
@@ -331,6 +297,7 @@ impl IpfixGenerator {
         })?;
 
         Ok(Self {
+            registry: Registry::iana(),
             socket,
             target,
             observation_domain_id: args.observation_domain_id,
@@ -350,88 +317,83 @@ impl IpfixGenerator {
     }
 
     /// Sends one message with `sets`, stamped `export_time`.
-    fn send_sets(&mut self, export_time: DateTime<Utc>, sets: Vec<Set>) -> std::io::Result<usize> {
+    fn send_sets(&mut self, export_time: Timestamp, sets: Vec<Set>) -> anyhow::Result<()> {
         let packet = Packet {
             header: Header {
                 version: VERSION,
                 length: 0,
-                export_time: export_time.timestamp() as u32,
+                export_time: export_time.as_second() as u32,
                 sequence_number: self.sequence_number,
                 observation_domain_id: self.observation_domain_id,
             },
             sets,
         };
         let mut buf = Vec::new();
-        encode_packet(&mut buf, &packet)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        self.socket.send_to(&buf, self.target)
+        encode_packet(&mut buf, &packet, &self.registry)?;
+        self.socket.send_to(&buf, self.target)?;
+        Ok(())
     }
 
-    fn send_templates(&mut self) -> std::io::Result<usize> {
+    fn send_templates(&mut self) -> anyhow::Result<()> {
         let sets = vec![
             Set::Templates(vec![Arc::clone(&self.flow_template)]),
             Set::OptionsTemplates(vec![Arc::clone(&self.options_template)]),
         ];
-        self.send_sets(Utc::now(), sets)
+        self.send_sets(Timestamp::now(), sets)
     }
 
-    fn send_options(&mut self) -> std::io::Result<usize> {
+    fn send_options(&mut self) -> anyhow::Result<()> {
         let sets = vec![Set::OptionsData(DataSet {
             template: Arc::clone(&self.options_template),
             records: vec![create_options_record(self.observation_domain_id, 1)],
         })];
-        let sent = self.send_sets(Utc::now(), sets);
+        self.send_sets(Timestamp::now(), sets)?;
         self.sequence_number = self.sequence_number.wrapping_add(1);
-        sent
+        Ok(())
     }
 
-    fn send_data_packet(&mut self) -> std::io::Result<usize> {
+    fn send_data_packet(&mut self) -> anyhow::Result<()> {
         let mut rng = rand::rng();
-        let now = Utc::now();
+        let now = Timestamp::now();
 
-        let records: Vec<Vec<Value>> = (0..self.flows_per_packet)
-            .map(|_| {
-                let src_ip = random_ip_in_cidr(&self.src_cidr, &mut rng);
-                let dst_ip = random_ip_in_cidr(&self.dst_cidr, &mut rng);
-                let protocol = self.protocols[rng.random_range(0..self.protocols.len())];
-                let tcp_flags = if protocol == IPPROTO_TCP {
-                    self.tcp_flags.choose(&mut rng).copied().unwrap_or(0)
-                } else {
-                    0
-                };
-                let src_port = self.src_port_range.sample(&mut rng);
-                let dst_port = self.dst_port_range.sample(&mut rng);
-                let octets = self.octet_range.sample(&mut rng);
-                let packets = self.packet_range.sample(&mut rng);
-
-                let flow_start =
-                    now - chrono::Duration::milliseconds(rng.random_range(1000..60000));
-                let flow_end = now - chrono::Duration::milliseconds(rng.random_range(0..1000));
-
-                create_flow_record(&Flow {
-                    src_ip,
-                    dst_ip,
-                    protocol,
-                    tcp_flags,
-                    src_port,
-                    dst_port,
-                    octets,
-                    packets,
-                    flow_start,
-                    flow_end,
-                })
-            })
+        let records = (0..self.flows_per_packet)
+            .map(|_| self.random_record(now, &mut rng))
             .collect();
-
         let sets = vec![Set::Data(DataSet {
             template: Arc::clone(&self.flow_template),
             records,
         })];
-        let sent = self.send_sets(now, sets);
+        self.send_sets(now, sets)?;
         self.sequence_number = self
             .sequence_number
-            .wrapping_add(self.flows_per_packet as u32);
-        sent
+            .wrapping_add(u32::from(self.flows_per_packet));
+        Ok(())
+    }
+
+    /// A random flow that ended within the last second before `now`, as a
+    /// record of the flow template.
+    fn random_record(&self, now: Timestamp, rng: &mut impl Rng) -> Vec<Value> {
+        let protocol = *(self.protocols.choose(rng)).expect("there is a protocol");
+        let tcp_flags = if protocol == IPPROTO_TCP {
+            self.tcp_flags.choose(rng).copied().unwrap_or(0)
+        } else {
+            0
+        };
+        let flow_start = now - SignedDuration::from_millis(rng.random_range(1000..60000));
+        let flow_end = now - SignedDuration::from_millis(rng.random_range(0..1000));
+
+        vec![
+            address(random_ip_in_cidr(&self.src_cidr, rng)),
+            address(random_ip_in_cidr(&self.dst_cidr, rng)),
+            Value::Unsigned8(protocol),
+            Value::Unsigned16(tcp_flags),
+            Value::Unsigned16(self.src_port_range.sample(rng)),
+            Value::Unsigned16(self.dst_port_range.sample(rng)),
+            Value::Unsigned64(u64::from(self.octet_range.sample(rng))),
+            Value::Unsigned64(u64::from(self.packet_range.sample(rng))),
+            unix_millis(flow_start),
+            unix_millis(flow_end),
+        ]
     }
 }
 

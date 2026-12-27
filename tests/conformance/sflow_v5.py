@@ -873,6 +873,39 @@ def cases() -> list[Case]:
         )
     )
 
+    out.append(
+        case(
+            "s5_flow_sample_expanded_internal_interface",
+            f"{SPEC}, interface and interface_expanded",
+            "Expanded flow samples to and from the device itself, whose "
+            "interface is 0x3FFFFFFF, as Host sFlow sends them. The "
+            "specification gives the value that meaning in the compact "
+            "form only; it is not an ifIndex here either.",
+            [
+                datagram(
+                    [
+                        flow_sample(
+                            number,
+                            (0, 3),
+                            1000,
+                            number * 1000,
+                            0,
+                            input,
+                            output,
+                            [sampled_header(1, len(header) + 4, 4, header)],
+                            expanded=True,
+                        )
+                        for number, input, output in [
+                            (1, (0, 0x3FFF_FFFF), (0, 3)),
+                            (2, (0, 3), (0, 0x3FFF_FFFF)),
+                        ]
+                    ]
+                )
+            ],
+            tshark={"sflow.flow_sample.sequence_number": ["1", "2"]},
+        )
+    )
+
     if_values = numbered(IF_COUNTERS, 100)
     out.append(
         case(
@@ -1603,7 +1636,42 @@ def cases() -> list[Case]:
         )
     )
 
+    def without_padding(pair: Pair) -> Pair:
+        """A sample or record that ends in 3 octets of padding, with a
+        length that leaves them out."""
+        length = int.from_bytes(pair.wire[4:8], "big")
+        return Pair(pair.wire[:4] + u32(length - 3) + pair.wire[8:], pair.text)
+
     header_45 = sampled_frame(bytes(3))
+    unpadded = without_padding(sampled_header(1, 49, 4, header_45))
+    last, last_text = datagram(
+        [simple_flow(4), without_padding(simple_flow(5, [unpadded]))],
+        sequence_number=3,
+    )
+    out.append(
+        case(
+            "s5_lengths_without_padding",
+            f"{SPEC} (robustness)",
+            "A sampled_header of 45 bytes, padded with 3, whose record's "
+            "length leaves the padding out; the same with the sample's "
+            "length leaving it out too; and that sample at the end of a "
+            "datagram cut before the padding. Nothing but padding is "
+            "missing, so each is read, as is what follows it.",
+            [
+                datagram([simple_flow(1, [unpadded, extended_switch(1, 0, 2, 0)])]),
+                datagram(
+                    [without_padding(simple_flow(2, [unpadded])), simple_flow(3)],
+                    sequence_number=2,
+                ),
+                (
+                    Datagram(last.payload[:-3], src=last.src, dst_port=last.dst_port),
+                    last_text,
+                ),
+            ],
+            clean=False,
+        )
+    )
+
     padded = sampled_header(1, 64, 4, header_45)
     padded = Pair(padded.wire[:-3] + b"\xff\xff\xff", padded.text)
     bad_router = unknown(0, 1002, u32(3) + u32(0) + u32(24) + u32(24))
@@ -1628,6 +1696,138 @@ def cases() -> list[Case]:
                     good_text,
                 )
             ],
+            clean=False,
+        )
+    )
+
+    def ipv4_header(protocol: int, src: str, dst: str) -> bytes:
+        header = bytes([0x45, 0, 0, 200, 0, 1, 0, 0, 64, protocol, 0, 0])
+        return header + ip(src) + ip(dst)
+
+    ethernet = mac("02:00:00:00:00:02") + mac("02:00:00:00:00:01") + b"\x08\x00"
+    inner = ipv4_header(6, "10.0.0.1", "10.0.0.2") + bytes([0x9C, 0x40, 0x01, 0xBB])
+    ip_in_ip = ethernet + ipv4_header(4, "192.0.2.1", "198.51.100.1") + inner
+    vxlan = ethernet + ipv4_header(17, "192.0.2.1", "198.51.100.1")
+    vxlan += bytes([0xC0, 0, 0x12, 0xB5, 0, 180, 0, 0])  # Port 4789.
+    vxlan += bytes([8, 0, 0, 0, 0, 0, 100, 0]) + ethernet + inner
+    outer = 14 + 20
+    # Whole; in the inner destination address; nothing of the inner packet.
+    cuts = [
+        ip_in_ip,
+        ip_in_ip[: outer + 18],
+        ip_in_ip[:outer],
+        vxlan,
+        vxlan[: outer + 16 + 14 + 18],
+        vxlan[: outer + 8],
+    ]
+    out.append(
+        case(
+            "s5_sampled_header_cut_inside_a_tunnel",
+            f"{SPEC}, sampled_header (format 1)",
+            "Sampled headers of an IP-in-IP packet and of a VXLAN one, "
+            "each whole to the inner ports, cut inside the inner IP "
+            "header's destination address, and cut before the inner "
+            "packet. The common flow is of the innermost packet whose "
+            "addresses are there: the inner one, then twice the outer one, "
+            "with its own protocol and, for VXLAN, its UDP ports.",
+            [
+                datagram(
+                    [
+                        simple_flow(n, [sampled_header(1, 218, 4, header)])
+                        for n, header in enumerate(cuts, 1)
+                    ]
+                )
+            ],
+            clean=False,
+        )
+    )
+
+    v4_packet = sampled_frame(b"mpls")[14:]
+    v6_packet = sampled_frame(b"mpls", src="2001:db8::50")[14:]
+    top, bottom = label_entry(100, 0, False, 64), label_entry(200, 0, True, 64)
+    ethernet_v4 = ethernet + v4_packet
+    stacks = [
+        u32(bottom) + v4_packet,
+        u32(top) + u32(bottom) + v6_packet,
+        # A pseudowire, with a control word (RFC 4385).
+        u32(top) + u32(bottom) + u32(0) + ethernet_v4,
+        u32(top),
+    ]
+    out.append(
+        case(
+            "s5_sampled_header_mpls",
+            f"{SPEC}, header_protocol MPLS (13); RFC 3032 section 2.1",
+            "Sampled headers that start at an MPLS label stack: one label "
+            "and an IPv4 packet; two and an IPv6 packet; two and a "
+            "pseudowire's Ethernet frame after its control word; and a "
+            "stack cut before its bottom, whose packet is unknown. Then "
+            "the first in an Ethernet frame. The common flow is of the "
+            "packet the labels carry, and has MAC addresses only for the "
+            "Ethernet frame that was itself sampled.",
+            [
+                datagram(
+                    [
+                        *(
+                            simple_flow(n, [sampled_header(13, 100, 0, stack)])
+                            for n, stack in enumerate(stacks, 1)
+                        ),
+                        simple_flow(
+                            5,
+                            [
+                                sampled_header(
+                                    1, 118, 4, ethernet[:12] + b"\x88\x47" + stacks[0]
+                                )
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={
+                "sflow_245.header_protocol": ["13", "13", "13", "13", "1"],
+                "mpls.label": ["200", "100", "200", "100", "200", "100", "200"],
+            },
+            clean=False,
+        )
+    )
+
+    # A UDP datagram in two fragments: the first has the UDP header, the
+    # second starts in the middle of the payload.
+    ports = bytes([0x9C, 0x40, 0xC3, 0x50]) + bytes([0x0B, 0xB8, 0, 0])
+    v4_fragment = bytes([0x45, 0, 0x05, 0xDC, 0, 7])
+    v4_addresses = bytes([64, 17, 0, 0]) + ip("192.0.2.50") + ip("198.51.100.60")
+    v6_header = bytes([0x60, 0, 0, 0, 0x05, 0xB0, 44, 64])
+    v6_header += ip("2001:db8::50") + ip("2001:db8::60")
+    ethernet_v6 = ethernet[:12] + b"\x86\xdd"
+    fragments = [
+        ethernet + v4_fragment + bytes([0x20, 0]) + v4_addresses + ports,
+        ethernet + v4_fragment + bytes([0, 185]) + v4_addresses + b"payload.",
+        # Next header UDP, offset in 8-octet units and the M flag, identification.
+        ethernet_v6 + v6_header + bytes([17, 0, 0, 1, 0, 0, 0, 7]) + ports,
+        ethernet_v6 + v6_header + bytes([17, 0, 0x05, 0xA8, 0, 0, 0, 7]) + b"payload.",
+    ]
+    out.append(
+        case(
+            "s5_sampled_header_fragments",
+            f"{SPEC}, sampled_header (format 1); RFC 791 section 3.1; "
+            "RFC 8200 section 4.5",
+            "Sampled headers of the first and of a later fragment of a UDP "
+            "datagram, over IPv4 and over IPv6. Every fragment names UDP, "
+            "in the IPv4 header or in the IPv6 fragment header, so the "
+            "common flow of each has that protocol. Only the first has "
+            "the UDP header and so the ports: what follows the headers of "
+            "a later one is the middle of the payload.",
+            [
+                datagram(
+                    [
+                        simple_flow(n, [sampled_header(1, 1518, 4, header)])
+                        for n, header in enumerate(fragments, 1)
+                    ]
+                )
+            ],
+            tshark={
+                "ipv6.fraghdr.nxt": ["17", "17"],
+                "ipv6.fraghdr.offset": ["0", "181"],
+            },
             clean=False,
         )
     )

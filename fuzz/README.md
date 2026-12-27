@@ -42,5 +42,6 @@ cargo +nightly fuzz run netflow fuzz/artifacts/netflow/crash-<hash>
 ```
 
 The fuzz build has overflow checks on, so it also finds arithmetic that would wrap silently in a
-release build. When a failure is fixed, add a unit test for it next to the fix; the corpus and
-the artifacts are not committed.
+release build. When a failure is fixed, add a test for it: a unit test next to the fix, or for a
+capture file a case under `tests/edge_cases`, which also seeds the corpus. The corpus and the
+artifacts are not committed.
