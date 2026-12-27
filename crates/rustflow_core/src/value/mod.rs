@@ -10,7 +10,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use jiff::Timestamp;
 
 pub use self::display::TextError;
-pub use self::encoder::{EncodeError, check_value, encode_value, natural_length};
+pub use self::encoder::{EncodeError, encode_value, natural_length};
 pub use self::list::{BasicList, ListRecords, SubTemplateList, SubTemplateMultiList};
 pub use self::parser::DecodeError;
 #[cfg(feature = "serde")]

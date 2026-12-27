@@ -68,18 +68,9 @@ impl DataType {
     }
 }
 
-pub fn encode_value(
-    out: &mut impl BufMut,
-    value: &Value,
-    length: u16,
-) -> Result<usize, EncodeError> {
-    let octets = octets(value, length)?;
-    out.put_slice(octets.as_slice());
-    Ok(octets.as_slice().len())
-}
-
-pub fn check_value(value: &Value, length: u16) -> Result<(), EncodeError> {
-    octets(value, length).map(drop)
+pub fn encode_value(out: &mut impl BufMut, value: &Value, length: u16) -> Result<(), EncodeError> {
+    out.put_slice(octets(value, length)?.as_slice());
+    Ok(())
 }
 
 /// The octets a value is written as: copied when short, borrowed when they
@@ -243,8 +234,7 @@ mod tests {
 
     fn encoded(value: &Value, length: u16) -> std::result::Result<Vec<u8>, EncodeError> {
         let mut out = Vec::new();
-        let written = encode_value(&mut out, value, length)?;
-        assert_eq!(written, out.len());
+        encode_value(&mut out, value, length)?;
         Ok(out)
     }
 
@@ -295,17 +285,10 @@ mod tests {
     }
 
     #[test]
-    fn errors_write_nothing_and_check_value_agrees() {
+    fn errors_write_nothing() {
         let mut out = vec![0xff];
         assert!(encode_value(&mut out, &Value::Unsigned16(1), 4).is_err());
         assert_eq!(out, [0xff]);
-
-        assert_eq!(check_value(&Value::Unsigned64(1500), 4), Ok(()));
-        assert_eq!(
-            check_value(&Value::Unsigned64(1 << 40), 4),
-            Err(EncodeError::InvalidLength { length: 4 })
-        );
-        assert_eq!(check_value(&Value::Null, 0), Err(EncodeError::Unsupported));
     }
 
     #[test]

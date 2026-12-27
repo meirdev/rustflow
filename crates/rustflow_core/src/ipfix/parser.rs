@@ -340,16 +340,6 @@ fn check_sets(mut body: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn min_record_length(template: &TemplateRef) -> usize {
-    template
-        .fields()
-        .map(|field| match field.field_length {
-            VARIABLE_LENGTH => 1,
-            length => usize::from(length),
-        })
-        .sum()
-}
-
 fn parse_records<'i, T>(
     body: &mut &'i [u8],
     mut record: impl winnow::Parser<&'i [u8], T, ContextError>,

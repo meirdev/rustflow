@@ -66,6 +66,16 @@ pub fn withdraws_all_options(template: &OptionsTemplate) -> bool {
     is_options_withdrawal(template) && template.template_id == OPTIONS_TEMPLATE_SET_ID
 }
 
+fn min_record_length(template: &TemplateRef) -> usize {
+    template
+        .fields()
+        .map(|field| match field.field_length {
+            VARIABLE_LENGTH => 1,
+            length => usize::from(length),
+        })
+        .sum()
+}
+
 fn resolve(template: TemplateRef, registry: &Registry) -> ResolvedTemplate {
     let data_types = template
         .fields()

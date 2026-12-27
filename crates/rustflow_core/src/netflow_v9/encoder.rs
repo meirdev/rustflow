@@ -104,6 +104,8 @@ type Result<T = ()> = std::result::Result<T, EncodeError>;
 /// Values are checked against the types `registry` gives their elements;
 /// those of elements it does not have are not.
 pub fn encode_packet(out: &mut impl BufMut, packet: &Packet, registry: &Registry) -> Result<usize> {
+    // Written aside: lengths are filled in once what they count is written,
+    // and an error leaves nothing in `out`.
     let mut buffer = Vec::new();
     encode_message(&mut buffer, packet, registry)?;
     let needed = buffer.len();
@@ -137,53 +139,76 @@ fn encode_message(out: &mut Vec<u8>, packet: &Packet, registry: &Registry) -> Re
 }
 
 fn encode_flow_set(out: &mut Vec<u8>, flow_set: &FlowSet, registry: &Registry) -> Result {
-    let start = out.len();
-    let flow_set_id = match flow_set {
-        FlowSet::Templates(_) => TEMPLATE_FLOW_SET_ID,
-        FlowSet::OptionsTemplates(_) => OPTIONS_TEMPLATE_FLOW_SET_ID,
-        FlowSet::Data(data) => check_template_id(data.template.template_id)?,
-        FlowSet::OptionsData(data) => check_template_id(data.template.template_id)?,
-        FlowSet::Undecoded {
-            set_id: flow_set_id,
-            ..
+    match flow_set {
+        FlowSet::Templates(templates) => frame_flow_set(
+            out,
+            TEMPLATE_FLOW_SET_ID,
+            TEMPLATE_RECORD_HEADER_LENGTH,
+            |out| {
+                templates
+                    .iter()
+                    .try_for_each(|template| encode_template(out, template))
+            },
+        ),
+        FlowSet::OptionsTemplates(templates) => frame_flow_set(
+            out,
+            OPTIONS_TEMPLATE_FLOW_SET_ID,
+            OPTIONS_TEMPLATE_RECORD_HEADER_LENGTH,
+            |out| {
+                templates
+                    .iter()
+                    .try_for_each(|template| encode_options_template(out, template))
+            },
+        ),
+        FlowSet::Data(DataSet { template, records }) => {
+            let template = TemplateRef::Data(Arc::clone(template));
+            encode_data_flow_set(out, template, records, registry)
         }
-        | FlowSet::Unknown(flow_set_id) => *flow_set_id,
-    };
-    out.put_u16(flow_set_id);
-    out.put_u16(0);
-
-    let min_record = match flow_set {
-        FlowSet::Templates(templates) => {
-            for template in templates {
-                encode_template(out, template)?;
-            }
-            TEMPLATE_RECORD_HEADER_LENGTH
-        }
-        FlowSet::OptionsTemplates(templates) => {
-            for template in templates {
-                encode_options_template(out, template)?;
-            }
-            OPTIONS_TEMPLATE_RECORD_HEADER_LENGTH
-        }
-        FlowSet::Data(data) => {
-            let template = TemplateRef::Data(Arc::clone(&data.template));
-            encode_records(out, template, &data.records, registry)?
-        }
-        FlowSet::OptionsData(data) => {
-            let template = TemplateRef::Options(Arc::clone(&data.template));
-            encode_records(out, template, &data.records, registry)?
+        FlowSet::OptionsData(DataSet { template, records }) => {
+            let template = TemplateRef::Options(Arc::clone(template));
+            encode_data_flow_set(out, template, records, registry)
         }
         // As sent: any padding is already in the body.
-        FlowSet::Undecoded { body, .. } => {
+        FlowSet::Undecoded { set_id, body } => frame_flow_set(out, *set_id, 0, |out| {
             out.put_slice(body);
-            0
-        }
-        FlowSet::Unknown(_) => 0,
-    };
+            Ok(())
+        }),
+        FlowSet::Unknown(flow_set_id) => frame_flow_set(out, *flow_set_id, 0, |_| Ok(())),
+    }
+}
 
-    let body = out.len() - start - usize::from(FLOW_SET_HEADER_LENGTH);
-    let padding = (4 - body % 4) % 4;
-    if padding < min_record {
+fn encode_data_flow_set(
+    out: &mut Vec<u8>,
+    template: TemplateRef,
+    records: &[Vec<Value>],
+    registry: &Registry,
+) -> Result {
+    let template_id = check_template_id(template.template_id())?;
+    let record_length = field_lengths(&template).map(usize::from).sum();
+    let template = resolve(template, registry);
+    frame_flow_set(out, template_id, record_length, |out| {
+        records
+            .iter()
+            .try_for_each(|record| encode_record(out, &template, record))
+    })
+}
+
+/// Writes a FlowSet around what `body` writes, padded to four octets unless
+/// the padding would be long enough to be read as a record, of at least
+/// `min_record_length` octets.
+fn frame_flow_set(
+    out: &mut Vec<u8>,
+    flow_set_id: u16,
+    min_record_length: usize,
+    body: impl FnOnce(&mut Vec<u8>) -> Result,
+) -> Result {
+    let start = out.len();
+    out.put_u16(flow_set_id);
+    out.put_u16(0);
+    body(out)?;
+    let length = out.len() - start;
+    let padding = length.next_multiple_of(4) - length;
+    if padding < min_record_length {
         out.put_bytes(0, padding);
     }
     let length = out.len() - start;
@@ -257,20 +282,6 @@ fn encode_field_specifier(out: &mut Vec<u8>, template_id: u16, field: &FieldSpec
     out.put_u16(information_element_id);
     out.put_u16(field_length);
     Ok(())
-}
-
-/// Returns the length of a record.
-fn encode_records(
-    out: &mut Vec<u8>,
-    template: TemplateRef,
-    records: &[Vec<Value>],
-    registry: &Registry,
-) -> Result<usize> {
-    let template = resolve(template, registry);
-    records
-        .iter()
-        .try_for_each(|record| encode_record(out, &template, record))?;
-    Ok(field_lengths(&template.template).map(usize::from).sum())
 }
 
 fn encode_record(

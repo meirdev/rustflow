@@ -175,355 +175,327 @@ impl Field {
 /// Values are checked against the types `registry` gives their elements;
 /// those of elements it does not have are not.
 pub fn encode_packet(out: &mut impl BufMut, packet: &Packet, registry: &Registry) -> Result<usize> {
-    let mut buffer = Vec::new();
-    encode_message(&mut buffer, packet, registry)?;
-    let needed = buffer.len();
+    // Written aside: lengths are filled in once what they count is written,
+    // and an error leaves nothing in `out`.
+    let mut encoder = Encoder {
+        out: Vec::new(),
+        registry,
+    };
+    encoder.encode_message(packet)?;
+    let needed = encoder.out.len();
     let remaining = out.remaining_mut();
     if remaining < needed {
         return Err(EncodeError::BufferTooSmall { needed, remaining });
     }
-    out.put_slice(&buffer);
+    out.put_slice(&encoder.out);
     Ok(needed)
 }
 
-fn encode_message(out: &mut Vec<u8>, packet: &Packet, registry: &Registry) -> Result {
-    let Packet { header, sets } = packet;
-    let Header {
-        version,
-        length: _,
-        export_time,
-        sequence_number,
-        observation_domain_id,
-    } = *header;
-    out.put_u16(version);
-    out.put_u16(0);
-    out.put_u32(export_time);
-    out.put_u32(sequence_number);
-    out.put_u32(observation_domain_id);
-    for set in sets {
-        encode_set(out, set, registry)?;
-    }
-
-    let length = out.len();
-    let field = u16::try_from(length).map_err(|_| EncodeError::MessageTooLong { length })?;
-    out[2..4].copy_from_slice(&field.to_be_bytes());
-    Ok(())
+struct Encoder<'a> {
+    out: Vec<u8>,
+    registry: &'a Registry,
 }
 
-fn encode_set(out: &mut Vec<u8>, set: &Set, registry: &Registry) -> Result {
-    let start = out.len();
-    let (set_id, template) = match set {
-        Set::Templates(_) => (TEMPLATE_SET_ID, None),
-        Set::OptionsTemplates(_) => (OPTIONS_TEMPLATE_SET_ID, None),
-        Set::Data(data) => {
-            let template = TemplateRef::Data(Arc::clone(&data.template));
-            (template.template_id(), Some(template))
+impl Encoder<'_> {
+    fn encode_message(&mut self, packet: &Packet) -> Result {
+        let Packet { header, sets } = packet;
+        let Header {
+            version,
+            length: _,
+            export_time,
+            sequence_number,
+            observation_domain_id,
+        } = *header;
+        self.out.put_u16(version);
+        self.out.put_u16(0);
+        self.out.put_u32(export_time);
+        self.out.put_u32(sequence_number);
+        self.out.put_u32(observation_domain_id);
+        for set in sets {
+            self.encode_set(set)?;
         }
-        Set::OptionsData(data) => {
-            let template = TemplateRef::Options(Arc::clone(&data.template));
-            (template.template_id(), Some(template))
-        }
-        Set::Undecoded { set_id, .. } | Set::Unknown(set_id) => (*set_id, None),
-    };
-    if template.is_some() && set_id < MIN_TEMPLATE_ID {
-        return Err(EncodeError::InvalidTemplateId(set_id));
+        self.fill_length(0)
+            .map_err(|length| EncodeError::MessageTooLong { length })
     }
-    out.put_u16(set_id);
-    out.put_u16(0);
 
-    let min_record = match set {
-        Set::Templates(templates) => {
-            for template in templates {
-                encode_template(out, template)?;
-            }
-            MIN_TEMPLATE_RECORD_LENGTH
-        }
-        Set::OptionsTemplates(templates) => {
-            for template in templates {
-                encode_options_template(out, template)?;
-            }
-            MIN_TEMPLATE_RECORD_LENGTH
-        }
-        Set::Data(DataSet { records, .. }) | Set::OptionsData(DataSet { records, .. }) => {
-            let template = template.expect("a data set has a template");
-            let min_length = min_record_length(&template);
-            encode_records(out, template, records, registry)?;
-            min_length
-        }
-        // As sent: any padding is already in the body.
-        Set::Undecoded { body, .. } => {
-            out.put_slice(body);
-            0
-        }
-        Set::Unknown(_) => 0,
-    };
-
-    let body = out.len() - start - usize::from(SET_HEADER_LENGTH);
-    let padding = (4 - body % 4) % 4;
-    if padding < min_record {
-        out.put_bytes(0, padding);
+    /// Fills in the length of the message, set or list group that starts at
+    /// `start`: each has it in its third and fourth octets. Fails with a
+    /// length that does not fit.
+    fn fill_length(&mut self, start: usize) -> std::result::Result<(), usize> {
+        let length = self.out.len() - start;
+        let field = u16::try_from(length).map_err(|_| length)?;
+        self.out[start + 2..start + 4].copy_from_slice(&field.to_be_bytes());
+        Ok(())
     }
-    let length = out.len() - start;
-    let field = u16::try_from(length).map_err(|_| EncodeError::SetTooLong { set_id, length })?;
-    out[start + 2..start + 4].copy_from_slice(&field.to_be_bytes());
-    Ok(())
-}
 
-fn min_record_length(template: &TemplateRef) -> usize {
-    template
-        .fields()
-        .map(|field| match field.field_length {
-            VARIABLE_LENGTH => 1,
-            length => usize::from(length),
+    fn encode_set(&mut self, set: &Set) -> Result {
+        match set {
+            Set::Templates(templates) => {
+                self.frame_set(TEMPLATE_SET_ID, MIN_TEMPLATE_RECORD_LENGTH, |encoder| {
+                    templates
+                        .iter()
+                        .try_for_each(|template| encoder.encode_template(template))
+                })
+            }
+            Set::OptionsTemplates(templates) => self.frame_set(
+                OPTIONS_TEMPLATE_SET_ID,
+                MIN_TEMPLATE_RECORD_LENGTH,
+                |encoder| {
+                    templates
+                        .iter()
+                        .try_for_each(|template| encoder.encode_options_template(template))
+                },
+            ),
+            Set::Data(DataSet { template, records }) => {
+                self.encode_data_set(&TemplateRef::Data(Arc::clone(template)), records)
+            }
+            Set::OptionsData(DataSet { template, records }) => {
+                self.encode_data_set(&TemplateRef::Options(Arc::clone(template)), records)
+            }
+            // As sent: any padding is already in the body.
+            Set::Undecoded { set_id, body } => self.frame_set(*set_id, 0, |encoder| {
+                encoder.out.put_slice(body);
+                Ok(())
+            }),
+            Set::Unknown(set_id) => self.frame_set(*set_id, 0, |_| Ok(())),
+        }
+    }
+
+    fn encode_data_set(&mut self, template: &TemplateRef, records: &[Vec<Value>]) -> Result {
+        let template_id = template.template_id();
+        if template_id < MIN_TEMPLATE_ID {
+            return Err(EncodeError::InvalidTemplateId(template_id));
+        }
+        self.frame_set(template_id, min_record_length(template), |encoder| {
+            encoder.encode_records(template, records)
         })
-        .sum()
-}
+    }
 
-fn encode_template(out: &mut Vec<u8>, template: &Template) -> Result {
-    let Template {
-        template_id,
-        fields,
-    } = template;
-    let field_count = u16::try_from(fields.len()).map_err(|_| EncodeError::TooManyFields {
-        template_id: *template_id,
-    })?;
-    if !is_valid_template_header(*template_id, field_count, TEMPLATE_SET_ID) {
-        return Err(EncodeError::InvalidTemplateId(*template_id));
+    /// Writes a set around what `body` writes, padded to four octets unless
+    /// the padding would be long enough to be read as a record, of at least
+    /// `min_record_length` octets (RFC 7011 §3.3.1).
+    fn frame_set(
+        &mut self,
+        set_id: u16,
+        min_record_length: usize,
+        body: impl FnOnce(&mut Self) -> Result,
+    ) -> Result {
+        let start = self.out.len();
+        self.out.put_u16(set_id);
+        self.out.put_u16(0);
+        body(self)?;
+        let length = self.out.len() - start;
+        let padding = length.next_multiple_of(4) - length;
+        if padding < min_record_length {
+            self.out.put_bytes(0, padding);
+        }
+        self.fill_length(start)
+            .map_err(|length| EncodeError::SetTooLong { set_id, length })
     }
-    out.put_u16(*template_id);
-    out.put_u16(field_count);
-    fields
-        .iter()
-        .try_for_each(|field| encode_field_specifier(out, *template_id, field))
-}
 
-fn encode_options_template(out: &mut Vec<u8>, template: &OptionsTemplate) -> Result {
-    let OptionsTemplate {
-        template_id,
-        scope_fields,
-        option_fields,
-    } = template;
-    let too_many = || EncodeError::TooManyFields {
-        template_id: *template_id,
-    };
-    let field_count =
-        u16::try_from(scope_fields.len() + option_fields.len()).map_err(|_| too_many())?;
-    if !is_valid_template_header(*template_id, field_count, OPTIONS_TEMPLATE_SET_ID) {
-        return Err(EncodeError::InvalidTemplateId(*template_id));
-    }
-    if field_count != 0 && scope_fields.is_empty() {
-        return Err(EncodeError::NoScopeFields {
-            template_id: *template_id,
-        });
-    }
-    out.put_u16(*template_id);
-    out.put_u16(field_count);
-    if field_count != 0 {
-        out.put_u16(scope_fields.len() as u16);
-    }
-    scope_fields
-        .iter()
-        .chain(option_fields)
-        .try_for_each(|field| encode_field_specifier(out, *template_id, field))
-}
-
-fn encode_field_specifier(out: &mut Vec<u8>, template_id: u16, field: &FieldSpecifier) -> Result {
-    let FieldSpecifier {
-        information_element_id,
-        field_length,
-        enterprise_number,
-    } = *field;
-    if information_element_id & ENTERPRISE_BIT != 0 {
-        return Err(EncodeError::InvalidElementId {
+    fn encode_template(&mut self, template: &Template) -> Result {
+        let Template {
             template_id,
-            element_id: information_element_id,
-        });
-    }
-    match enterprise_number {
-        Some(enterprise_number) => {
-            out.put_u16(information_element_id | ENTERPRISE_BIT);
-            out.put_u16(field_length);
-            out.put_u32(enterprise_number);
+            fields,
+        } = template;
+        let template_id = *template_id;
+        let field_count =
+            u16::try_from(fields.len()).map_err(|_| EncodeError::TooManyFields { template_id })?;
+        if !is_valid_template_header(template_id, field_count, TEMPLATE_SET_ID) {
+            return Err(EncodeError::InvalidTemplateId(template_id));
         }
-        None => {
-            out.put_u16(information_element_id);
-            out.put_u16(field_length);
-        }
+        self.out.put_u16(template_id);
+        self.out.put_u16(field_count);
+        fields
+            .iter()
+            .try_for_each(|field| self.encode_field_specifier(template_id, field))
     }
-    Ok(())
-}
 
-fn encode_records(
-    out: &mut Vec<u8>,
-    template: TemplateRef,
-    records: &[Vec<Value>],
-    registry: &Registry,
-) -> Result {
-    let template = resolve(template, registry);
-    records
-        .iter()
-        .try_for_each(|record| encode_record(out, &template, record, registry))
-}
-
-fn encode_record(
-    out: &mut Vec<u8>,
-    template: &ResolvedTemplate,
-    values: &[Value],
-    registry: &Registry,
-) -> Result {
-    let ResolvedTemplate {
-        template,
-        data_types,
-    } = template;
-    let template_id = template.template_id();
-    if values.len() != data_types.len() {
-        return Err(EncodeError::RecordLength {
+    fn encode_options_template(&mut self, template: &OptionsTemplate) -> Result {
+        let OptionsTemplate {
             template_id,
-            fields: data_types.len(),
-            values: values.len(),
-        });
-    }
-    let fields = template.fields().zip(data_types).zip(values);
-    for (index, ((field, data_type), value)) in fields.enumerate() {
-        let at = Field { template_id, index };
-        at.check_type(*data_type, value)?;
-        encode_field(out, at, value, field.field_length, registry)?;
-    }
-    Ok(())
-}
-
-fn encode_field(
-    out: &mut Vec<u8>,
-    at: Field,
-    value: &Value,
-    length: u16,
-    registry: &Registry,
-) -> Result {
-    if length != VARIABLE_LENGTH {
-        let start = out.len();
-        encode_content(out, at, value, Some(length), registry)?;
-        // Only a list can come out another length than asked.
-        if out.len() - start != usize::from(length) {
-            return Err(at.value_error(value::EncodeError::InvalidLength { length }));
+            scope_fields,
+            option_fields,
+        } = template;
+        let template_id = *template_id;
+        let field_count = u16::try_from(scope_fields.len() + option_fields.len())
+            .map_err(|_| EncodeError::TooManyFields { template_id })?;
+        if !is_valid_template_header(template_id, field_count, OPTIONS_TEMPLATE_SET_ID) {
+            return Err(EncodeError::InvalidTemplateId(template_id));
         }
-        return Ok(());
+        self.out.put_u16(template_id);
+        self.out.put_u16(field_count);
+        // A withdrawal has no scope field count (RFC 7011 §8.1).
+        if field_count == 0 {
+            return Ok(());
+        }
+        if scope_fields.is_empty() {
+            return Err(EncodeError::NoScopeFields { template_id });
+        }
+        self.out.put_u16(scope_fields.len() as u16);
+        scope_fields
+            .iter()
+            .chain(option_fields)
+            .try_for_each(|field| self.encode_field_specifier(template_id, field))
     }
 
-    // A one-octet prefix, widened to 255 and a two-octet length once the
-    // content turns out to be longer.
-    let prefix_at = out.len();
-    out.put_u8(0);
-    encode_content(out, at, value, None, registry)?;
-    let content = out.len() - prefix_at - 1;
-    if content < usize::from(LONG_LENGTH) {
-        out[prefix_at] = content as u8;
-    } else {
-        let long = u16::try_from(content).map_err(|_| at.too_long(content))?;
-        out[prefix_at] = LONG_LENGTH;
-        out.splice(prefix_at + 1..prefix_at + 1, long.to_be_bytes());
+    fn encode_field_specifier(&mut self, template_id: u16, field: &FieldSpecifier) -> Result {
+        let FieldSpecifier {
+            information_element_id,
+            field_length,
+            enterprise_number,
+        } = *field;
+        if information_element_id & ENTERPRISE_BIT != 0 {
+            return Err(EncodeError::InvalidElementId {
+                template_id,
+                element_id: information_element_id,
+            });
+        }
+        match enterprise_number {
+            Some(enterprise_number) => {
+                self.out.put_u16(information_element_id | ENTERPRISE_BIT);
+                self.out.put_u16(field_length);
+                self.out.put_u32(enterprise_number);
+            }
+            None => {
+                self.out.put_u16(information_element_id);
+                self.out.put_u16(field_length);
+            }
+        }
+        Ok(())
     }
-    Ok(())
-}
 
-fn encode_content(
-    out: &mut Vec<u8>,
-    at: Field,
-    value: &Value,
-    length: Option<u16>,
-    registry: &Registry,
-) -> Result {
-    match value {
-        Value::BasicList(list) => encode_basic_list(out, at, list, registry),
-        Value::SubTemplateList(list) => {
-            let SubTemplateList { semantic, records } = list.as_ref();
-            out.put_u8((*semantic).into());
-            encode_list_records(out, records, registry)
-        }
-        Value::SubTemplateMultiList(list) => {
-            let SubTemplateMultiList { semantic, groups } = list.as_ref();
-            out.put_u8((*semantic).into());
-            groups
-                .iter()
-                .try_for_each(|group| encode_list_group(out, at, group, registry))
-        }
-        _ => {
-            let length = match length {
-                Some(length) => length,
-                None => {
-                    let natural = natural_length(value)
-                        .ok_or(at.value_error(value::EncodeError::Unsupported))?;
-                    u16::try_from(natural).map_err(|_| at.too_long(natural))?
-                }
-            };
-            encode_value(out, value, length)
-                .map(drop)
-                .map_err(|error| at.value_error(error))
-        }
+    fn encode_records(&mut self, template: &TemplateRef, records: &[Vec<Value>]) -> Result {
+        let template = resolve(template.clone(), self.registry);
+        records
+            .iter()
+            .try_for_each(|record| self.encode_record(&template, record))
     }
-}
 
-fn encode_basic_list(
-    out: &mut Vec<u8>,
-    at: Field,
-    list: &BasicList,
-    registry: &Registry,
-) -> Result {
-    let BasicList {
-        semantic,
-        field,
-        values,
-    } = list;
-    out.put_u8((*semantic).into());
-    encode_field_specifier(out, at.template_id, field)?;
-    let data_type = registry.data_type(field.element_id());
-    for value in values {
+    fn encode_record(&mut self, template: &ResolvedTemplate, values: &[Value]) -> Result {
+        let ResolvedTemplate {
+            template,
+            data_types,
+        } = template;
+        let template_id = template.template_id();
+        if values.len() != data_types.len() {
+            return Err(EncodeError::RecordLength {
+                template_id,
+                fields: data_types.len(),
+                values: values.len(),
+            });
+        }
+        let fields = template.fields().zip(data_types).zip(values);
+        for (index, ((field, data_type), value)) in fields.enumerate() {
+            let at = Field { template_id, index };
+            self.encode_field(at, field.field_length, *data_type, value)?;
+        }
+        Ok(())
+    }
+
+    fn encode_field(
+        &mut self,
+        at: Field,
+        length: u16,
+        data_type: Option<DataType>,
+        value: &Value,
+    ) -> Result {
         at.check_type(data_type, value)?;
-        encode_field(out, at, value, field.field_length, registry)?;
+        if length != VARIABLE_LENGTH {
+            let start = self.out.len();
+            self.encode_content(at, value, Some(length))?;
+            // Only a list can come out another length than asked.
+            if self.out.len() - start != usize::from(length) {
+                return Err(at.value_error(value::EncodeError::InvalidLength { length }));
+            }
+            return Ok(());
+        }
+
+        // A one-octet prefix, widened to 255 and a two-octet length once the
+        // content turns out to be longer.
+        let prefix_at = self.out.len();
+        self.out.put_u8(0);
+        self.encode_content(at, value, None)?;
+        let content = self.out.len() - prefix_at - 1;
+        if content < usize::from(LONG_LENGTH) {
+            self.out[prefix_at] = content as u8;
+        } else {
+            let long = u16::try_from(content).map_err(|_| at.too_long(content))?;
+            self.out[prefix_at] = LONG_LENGTH;
+            self.out
+                .splice(prefix_at + 1..prefix_at + 1, long.to_be_bytes());
+        }
+        Ok(())
     }
-    Ok(())
-}
 
-fn encode_list_records(out: &mut Vec<u8>, records: &ListRecords, registry: &Registry) -> Result {
-    out.put_u16(list_template_id(records));
-    encode_list_records_body(out, records, registry)
-}
+    fn encode_content(&mut self, at: Field, value: &Value, length: Option<u16>) -> Result {
+        match value {
+            Value::BasicList(list) => self.encode_basic_list(at, list),
+            Value::SubTemplateList(list) => {
+                let SubTemplateList { semantic, records } = list.as_ref();
+                self.out.put_u8((*semantic).into());
+                self.out.put_u16(list_template_id(records));
+                self.encode_list_records(records)
+            }
+            Value::SubTemplateMultiList(list) => {
+                let SubTemplateMultiList { semantic, groups } = list.as_ref();
+                self.out.put_u8((*semantic).into());
+                groups
+                    .iter()
+                    .try_for_each(|group| self.encode_list_group(at, group))
+            }
+            _ => {
+                let length = match length {
+                    Some(length) => length,
+                    None => {
+                        let natural = natural_length(value)
+                            .ok_or(at.value_error(value::EncodeError::Unsupported))?;
+                        u16::try_from(natural).map_err(|_| at.too_long(natural))?
+                    }
+                };
+                encode_value(&mut self.out, value, length).map_err(|error| at.value_error(error))
+            }
+        }
+    }
 
-fn encode_list_group(
-    out: &mut Vec<u8>,
-    at: Field,
-    group: &ListRecords,
-    registry: &Registry,
-) -> Result {
-    let start = out.len();
-    out.put_u16(list_template_id(group));
-    out.put_u16(0);
-    encode_list_records_body(out, group, registry)?;
-    let length = out.len() - start;
-    let field = u16::try_from(length).map_err(|_| at.too_long(length))?;
-    out[start + 2..start + 4].copy_from_slice(&field.to_be_bytes());
-    Ok(())
+    fn encode_basic_list(&mut self, at: Field, list: &BasicList) -> Result {
+        let BasicList {
+            semantic,
+            field,
+            values,
+        } = list;
+        self.out.put_u8((*semantic).into());
+        self.encode_field_specifier(at.template_id, field)?;
+        let data_type = self.registry.data_type(field.element_id());
+        values
+            .iter()
+            .try_for_each(|value| self.encode_field(at, field.field_length, data_type, value))
+    }
+
+    fn encode_list_group(&mut self, at: Field, group: &ListRecords) -> Result {
+        let start = self.out.len();
+        self.out.put_u16(list_template_id(group));
+        self.out.put_u16(0);
+        self.encode_list_records(group)?;
+        self.fill_length(start)
+            .map_err(|length| at.too_long(length))
+    }
+
+    fn encode_list_records(&mut self, records: &ListRecords) -> Result {
+        match records {
+            ListRecords::Decoded { template, records } => self.encode_records(template, records),
+            ListRecords::Undecoded { data, .. } => {
+                self.out.put_slice(data);
+                Ok(())
+            }
+        }
+    }
 }
 
 fn list_template_id(records: &ListRecords) -> u16 {
     match records {
         ListRecords::Decoded { template, .. } => template.template_id(),
         ListRecords::Undecoded { template_id, .. } => *template_id,
-    }
-}
-
-fn encode_list_records_body(
-    out: &mut Vec<u8>,
-    records: &ListRecords,
-    registry: &Registry,
-) -> Result {
-    match records {
-        ListRecords::Decoded { template, records } => {
-            encode_records(out, template.clone(), records, registry)
-        }
-        ListRecords::Undecoded { data, .. } => {
-            out.put_slice(data);
-            Ok(())
-        }
     }
 }
 
