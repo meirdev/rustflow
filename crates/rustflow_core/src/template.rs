@@ -70,7 +70,7 @@ impl TemplateRef {
 }
 
 #[derive(Debug, Clone)]
-pub struct ResolvedTemplate<S = FieldSpecifier> {
+pub(crate) struct ResolvedTemplate<S = FieldSpecifier> {
     pub(crate) template: TemplateRef<S>,
     pub(crate) data_types: Box<[Option<DataType>]>,
 }

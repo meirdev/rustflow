@@ -226,10 +226,7 @@ struct Exporter {
 impl Exporter {
     fn new(registry: &Registry, ttl: Duration) -> Self {
         Self {
-            netflow_v9: netflow_v9::Parser::new(
-                registry.clone(),
-                BoundedTimedMap::new(TEMPLATE_CAPACITY, ttl),
-            ),
+            netflow_v9: netflow_v9::Parser::new(registry.clone(), TEMPLATE_CAPACITY, ttl),
             ipfix: ipfix::Parser::new(registry.clone(), TEMPLATE_CAPACITY, OPTIONS_CAPACITY, ttl),
             options: ExporterOptions::new(OPTIONS_CAPACITY, ttl),
         }

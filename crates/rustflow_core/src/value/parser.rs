@@ -1,10 +1,6 @@
 use std::fmt;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-use winnow::Parser;
-use winnow::error::ContextError;
-use winnow::token::take;
-
 use super::{MacAddress, NtpTimestamp, Value};
 use crate::information_element::DataType;
 
@@ -128,13 +124,6 @@ impl DataType {
     }
 }
 
-pub(crate) fn parse_value<'i>(
-    data_type: DataType,
-    length: usize,
-) -> impl Parser<&'i [u8], Value, ContextError> {
-    take(length).map(move |bytes| data_type.decode_or_octets(bytes))
-}
-
 fn fixed<const N: usize>(data: &[u8]) -> Option<[u8; N]> {
     data.try_into().ok()
 }
@@ -240,31 +229,6 @@ mod tests {
                 "{data_type} {data:?}"
             );
         }
-    }
-
-    #[test]
-    fn parse_value_takes_exactly_the_field() {
-        let mut input = &[0, 53, 0xaa][..];
-        assert_eq!(
-            parse_value(DataType::Unsigned16, 2).parse_next(&mut input),
-            Ok(Value::Unsigned16(53))
-        );
-        assert_eq!(input, [0xaa]);
-
-        // A value that does not decode still consumes its field.
-        let mut input = &[7, 0xaa][..];
-        assert_eq!(
-            parse_value(DataType::Boolean, 1).parse_next(&mut input),
-            Ok(Value::OctetArray(vec![7]))
-        );
-        assert_eq!(input, [0xaa]);
-
-        // Fewer octets than the field's length.
-        assert!(
-            parse_value(DataType::Unsigned32, 4)
-                .parse_next(&mut &[0, 1][..])
-                .is_err()
-        );
     }
 
     #[test]
