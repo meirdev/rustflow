@@ -2,10 +2,10 @@ use std::borrow::Cow;
 
 use rustc_hash::FxHashMap;
 use serde::Serialize;
-use serde::ser::{SerializeMap, SerializeStruct, Serializer};
+use serde::ser::{Error, SerializeMap, SerializeStruct, Serializer};
 
 use super::{ListRecords, Value};
-use crate::template::{FieldSpecifier, TemplateRef};
+use crate::template::FieldSpecifier;
 
 impl Serialize for Value {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -20,12 +20,6 @@ impl Serialize for Value {
             Self::Signed64(v) => serializer.serialize_i64(*v),
             Self::Float32(v) if v.is_finite() => serializer.serialize_f32(*v),
             Self::Float64(v) if v.is_finite() => serializer.serialize_f64(*v),
-            // JSON has no form for these; RFC 7373 §4.4 writes them "NaN",
-            // "+inf" and "-inf".
-            Self::Float32(_) | Self::Float64(_) => match self.to_text() {
-                Ok(text) => serializer.serialize_str(&text),
-                Err(_) => serializer.serialize_none(),
-            },
             Self::Boolean(v) => serializer.serialize_bool(*v),
             Self::MacAddress(v) => v.serialize(serializer),
             Self::OctetArray(v) => hex::serialize(v, serializer),
@@ -36,14 +30,17 @@ impl Serialize for Value {
                 Ok(text) => serializer.serialize_str(&text),
                 Err(_) => serializer.serialize_u64(*millis),
             },
-            // RFC 7373 §4.8: in UTC, without an offset; §4.2: in hexadecimal.
-            Self::Unsigned256(_)
+            // As RFC 7373 writes them: "NaN", "+inf" and "-inf", which JSON
+            // numbers have no form for (§4.4), unsigned256 in hexadecimal
+            // (§4.2), and times in UTC without an offset (§4.8).
+            Self::Float32(_)
+            | Self::Float64(_)
+            | Self::Unsigned256(_)
             | Self::DateTimeSeconds(_)
             | Self::DateTimeMicroseconds(_)
-            | Self::DateTimeNanoseconds(_) => match self.to_text() {
-                Ok(text) => serializer.serialize_str(&text),
-                Err(_) => serializer.serialize_none(),
-            },
+            | Self::DateTimeNanoseconds(_) => {
+                serializer.serialize_str(&self.to_text().map_err(S::Error::custom)?)
+            }
             Self::Ipv4Address(v) => serializer.collect_str(v),
             Self::Ipv6Address(v) => serializer.collect_str(v),
             Self::BasicList(list) => list.serialize(serializer),
@@ -62,7 +59,7 @@ impl Serialize for ListRecords {
         match self {
             Self::Decoded { template, records } => {
                 map.serialize_entry("template_id", &template.template_id())?;
-                let shape = Shape::new(template_keys(template));
+                let shape = Shape::new(field_keys(template.fields()));
                 map.serialize_entry(
                     "records",
                     &Records {
@@ -80,14 +77,10 @@ impl Serialize for ListRecords {
     }
 }
 
-pub(crate) fn field_keys(
-    fields: &[FieldSpecifier],
-) -> impl Iterator<Item = Cow<'static, str>> + '_ {
-    fields.iter().map(|field| field.element_id().key())
-}
-
-fn template_keys(template: &TemplateRef) -> impl Iterator<Item = Cow<'static, str>> + '_ {
-    template.fields().map(|field| field.element_id().key())
+pub(crate) fn field_keys<'a>(
+    fields: impl IntoIterator<Item = &'a FieldSpecifier>,
+) -> impl Iterator<Item = Cow<'static, str>> {
+    fields.into_iter().map(|field| field.element_id().key())
 }
 
 pub(crate) fn serialize_data_set<S: Serializer>(
@@ -108,6 +101,8 @@ pub(crate) fn serialize_data_set<S: Serializer>(
     data_set.end()
 }
 
+/// The keys of a record, each with the positions of its values: more than one
+/// when a template repeats an element.
 struct Shape {
     keys: Vec<(Cow<'static, str>, Vec<usize>)>,
 }

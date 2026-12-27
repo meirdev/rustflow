@@ -19,11 +19,11 @@ pub use crate::mac_address::MacAddress;
 
 const NANOS_PER_SECOND: u64 = 1_000_000_000;
 const MICROS_PER_SECOND: u64 = 1_000_000;
+const MILLIS_PER_SECOND: u64 = 1_000;
 
 /// The bits of an NTP fraction a dateTimeMicroseconds does not use (RFC 7011
 /// §6.1.9): what is left counts steps of 2^-21 seconds.
 const MICROS_IGNORED_BITS: u32 = 11;
-const MILLIS_PER_SECOND: u64 = 1_000;
 
 /// Seconds between 1900-01-01 and 1970-01-01.
 const NTP_UNIX_EPOCH_OFFSET: i64 = 2_208_988_800;
@@ -161,10 +161,10 @@ impl Value {
                 None => in_era(seconds, 0, 0, 0).expect("era 0 is within Timestamp range"),
             }),
             Self::DateTimeMilliseconds(millis) => {
-                // Divide before converting, avoiding a lossy u64 -> i64 cast.
+                // Not `Timestamp::from_millisecond`, which rejects the last 999
+                // milliseconds of jiff's range.
                 let seconds = (millis / MILLIS_PER_SECOND) as i64;
                 let nanos = ((millis % MILLIS_PER_SECOND) * 1_000_000) as i32;
-
                 Timestamp::new(seconds, nanos).ok()
             }
             Self::DateTimeMicroseconds(ntp) => Some(ntp.at(ntp.micros_as_nanos(), reference)),

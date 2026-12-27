@@ -2,7 +2,7 @@ use std::fmt;
 
 use bytes::BufMut;
 
-use super::{NtpTimestamp, Value};
+use super::Value;
 use crate::information_element::DataType;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,119 +90,97 @@ pub fn encode_value(
     data_type: Option<DataType>,
     length: u16,
 ) -> Result<(), EncodeError> {
-    out.put_slice(octets(value, data_type, length)?.as_slice());
-    Ok(())
-}
-
-/// The octets a value is written as: copied when short, borrowed when they
-/// are already there.
-enum Octets<'a> {
-    Inline { buf: [u8; 32], len: usize },
-    Borrowed(&'a [u8]),
-}
-
-impl Octets<'_> {
-    fn inline(octets: &[u8]) -> Self {
-        let mut buf = [0; 32];
-        buf[..octets.len()].copy_from_slice(octets);
-        Self::Inline {
-            buf,
-            len: octets.len(),
-        }
-    }
-
-    fn as_slice(&self) -> &[u8] {
-        match self {
-            Self::Inline { buf, len } => &buf[..*len],
-            Self::Borrowed(octets) => octets,
-        }
-    }
-}
-
-fn octets(
-    value: &Value,
-    data_type: Option<DataType>,
-    length: u16,
-) -> Result<Octets<'_>, EncodeError> {
-    let invalid = EncodeError::InvalidLength { length };
-    let exactly = |size: usize| (usize::from(length) == size).then_some(()).ok_or(invalid);
     let type_length = data_type.map_or(0, DataType::number_length);
     let up_to = |size: usize| size.max(type_length);
 
-    Ok(match value {
-        Value::Unsigned8(v) => unsigned(u64::from(*v), up_to(1), length)?,
-        Value::Unsigned16(v) => unsigned(u64::from(*v), up_to(2), length)?,
-        Value::Unsigned32(v) => unsigned(u64::from(*v), up_to(4), length)?,
-        Value::Unsigned64(v) => unsigned(*v, up_to(8), length)?,
-        Value::Signed8(v) => signed(i64::from(*v), up_to(1), length)?,
-        Value::Signed16(v) => signed(i64::from(*v), up_to(2), length)?,
-        Value::Signed32(v) => signed(i64::from(*v), up_to(4), length)?,
-        Value::Signed64(v) => signed(*v, 8, length)?,
+    match value {
+        Value::Unsigned8(v) => put_unsigned(out, (*v).into(), up_to(1), length),
+        Value::Unsigned16(v) => put_unsigned(out, (*v).into(), up_to(2), length),
+        Value::Unsigned32(v) => put_unsigned(out, (*v).into(), up_to(4), length),
+        Value::Unsigned64(v) => put_unsigned(out, *v, up_to(8), length),
         Value::Unsigned256(v) => {
-            let size = usize::from(length);
-            if !(1..=32).contains(&size) || v[..32 - size].iter().any(|&b| b != 0) {
-                return Err(invalid);
+            let (leading, octets) = v.split_at(32usize.saturating_sub(length.into()));
+            if octets.is_empty() || leading.iter().any(|&octet| octet != 0) {
+                return Err(EncodeError::InvalidLength { length });
             }
-            Octets::Borrowed(&v[32 - size..])
+            put_octets(out, octets, length)
         }
 
-        Value::Float32(v) => match length {
-            4 => Octets::inline(&v.to_be_bytes()),
-            8 if type_length == 8 => Octets::inline(&f64::from(*v).to_be_bytes()),
-            _ => return Err(invalid),
-        },
-        Value::Float64(v) => match length {
-            8 => Octets::inline(&v.to_be_bytes()),
-            4 if v.is_nan() || f64::from(*v as f32) == *v => {
-                Octets::inline(&(*v as f32).to_be_bytes())
-            }
-            _ => return Err(invalid),
-        },
+        Value::Signed8(v) => put_signed(out, (*v).into(), up_to(1), length),
+        Value::Signed16(v) => put_signed(out, (*v).into(), up_to(2), length),
+        Value::Signed32(v) => put_signed(out, (*v).into(), up_to(4), length),
+        Value::Signed64(v) => put_signed(out, *v, 8, length),
 
-        Value::Boolean(v) => {
-            exactly(1)?;
-            Octets::inline(&[if *v { 1 } else { 2 }])
+        Value::Float32(v) if length == 8 && type_length == 8 => {
+            put_octets(out, &f64::from(*v).to_be_bytes(), length)
         }
-        Value::MacAddress(v) => {
-            exactly(6)?;
-            Octets::inline(&v.octets())
+        Value::Float32(v) => put_octets(out, &v.to_be_bytes(), length),
+        Value::Float64(v) if length == 4 && (v.is_nan() || f64::from(*v as f32) == *v) => {
+            put_octets(out, &(*v as f32).to_be_bytes(), length)
         }
-        Value::Ipv4Address(v) => {
-            exactly(4)?;
-            Octets::inline(&v.octets())
-        }
-        Value::Ipv6Address(v) => {
-            exactly(16)?;
-            Octets::inline(&v.octets())
-        }
-        Value::OctetArray(v) => {
-            exactly(v.len())?;
-            Octets::Borrowed(v)
-        }
-        Value::String(v) => {
-            exactly(v.len())?;
-            Octets::Borrowed(v.as_bytes())
-        }
+        Value::Float64(v) => put_octets(out, &v.to_be_bytes(), length),
 
-        Value::DateTimeSeconds(v) => {
-            exactly(4)?;
-            Octets::inline(&v.to_be_bytes())
-        }
-        Value::DateTimeMilliseconds(v) => {
-            exactly(8)?;
-            Octets::inline(&v.to_be_bytes())
-        }
+        Value::Boolean(v) => put_octets(out, &[if *v { 1 } else { 2 }], length),
+        Value::MacAddress(v) => put_octets(out, &v.octets(), length),
+        Value::Ipv4Address(v) => put_octets(out, &v.octets(), length),
+        Value::Ipv6Address(v) => put_octets(out, &v.octets(), length),
+        Value::OctetArray(v) => put_octets(out, v, length),
+        Value::String(v) => put_octets(out, v.as_bytes(), length),
+
+        Value::DateTimeSeconds(v) => put_octets(out, &v.to_be_bytes(), length),
+        Value::DateTimeMilliseconds(v) => put_octets(out, &v.to_be_bytes(), length),
         Value::DateTimeMicroseconds(v) | Value::DateTimeNanoseconds(v) => {
-            exactly(8)?;
-            let NtpTimestamp { seconds, fraction } = *v;
-            Octets::inline(&((u64::from(seconds) << 32) | u64::from(fraction)).to_be_bytes())
+            let ntp = (u64::from(v.seconds) << 32) | u64::from(v.fraction);
+            put_octets(out, &ntp.to_be_bytes(), length)
         }
 
         Value::BasicList(_)
         | Value::SubTemplateList(_)
         | Value::SubTemplateMultiList(_)
-        | Value::Null => return Err(EncodeError::Unsupported),
-    })
+        | Value::Null => Err(EncodeError::Unsupported),
+    }
+}
+
+fn put_octets(out: &mut impl BufMut, octets: &[u8], length: u16) -> Result<(), EncodeError> {
+    if octets.len() != usize::from(length) {
+        return Err(EncodeError::InvalidLength { length });
+    }
+    out.put_slice(octets);
+    Ok(())
+}
+
+fn put_unsigned(
+    out: &mut impl BufMut,
+    value: u64,
+    max: usize,
+    length: u16,
+) -> Result<(), EncodeError> {
+    let octets = usize::from(length);
+    let fits = (1..=max).contains(&octets) && (octets >= 8 || value >> (8 * octets) == 0);
+    if !fits {
+        return Err(EncodeError::InvalidLength { length });
+    }
+    out.put_bytes(0, octets.saturating_sub(8));
+    out.put_uint(value, octets.min(8));
+    Ok(())
+}
+
+fn put_signed(
+    out: &mut impl BufMut,
+    value: i64,
+    max: usize,
+    length: u16,
+) -> Result<(), EncodeError> {
+    let octets = usize::from(length);
+    let fits = (1..=max.min(8)).contains(&octets) && {
+        let shift = 64 - 8 * octets;
+        (value << shift) >> shift == value
+    };
+    if !fits {
+        return Err(EncodeError::InvalidLength { length });
+    }
+    out.put_int(value, octets);
+    Ok(())
 }
 
 pub fn natural_length(value: &Value) -> Option<usize> {
@@ -232,35 +210,12 @@ pub fn natural_length(value: &Value) -> Option<usize> {
     })
 }
 
-fn unsigned(value: u64, size: usize, length: u16) -> Result<Octets<'static>, EncodeError> {
-    let octets = usize::from(length);
-    let fits = (1..=size).contains(&octets) && (octets >= 8 || value >> (8 * octets) == 0);
-    if !fits {
-        return Err(EncodeError::InvalidLength { length });
-    }
-    let mut buf = [0; 32];
-    buf[24..].copy_from_slice(&value.to_be_bytes());
-    Ok(Octets::inline(&buf[32 - octets..]))
-}
-
-fn signed(value: i64, size: usize, length: u16) -> Result<Octets<'static>, EncodeError> {
-    let octets = usize::from(length);
-    let fits = (1..=size).contains(&octets) && {
-        let shift = 64 - 8 * octets;
-        (value << shift) >> shift == value
-    };
-    if !fits {
-        return Err(EncodeError::InvalidLength { length });
-    }
-    Ok(Octets::inline(&value.to_be_bytes()[8 - octets..]))
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr};
 
     use super::*;
-    use crate::value::MacAddress;
+    use crate::value::{MacAddress, NtpTimestamp};
 
     fn encoded(value: &Value, length: u16) -> std::result::Result<Vec<u8>, EncodeError> {
         let mut out = Vec::new();
@@ -322,6 +277,10 @@ mod tests {
         assert_eq!(
             encoded(Value::Signed8(1), DataType::Signed64, 9),
             invalid(9)
+        );
+        assert_eq!(
+            encoded(Value::Signed8(1), DataType::Unsigned256, 32),
+            invalid(32)
         );
         assert_eq!(
             encoded(Value::Float32(1.5), DataType::Float32, 8),

@@ -47,29 +47,7 @@ impl Value {
         Ok(text)
     }
 
-    pub fn to_text_relative_to(&self, reference: Timestamp) -> Result<String, TextError> {
-        let mut text = String::new();
-        self.write_text_relative_to(&mut text, reference)?;
-        Ok(text)
-    }
-
     pub fn write_text<W: Write>(&self, w: &mut W) -> Result<(), TextError> {
-        self.write_text_with(w, None)
-    }
-
-    pub fn write_text_relative_to<W: Write>(
-        &self,
-        w: &mut W,
-        reference: Timestamp,
-    ) -> Result<(), TextError> {
-        self.write_text_with(w, Some(reference))
-    }
-
-    fn write_text_with<W: Write>(
-        &self,
-        w: &mut W,
-        reference: Option<Timestamp>,
-    ) -> Result<(), TextError> {
         match self {
             Value::Unsigned8(v) => write!(w, "{v}")?,
             Value::Unsigned16(v) => write!(w, "{v}")?,
@@ -97,16 +75,10 @@ impl Value {
             Value::OctetArray(bytes) => write_hex(w, bytes)?,
             Value::String(v) => w.write_str(v)?,
 
-            Value::DateTimeSeconds(_) => write_datetime(w, self.to_timestamp_with(reference), 0)?,
-            Value::DateTimeMilliseconds(_) => {
-                write_datetime(w, self.to_timestamp_with(reference), 3)?;
-            }
-            Value::DateTimeMicroseconds(_) => {
-                write_datetime(w, self.to_timestamp_with(reference), 6)?;
-            }
-            Value::DateTimeNanoseconds(_) => {
-                write_datetime(w, self.to_timestamp_with(reference), 9)?;
-            }
+            Value::DateTimeSeconds(_) => write_datetime(w, self.to_timestamp(), 0)?,
+            Value::DateTimeMilliseconds(_) => write_datetime(w, self.to_timestamp(), 3)?,
+            Value::DateTimeMicroseconds(_) => write_datetime(w, self.to_timestamp(), 6)?,
+            Value::DateTimeNanoseconds(_) => write_datetime(w, self.to_timestamp(), 9)?,
 
             Value::BasicList(_) | Value::SubTemplateList(_) | Value::SubTemplateMultiList(_) => {
                 return Err(TextError::StructuredData);
@@ -126,7 +98,6 @@ fn write_datetime<W: Write>(
     timestamp: Option<Timestamp>,
     precision: usize,
 ) -> Result<(), TextError> {
-    // Timestamps outside Jiff's supported range are not supported.
     let timestamp = timestamp.ok_or(TextError::TimestampOutOfRange)?;
 
     let utc = TimeZone::UTC.to_datetime(timestamp);
