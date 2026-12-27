@@ -52,6 +52,18 @@ impl Shutdown {
     }
 }
 
+/// Requests shutdown if its thread panics, so that the process ends with an
+/// error rather than run on without one of its inputs.
+struct StopOnPanic<'a>(&'a Shutdown);
+
+impl Drop for StopOnPanic<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.0.request();
+        }
+    }
+}
+
 /// One input's datagrams.
 struct Feed {
     flow_type: FlowType,
@@ -78,6 +90,8 @@ fn ingest(
     probe: Option<Probe>,
     shutdown: &Shutdown,
 ) {
+    let _stop = StopOnPanic(shutdown);
+
     let result = match feed.flow_type {
         FlowType::Netflow => {
             let mut processor = NetflowProcessor::new(decoding.registry.clone())
@@ -140,24 +154,38 @@ where
 {
     let mut exporters = metrics::ExporterMetrics::new(metrics, feed.flow_type.name());
 
+    let mut failing = false;
+
     while !shutdown.requested() {
-        let datagram = match feed.source.recv() {
-            Ok(Recv::Datagram(datagram)) => datagram,
-            Ok(Recv::Timeout) => {
-                if let Some(probe) = &mut probe {
-                    probe.idle(Timestamp::now())?;
-                }
-                output.flush()?;
-                continue;
-            }
+        let received = feed.source.recv();
+        if failing && received.is_ok() {
+            info!("Receiving recovered");
+            failing = false;
+        }
+        let datagram = match received {
+            Ok(Recv::Datagram(datagram)) => Some(datagram),
+            Ok(Recv::Timeout) => None,
             Ok(Recv::End) => break,
             Err(e) => {
-                error!("Failed to receive: {e}");
+                if !failing {
+                    error!("Failed to receive: {e}");
+                    failing = true;
+                }
                 if feed.ends_on_error {
                     break;
                 }
-                continue;
+                // Unlike a timeout, an error returns at once; without a
+                // pause, one that lasts would keep a core busy.
+                thread::sleep(CHUNK_FLUSH_TIMEOUT);
+                None
             }
+        };
+        let Some(datagram) = datagram else {
+            if let Some(probe) = &mut probe {
+                probe.idle(Timestamp::now())?;
+            }
+            output.flush()?;
+            continue;
         };
         let from = canonical(datagram.from);
         let src = from.ip();
@@ -445,4 +473,128 @@ pub fn run(cli: CollectArgs) -> Result<()> {
         bail!("An ingest thread panicked");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::net::Ipv4Addr;
+    use std::time::Instant;
+
+    use rustflow_core::reader::Datagram;
+
+    use super::*;
+
+    type Step = Box<dyn FnMut() -> io::Result<Recv<'static>> + Send>;
+
+    /// Takes one step per receive, then ends.
+    struct Script(VecDeque<Step>);
+
+    impl Source for Script {
+        fn recv(&mut self) -> io::Result<Recv<'_>> {
+            match self.0.pop_front() {
+                Some(mut step) => step(),
+                None => Ok(Recv::End),
+            }
+        }
+    }
+
+    fn fail() -> Step {
+        Box::new(|| Err(io::Error::other("broken socket")))
+    }
+
+    /// A NetFlow v5 packet of one flow.
+    fn datagram() -> Step {
+        let mut payload = [0; 72];
+        payload[1] = 5;
+        payload[3] = 1;
+        let payload: &'static [u8] = Vec::leak(payload.to_vec());
+        Box::new(move || {
+            Ok(Recv::Datagram(Datagram {
+                payload,
+                from: SocketAddr::from((Ipv4Addr::LOCALHOST, 2055)),
+                received: Timestamp::now(),
+                now: Instant::now(),
+            }))
+        })
+    }
+
+    /// Ingests a socket that takes `steps`; whether ingest panicked.
+    fn run_ingest(
+        steps: impl IntoIterator<Item = Step>,
+        metrics: &Arc<metrics::Metrics>,
+        shutdown: &Shutdown,
+    ) -> bool {
+        let sink = sink::RotatingSink::open(
+            sink::Serialization::Discard,
+            sink::Destination::Null,
+            Schema::new(&[]).unwrap(),
+            metrics.output.clone(),
+        )
+        .unwrap();
+        let enrichment = EnrichmentEngine::new(metrics.enrichment.clone());
+        let output = Pipeline::spawn(sink, vec![], enrichment, metrics.output.clone()).unwrap();
+        let mut feed = Feed {
+            flow_type: FlowType::Netflow,
+            options: InputOptions::default(),
+            source: Box::new(Script(steps.into_iter().collect())),
+            ends_on_error: false,
+        };
+        let decoding = Decoding {
+            format: OutputFormat::Common,
+            registry: Registry::iana(),
+            template_timeout: Duration::from_secs(60),
+            extra_fields: ExtraFields::default(),
+        };
+        let producer = output.producer();
+        let panicked = thread::scope(|scope| {
+            let metrics = Arc::clone(metrics);
+            scope
+                .spawn(|| ingest(&mut feed, &decoding, metrics, producer, None, shutdown))
+                .join()
+                .is_err()
+        });
+        output.drain().unwrap();
+        panicked
+    }
+
+    #[test]
+    fn a_panic_in_one_input_stops_them_all() {
+        let shutdown = Shutdown::default();
+        let step: Step = Box::new(|| -> io::Result<Recv<'static>> { panic!("a bug in a parser") });
+        assert!(run_ingest([step], &Arc::default(), &shutdown));
+        assert!(shutdown.requested());
+    }
+
+    #[test]
+    fn an_input_that_ends_leaves_the_others_running() {
+        let shutdown = Shutdown::default();
+        assert!(!run_ingest([], &Arc::default(), &shutdown));
+        assert!(!shutdown.requested());
+    }
+
+    #[test]
+    fn a_failing_socket_is_retried_with_pauses() {
+        let started = Instant::now();
+        run_ingest([fail(), fail()], &Arc::default(), &Shutdown::default());
+        assert!(started.elapsed() >= 2 * CHUNK_FLUSH_TIMEOUT);
+    }
+
+    #[test]
+    fn a_failing_socket_does_not_hold_flows_back() {
+        let metrics = Arc::new(metrics::Metrics::new());
+        let flows = metrics.output.flows.clone();
+        let written = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&written);
+        let check: Step = Box::new(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while flows.get() == 0 && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            seen.store(flows.get() == 1, Ordering::Relaxed);
+            Ok(Recv::End)
+        });
+        run_ingest([datagram(), fail(), check], &metrics, &Shutdown::default());
+        assert!(written.load(Ordering::Relaxed));
+    }
 }
