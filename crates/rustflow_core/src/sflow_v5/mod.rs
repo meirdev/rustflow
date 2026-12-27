@@ -296,6 +296,7 @@ pub struct SampledEthernet {
     pub src_mac: MacAddress,
     pub dst_mac: MacAddress,
     /// The Ethernet packet type.
+    // `type` is already the tag of the record's kind.
     #[cfg_attr(feature = "serde", serde(rename = "ether_type"))]
     pub r#type: u32,
 }
