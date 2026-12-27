@@ -202,7 +202,8 @@ them too. `--format raw` shows both records as they were sent.
 
 Common properties are kept per exporter and observation domain, up to 4096 sets for each
 exporter, and expire with `--template-timeout`. Set it to at least three times the interval at
-which the exporter sends them again.
+which the exporter sends them again. A set keeps up to 128 elements and 1024 octets of values: a
+value that does not fit is left out, and so is a list.
 
 A flow that names properties RustFlow does not have is written without them and not held back
 until they arrive. An options record scoped to anything besides a single `commonPropertiesId` does
