@@ -55,8 +55,9 @@ with a letter; `rule` and `rate` are taken.
 ### Match
 
 A flow matches a rule when it matches every field of the rule's `match`. A field takes one
-value or a list, `[53, 853]`, and matches any of them. A flow without the field does not
-match. A rule with no `match` counts all traffic.
+value or a list, `[53, 853]`, and matches any of them; only `tcp_flags` asks for all of its
+list. A flow without the field does not match. A rule with no `match` counts all traffic; a
+field left empty is an error.
 
 | Field                  | Values                                                                    |
 | ---------------------- | ------------------------------------------------------------------------- |
@@ -112,8 +113,9 @@ exporters:
 ```
 
 An exporter takes the rate of the longest prefix holding its address, and `defaults:
-sampling` when none does. A record that carries a rate always counts by its own. The rate
-is for detection only: the flows `collect` writes are not changed.
+sampling` when none does. An address or prefix may be listed only once. A record that
+carries a rate always counts by its own. The rate is for detection only: the flows
+`collect` writes are not changed.
 
 With no rate to go by, `collect` warns once an exporter's records have carried none for 15
 minutes, and [`detect_matches_unscaled_total`](#metrics) counts them from the first.

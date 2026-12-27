@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::net::IpAddr;
 use std::ops::RangeInclusive;
 
 use anyhow::{Context, Result, bail, ensure};
-use ipnet::IpNet;
+use ipnet::{IpNet, Ipv4Net};
 use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 
@@ -55,44 +55,25 @@ struct RuleConfig {
     name: String,
     #[serde(default)]
     labels: BTreeMap<String, Scalar>,
-    #[serde(rename = "match", default)]
-    conditions: MatchConfig,
-    threshold: ThresholdConfig,
+    /// By field, as is `threshold` by rate: a map and not a struct, whose
+    /// optional fields would read one left empty as one left out, and make
+    /// the rule match more than it says.
+    #[serde(default)]
+    r#match: BTreeMap<String, Values>,
+    threshold: BTreeMap<String, Scalar>,
     window: Option<Scalar>,
     raise: Option<Scalar>,
     clear: Option<Scalar>,
 }
 
-#[derive(Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct MatchConfig {
-    src_addr: Option<Values>,
-    dst_addr: Option<Values>,
-    sampler_address: Option<Values>,
-    proto: Option<Values>,
-    src_port: Option<Values>,
-    dst_port: Option<Values>,
-    tcp_flags: Option<Values>,
-    icmp_type: Option<Values>,
-    in_if: Option<Values>,
-    out_if: Option<Values>,
-    src_as: Option<Values>,
-    dst_as: Option<Values>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ThresholdConfig {
-    bps: Option<Scalar>,
-    pps: Option<Scalar>,
-    fps: Option<Scalar>,
-}
-
 /// A value as written; parsed once its field is known, so errors can say
 /// which field and rule it belongs to.
-#[derive(Deserialize, Serialize)]
-#[serde(untagged)]
-enum Scalar {
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(
+    untagged,
+    expecting = "expected a whole number or text; quote anything else"
+)]
+pub(crate) enum Scalar {
     Number(u64),
     Text(String),
 }
@@ -106,9 +87,12 @@ impl fmt::Display for Scalar {
     }
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(untagged)]
-enum Values {
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(
+    untagged,
+    expecting = "expected a whole number, text, or a list of them; quote anything else"
+)]
+pub(crate) enum Values {
     One(Scalar),
     Many(Vec<Scalar>),
 }
@@ -149,10 +133,11 @@ pub(crate) fn parse(text: &str) -> Result<Parsed> {
         clear: seconds_or(&file_defaults.clear, DEFAULT_TIMING.clear).context("defaults: clear")?,
     };
 
-    let mut names = std::collections::HashSet::new();
+    let mut names = HashSet::new();
     let mut rules = Vec::with_capacity(file.rules.len());
     let mut conditions = Vec::with_capacity(file.rules.len());
     for rule in &file.rules {
+        ensure!(!rule.name.trim().is_empty(), "a rule has an empty name");
         ensure!(
             names.insert(rule.name.as_str()),
             "rule '{}' is defined twice",
@@ -166,14 +151,18 @@ pub(crate) fn parse(text: &str) -> Result<Parsed> {
     let default = file_defaults.sampling.as_ref().map(sampling_rate);
     let default = default.transpose().context("defaults: sampling")?;
     let mut exporters = Vec::new();
+    let mut listed = HashSet::new();
     for (index, exporter) in file.exporters.iter().enumerate() {
         let entry = || format!("exporters: entry {}", index + 1);
-        let nets = networks(&exporter.address)
+        let nets = exporter_networks(&exporter.address)
             .context("address")
             .with_context(entry)?;
         let rate = sampling_rate(&exporter.sampling)
             .context("sampling")
             .with_context(entry)?;
+        for net in &nets {
+            ensure!(listed.insert(*net), "exporters: {net} is listed twice");
+        }
         exporters.extend(nets.into_iter().map(|net| (net, rate)));
     }
     Ok(Parsed {
@@ -195,34 +184,14 @@ fn parse_rule(rule: &RuleConfig, defaults: Timing) -> Result<(Rule, Conditions)>
         raise: seconds_or(&rule.raise, defaults.raise).context("raise")?,
         clear: seconds_or(&rule.clear, defaults.clear).context("clear")?,
     };
-    let rate = |value: &Option<Scalar>, name| {
-        value
-            .as_ref()
-            .map(rate)
-            .transpose()
-            .with_context(|| format!("threshold: {name}"))
-    };
-    let threshold = Threshold {
-        bps: rate(&rule.threshold.bps, "bps")?,
-        pps: rate(&rule.threshold.pps, "pps")?,
-        fps: rate(&rule.threshold.fps, "fps")?,
-    };
-    ensure!(
-        threshold.bps.is_some() || threshold.pps.is_some() || threshold.fps.is_some(),
-        "threshold needs at least one of bps, pps or fps"
-    );
-    let Ok(serde_json::Value::Object(mut written)) = serde_json::to_value(&rule.conditions) else {
-        unreachable!("a match serializes to an object");
-    };
-    written.retain(|_, value| !value.is_null());
     let rule_out = Rule {
         name: rule.name.clone(),
         labels: labels(&rule.labels).context("labels")?,
-        r#match: written,
-        threshold,
+        r#match: rule.r#match.clone(),
+        threshold: parse_threshold(&rule.threshold).context("threshold")?,
         timing,
     };
-    Ok((rule_out, parse_match(&rule.conditions)?))
+    Ok((rule_out, parse_match(&rule.r#match)?))
 }
 
 /// Labels by the rules Prometheus has for their names. `rule` and `rate`
@@ -246,37 +215,49 @@ fn labels(labels: &BTreeMap<String, Scalar>) -> Result<BTreeMap<String, String>>
     named.collect()
 }
 
-fn parse_match(config: &MatchConfig) -> Result<Conditions> {
-    fn field<T>(
-        name: &str,
-        values: &Option<Values>,
-        parse: impl Fn(&Values) -> Result<T>,
-    ) -> Result<Option<T>> {
-        values
-            .as_ref()
-            .map(parse)
-            .transpose()
-            .with_context(|| format!("match: {name}"))
+fn parse_threshold(rates: &BTreeMap<String, Scalar>) -> Result<Threshold> {
+    ensure!(!rates.is_empty(), "give at least one of bps, pps or fps");
+    let mut threshold = Threshold::default();
+    for (name, value) in rates {
+        let limit = match name.as_str() {
+            "bps" => &mut threshold.bps,
+            "pps" => &mut threshold.pps,
+            "fps" => &mut threshold.fps,
+            _ => bail!("'{name}' is not a rate: bps, pps or fps"),
+        };
+        *limit = Some(rate(value).with_context(|| name.clone())?);
     }
-    let numbers = |values: &Values| values.parse(number::<u32>);
-    Ok(Conditions {
-        src_addr: field("src_addr", &config.src_addr, networks)?,
-        dst_addr: field("dst_addr", &config.dst_addr, networks)?,
-        sampler_address: field("sampler_address", &config.sampler_address, networks)?,
-        proto: field("proto", &config.proto, |values| {
-            Ok(ByteSet::from_iter(values.parse(protocol)?))
-        })?,
-        src_port: field("src_port", &config.src_port, |values| values.parse(ports))?,
-        dst_port: field("dst_port", &config.dst_port, |values| values.parse(ports))?,
-        tcp_flags: field("tcp_flags", &config.tcp_flags, tcp_flags)?,
-        icmp_type: field("icmp_type", &config.icmp_type, |values| {
-            Ok(ByteSet::from_iter(values.parse(number::<u8>)?))
-        })?,
-        in_if: field("in_if", &config.in_if, numbers)?,
-        out_if: field("out_if", &config.out_if, numbers)?,
-        src_as: field("src_as", &config.src_as, numbers)?,
-        dst_as: field("dst_as", &config.dst_as, numbers)?,
-    })
+    Ok(threshold)
+}
+
+fn parse_match(fields: &BTreeMap<String, Values>) -> Result<Conditions> {
+    let mut conditions = Conditions::default();
+    for (name, values) in fields {
+        set_condition(&mut conditions, name, values).with_context(|| format!("match: {name}"))?;
+    }
+    Ok(conditions)
+}
+
+fn set_condition(conditions: &mut Conditions, name: &str, values: &Values) -> Result<()> {
+    match name {
+        "src_addr" => conditions.src_addr = Some(networks(values)?),
+        "dst_addr" => conditions.dst_addr = Some(networks(values)?),
+        "sampler_address" => conditions.sampler_address = Some(exporter_networks(values)?),
+        "proto" => conditions.proto = Some(ByteSet::from_iter(values.parse(protocol)?)),
+        "src_port" => conditions.src_port = Some(values.parse(ports)?),
+        "dst_port" => conditions.dst_port = Some(values.parse(ports)?),
+        "tcp_flags" => conditions.tcp_flags = Some(tcp_flags(values)?),
+        "icmp_type" => conditions.icmp_type = Some(ByteSet::from_iter(values.parse(number::<u8>)?)),
+        "in_if" => conditions.in_if = Some(values.parse(number)?),
+        "out_if" => conditions.out_if = Some(values.parse(number)?),
+        "src_as" => conditions.src_as = Some(values.parse(number)?),
+        "dst_as" => conditions.dst_as = Some(values.parse(number)?),
+        _ => bail!(
+            "not a field: src_addr, dst_addr, sampler_address, proto, src_port, dst_port, \
+             tcp_flags, icmp_type, in_if, out_if, src_as or dst_as"
+        ),
+    }
+    Ok(())
 }
 
 /// Whole seconds: a number, or a duration such as `10s` or `2m`.
@@ -358,6 +339,22 @@ fn networks(values: &Values) -> Result<Vec<IpNet>> {
             .or_else(|_| text.parse::<IpAddr>().map(IpNet::from))
             .with_context(|| format!("'{text}' is not an address or prefix"))
     })?;
+    Ok(IpNet::aggregate(&nets))
+}
+
+/// The networks of exporters. Theirs are matched as plain IPv4 also when heard
+/// on a dual-stack socket, so IPv4-mapped IPv6 ones are turned into that.
+fn exporter_networks(values: &Values) -> Result<Vec<IpNet>> {
+    let plain = |net| match net {
+        IpNet::V6(v6) => v6
+            .addr()
+            .to_ipv4_mapped()
+            .zip(v6.prefix_len().checked_sub(96))
+            .and_then(|(addr, len)| Ipv4Net::new(addr, len).ok())
+            .map_or(net, IpNet::from),
+        IpNet::V4(_) => net,
+    };
+    let nets: Vec<IpNet> = networks(values)?.into_iter().map(plain).collect();
     Ok(IpNet::aggregate(&nets))
 }
 
@@ -531,7 +528,7 @@ rules:
     fn keeps_the_match_as_written() {
         let rule = |text: &str| {
             let text = format!("rules:\n  - name: r\n{text}    threshold: {{ pps: 1k }}\n");
-            serde_json::Value::Object(parse(&text).unwrap().rules[0].r#match.clone())
+            serde_json::to_value(&parse(&text).unwrap().rules[0].r#match).unwrap()
         };
         assert_eq!(
             rule(
@@ -566,6 +563,69 @@ rules:
         assert!(error("defaults: { sampling: 0 }\n").contains("defaults: sampling"));
         let entry = error("exporters:\n  - address: 192.0.2.1\n    sampling: many\n");
         assert!(entry.contains("exporters: entry 1: sampling"), "{entry}");
+    }
+
+    #[test]
+    fn an_exporter_has_one_rate() {
+        let rules = "rules:\n  - name: r\n    threshold: { pps: 1k }\n";
+        for second in ["192.0.2.1", "\"::ffff:192.0.2.1\""] {
+            let text = format!(
+                "exporters:\n  - {{ address: 192.0.2.1, sampling: 10 }}\n  - {{ address: {second}, sampling: 1000 }}\n{rules}"
+            );
+            let error = format!("{:#}", parse(&text).err().unwrap());
+            assert!(error.contains("192.0.2.1/32 is listed twice"), "{error}");
+        }
+    }
+
+    #[test]
+    fn exporters_are_matched_as_plain_ipv4() {
+        let nets = |text: &str| exporter_networks(&Values::One(Scalar::Text(text.into()))).unwrap();
+        let net = |text: &str| vec![text.parse::<IpNet>().unwrap()];
+        assert_eq!(nets("::ffff:192.0.2.1"), net("192.0.2.1/32"));
+        assert_eq!(nets("::ffff:192.0.2.0/120"), net("192.0.2.0/24"));
+        assert_eq!(nets("2001:db8::/32"), net("2001:db8::/32"));
+        assert_eq!(nets("::/0"), net("::/0"));
+    }
+
+    #[test]
+    fn a_field_left_empty_is_an_error() {
+        let fields = [
+            "src_addr",
+            "dst_addr",
+            "sampler_address",
+            "proto",
+            "src_port",
+            "dst_port",
+            "tcp_flags",
+            "icmp_type",
+            "in_if",
+            "out_if",
+            "src_as",
+            "dst_as",
+        ];
+        for field in fields {
+            let text = format!(
+                "rules:\n  - name: r\n    match:\n      {field}:\n    threshold: {{ pps: 1k }}\n"
+            );
+            assert!(parse(&text).is_err(), "{field}");
+        }
+        let text = "rules:\n  - name: r\n    threshold:\n      pps:\n      bps: 1g\n";
+        assert!(parse(text).is_err());
+    }
+
+    #[test]
+    fn values_of_other_types_are_told_what_to_be() {
+        for rule in [
+            "threshold: { pps: 0.5 }",
+            "labels: { critical: true }\n    threshold: { pps: 1k }",
+            "match: { dst_port: 1.5 }\n    threshold: { pps: 1k }",
+        ] {
+            let error = parse(&format!("rules:\n  - name: r\n    {rule}\n"))
+                .err()
+                .unwrap();
+            let error = format!("{error:#}");
+            assert!(error.contains("expected a whole number"), "{error}");
+        }
     }
 
     #[test]
@@ -630,6 +690,7 @@ rules:
             ("proto: tpc", "match: proto"),
             ("tcp_flags: syn !syn", "match: tcp_flags"),
             ("dst_addr: 192.0.2.300", "match: dst_addr"),
+            ("dst_ip: 192.0.2.1", "match: dst_ip: not a field"),
         ];
         for (condition, expected) in cases {
             let text = format!(
@@ -645,6 +706,8 @@ rules:
     fn rejects_bad_rules() {
         let cases = [
             "rules:\n  - name: r\n    threshold: {}\n",
+            "rules:\n  - name: \"\"\n    threshold: { pps: 1k }\n",
+            "rules:\n  - name: r\n    threshold: { ppm: 1k }\n",
             "rules:\n  - name: r\n    threshold: { pps: 0 }\n",
             "rules:\n  - name: r\n    threshold: { pps: 1k }\n    window: 1.5s\n",
             "rules:\n  - name: r\n    match: { dst_ip: 192.0.2.1 }\n    threshold: { pps: 1k }\n",

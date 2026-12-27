@@ -5,6 +5,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::Threshold;
+use crate::config::Values;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Rates {
@@ -38,7 +39,7 @@ pub(crate) struct AlertInfo {
     pub rule: String,
     pub labels: BTreeMap<String, String>,
     /// The rule's `match`, as the rules file gives it.
-    pub r#match: serde_json::Map<String, serde_json::Value>,
+    pub r#match: BTreeMap<String, Values>,
     pub threshold: Threshold,
     /// Start of the first window over the threshold.
     pub start: Timestamp,

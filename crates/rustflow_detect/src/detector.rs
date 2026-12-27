@@ -328,7 +328,7 @@ mod tests {
         Rule {
             name: "r".into(),
             labels: BTreeMap::new(),
-            r#match: serde_json::Map::new(),
+            r#match: BTreeMap::new(),
             threshold: Threshold {
                 bps: None,
                 pps: Some(pps),

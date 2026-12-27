@@ -258,7 +258,6 @@ mod tests {
     use jiff::Timestamp;
 
     use super::*;
-    use crate::Threshold;
     use crate::event::AlertInfo;
 
     #[test]
@@ -327,11 +326,7 @@ mod tests {
                     rule: "dns".into(),
                     labels: Default::default(),
                     r#match: Default::default(),
-                    threshold: Threshold {
-                        bps: None,
-                        pps: None,
-                        fps: None,
-                    },
+                    threshold: Default::default(),
                     start: Timestamp::UNIX_EPOCH,
                 },
                 end: Timestamp::UNIX_EPOCH,
