@@ -14,6 +14,7 @@ mod rule;
 mod sampling;
 mod stats;
 mod track;
+mod values;
 
 use std::io;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};

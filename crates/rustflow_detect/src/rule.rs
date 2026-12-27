@@ -5,9 +5,10 @@ use anyhow::Result;
 use rustflow_core::common_flow::CommonFlow;
 use serde::Serialize;
 
-use crate::config::{self, Values};
+use crate::config;
 use crate::matcher::Matcher;
 use crate::sampling::Sampling;
+use crate::values::Values;
 
 /// Rates at or over which a rule's alert is raised; any one is enough.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]

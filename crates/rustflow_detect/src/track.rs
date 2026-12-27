@@ -3,8 +3,8 @@ use std::ops::{AddAssign, SubAssign};
 
 use jiff::Timestamp;
 
-use crate::config::MAX_SECONDS;
 use crate::event::{AlertInfo, Event, Rates};
+use crate::values::MAX_SECONDS;
 use crate::{MAX_LAG, Rule, Threshold};
 
 /// The most a second counts of each of bytes, packets and records, so that
@@ -28,6 +28,8 @@ impl Bucket {
         }
     }
 
+    /// Rounded down, which loses no alert: a rate reaches a whole threshold
+    /// exactly when its whole part does.
     fn rates_over(self, seconds: u64) -> Rates {
         Rates {
             bps: self.bytes.saturating_mul(8) / seconds,
