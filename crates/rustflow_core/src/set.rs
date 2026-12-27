@@ -31,8 +31,11 @@ pub enum Set<S = FieldSpecifier> {
         body: Vec<u8>,
     },
     /// A set of a reserved ID.
-    #[cfg_attr(feature = "serde", serde(serialize_with = "serialize_set_id"))]
-    Unknown(u16),
+    Unknown {
+        set_id: u16,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "hex::serialize"))]
+        body: Vec<u8>,
+    },
 }
 
 impl<S> Set<S> {
@@ -81,11 +84,6 @@ where
     T: serde::Serialize + ?Sized,
 {
     one_field(serializer, "templates", templates)
-}
-
-#[cfg(feature = "serde")]
-fn serialize_set_id<S: serde::Serializer>(set_id: &u16, serializer: S) -> Result<S::Ok, S::Error> {
-    one_field(serializer, "set_id", set_id)
 }
 
 #[cfg(feature = "serde")]

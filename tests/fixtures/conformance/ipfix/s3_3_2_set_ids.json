@@ -12,7 +12,7 @@
         "sequence_number": 0,
         "observation_domain_id": 0,
         "sets": [
-          { "type": "unknown", "set_id": 0 },
+          { "type": "unknown", "set_id": 0, "body": "0000000000000000" },
           {
             "type": "templates",
             "templates": [
@@ -27,8 +27,8 @@
               }
             ]
           },
-          { "type": "unknown", "set_id": 1 },
-          { "type": "unknown", "set_id": 4 },
+          { "type": "unknown", "set_id": 1, "body": "0101010101010101" },
+          { "type": "unknown", "set_id": 4, "body": "0404040404040404" },
           {
             "type": "data",
             "template_id": 256,
@@ -41,7 +41,7 @@
               }
             ]
           },
-          { "type": "unknown", "set_id": 255 },
+          { "type": "unknown", "set_id": 255, "body": "ffffffffffffffff" },
           {
             "type": "options_templates",
             "templates": [

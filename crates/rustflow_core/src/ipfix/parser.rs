@@ -98,7 +98,10 @@ impl Parser {
                 }
                 set
             }
-            id => Set::Unknown(id),
+            id => Set::Unknown {
+                set_id: id,
+                body: body.to_vec(),
+            },
         };
         Ok(set)
     }

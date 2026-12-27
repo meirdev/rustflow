@@ -187,7 +187,7 @@ fn ipfix_records(sets: &[ipfix::Set]) -> Option<u32> {
             Set::Data(data_set) => data_set.records.len(),
             Set::OptionsData(data_set) => data_set.records.len(),
             Set::Undecoded { .. } => return None,
-            Set::Templates(_) | Set::OptionsTemplates(_) | Set::Unknown(_) => 0,
+            Set::Templates(_) | Set::OptionsTemplates(_) | Set::Unknown { .. } => 0,
         };
     }
     u32::try_from(records).ok()

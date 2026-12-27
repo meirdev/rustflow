@@ -96,7 +96,10 @@ impl Parser {
                 FlowSet::OptionsTemplates(templates)
             }
             id if id >= MIN_TEMPLATE_ID => self.decode_data_flow_set(source_id, id, body),
-            id => FlowSet::Unknown(id),
+            id => FlowSet::Unknown {
+                set_id: id,
+                body: body.to_vec(),
+            },
         };
         Ok(flow_set)
     }

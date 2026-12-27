@@ -1179,7 +1179,10 @@ def cases() -> list[Case]:
 
     # Section 4: FlowSet IDs below 256 other than 0 and 1 are reserved.
     reserved = [
-        Pair(flow_set(i, bytes([i]) * 8), {"type": "unknown", "set_id": i})
+        Pair(
+            flow_set(i, bytes([i]) * 8),
+            {"type": "unknown", "set_id": i, "body": f"{i:02x}" * 8},
+        )
         for i in (2, 3, 255)
     ]
     out.append(

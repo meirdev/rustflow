@@ -660,7 +660,10 @@ def section_3() -> list[Case]:
     )
 
     reserved = [
-        Pair(a_set(i, bytes([i]) * 8), {"type": "unknown", "set_id": i})
+        Pair(
+            a_set(i, bytes([i]) * 8),
+            {"type": "unknown", "set_id": i, "body": f"{i:02x}" * 8},
+        )
         for i in (0, 1, 4, 255)
     ]
     out.append(

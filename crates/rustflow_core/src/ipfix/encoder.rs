@@ -256,11 +256,12 @@ impl Encoder<'_> {
                 self.encode_data_set(&TemplateRef::Options(Arc::clone(template)), records)
             }
             // As sent: any padding is already in the body.
-            Set::Undecoded { set_id, body } => self.frame_set(*set_id, 0, |encoder| {
-                encoder.out.put_slice(body);
-                Ok(())
-            }),
-            Set::Unknown(set_id) => self.frame_set(*set_id, 0, |_| Ok(())),
+            Set::Undecoded { set_id, body } | Set::Unknown { set_id, body } => {
+                self.frame_set(*set_id, 0, |encoder| {
+                    encoder.out.put_slice(body);
+                    Ok(())
+                })
+            }
         }
     }
 

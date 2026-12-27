@@ -163,7 +163,7 @@ fn record_count(flow_sets: &[FlowSet]) -> Option<usize> {
             FlowSet::Data(data_set) => Some(data_set.records.len()),
             FlowSet::OptionsData(data_set) => Some(data_set.records.len()),
             FlowSet::Undecoded { .. } => None,
-            FlowSet::Unknown(_) => Some(0),
+            FlowSet::Unknown { .. } => Some(0),
         })
         .sum()
 }
@@ -199,11 +199,12 @@ fn encode_flow_set(out: &mut Vec<u8>, flow_set: &FlowSet, registry: &Registry) -
             encode_data_flow_set(out, template, records, registry)
         }
         // As sent: any padding is already in the body.
-        FlowSet::Undecoded { set_id, body } => frame_flow_set(out, *set_id, 0, |out| {
-            out.put_slice(body);
-            Ok(())
-        }),
-        FlowSet::Unknown(flow_set_id) => frame_flow_set(out, *flow_set_id, 0, |_| Ok(())),
+        FlowSet::Undecoded { set_id, body } | FlowSet::Unknown { set_id, body } => {
+            frame_flow_set(out, *set_id, 0, |out| {
+                out.put_slice(body);
+                Ok(())
+            })
+        }
     }
 }
 
