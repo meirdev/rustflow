@@ -324,7 +324,7 @@ def more_cases() -> list[Case]:
             "sampling rate.",
             [
                 packet(
-                    4,
+                    3,
                     [
                         options_templates(
                             options_template(300, [(TEMPLATE, 2)], rate),

@@ -172,6 +172,9 @@ impl Field {
     }
 }
 
+/// Writes a message of version 10 and of the length its sets take, whatever
+/// its header says.
+///
 /// Values are checked against the types `registry` gives their elements;
 /// those of elements it does not have are not.
 pub fn encode_packet(out: &mut impl BufMut, packet: &Packet, registry: &Registry) -> Result<usize> {
@@ -200,13 +203,13 @@ impl Encoder<'_> {
     fn encode_message(&mut self, packet: &Packet) -> Result {
         let Packet { header, sets } = packet;
         let Header {
-            version,
+            version: _,
             length: _,
             export_time,
             sequence_number,
             observation_domain_id,
         } = *header;
-        self.out.put_u16(version);
+        self.out.put_u16(VERSION);
         self.out.put_u16(0);
         self.out.put_u32(export_time);
         self.out.put_u32(sequence_number);

@@ -47,6 +47,7 @@ impl std::error::Error for EncodeError {}
 
 type Result<T = ()> = std::result::Result<T, EncodeError>;
 
+/// Writes a datagram of version 5, whatever its header says.
 pub fn encode_packet(out: &mut impl BufMut, packet: &Packet) -> Result<usize> {
     // Written aside: lengths are filled in once what they count is written,
     // and an error leaves nothing in `out`.
@@ -63,7 +64,7 @@ pub fn encode_packet(out: &mut impl BufMut, packet: &Packet) -> Result<usize> {
 
 fn encode_datagram(out: &mut Vec<u8>, packet: &Packet) -> Result {
     let header = &packet.header;
-    out.put_u32(header.version);
+    out.put_u32(VERSION);
     put_address(out, header.agent_address);
     out.put_u32(header.sub_agent_id);
     out.put_u32(header.sequence_number);

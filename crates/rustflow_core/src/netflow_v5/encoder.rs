@@ -38,8 +38,8 @@ impl fmt::Display for EncodeError {
 
 impl std::error::Error for EncodeError {}
 
-/// Writes a packet, its count being the number of its flow records whatever
-/// the header says.
+/// Writes a packet of version 5 whose count is the number of its flow records,
+/// whatever its header says.
 pub fn encode_packet(out: &mut impl BufMut, packet: &Packet) -> Result<usize, EncodeError> {
     let records = packet.flow_records.len();
     let count =
@@ -67,7 +67,7 @@ fn sampling_word(sampling: Sampling) -> Result<u16, EncodeError> {
 }
 
 fn put_header(out: &mut impl BufMut, header: &Header, count: u16, sampling: u16) {
-    out.put_u16(header.version);
+    out.put_u16(VERSION);
     out.put_u16(count);
     out.put_u32(header.sys_uptime);
     out.put_u32(header.unix_secs);

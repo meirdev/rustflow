@@ -59,10 +59,18 @@ fuzz_target!(|data: &[u8]| {
         let again = rewritten
             .parse(from, &written, now)
             .expect("a written packet parses");
-        // The encoder pads a set to four octets where the message as sent
-        // may not have, so the length of the message can differ.
-        if let (NetflowPacket::Ipfix(packet), NetflowPacket::Ipfix(again)) = (&mut packet, &again) {
-            packet.header.length = again.header.length;
+        match (&mut packet, &again) {
+            // The encoder pads a set to four octets where the message as sent
+            // may not have, so the length of the message can differ.
+            (NetflowPacket::Ipfix(packet), NetflowPacket::Ipfix(again)) => {
+                packet.header.length = again.header.length;
+            }
+            // The encoder counts the records, and the packet as sent may have
+            // counted them wrong.
+            (NetflowPacket::V9(packet), NetflowPacket::V9(again)) => {
+                packet.header.count = again.header.count;
+            }
+            _ => {}
         }
         assert_same(&packet, &again);
         assert_eq!(

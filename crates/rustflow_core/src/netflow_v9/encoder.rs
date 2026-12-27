@@ -14,6 +14,9 @@ pub enum EncodeError {
         needed: usize,
         remaining: usize,
     },
+    TooManyRecords {
+        count: usize,
+    },
     FlowSetTooLong {
         flow_set_id: u16,
         length: usize,
@@ -49,6 +52,9 @@ impl fmt::Display for EncodeError {
                 f,
                 "the packet needs {needed} octets, the buffer has room for {remaining}"
             ),
+            Self::TooManyRecords { count } => {
+                write!(f, "{count} records are more than the count holds")
+            }
             Self::FlowSetTooLong {
                 flow_set_id,
                 length,
@@ -101,6 +107,10 @@ impl std::error::Error for EncodeError {
 
 type Result<T = ()> = std::result::Result<T, EncodeError>;
 
+/// Writes a packet of version 9 whose count is the number of its records,
+/// whatever its header says. Only the header can tell how many there are when
+/// a FlowSet is undecoded.
+///
 /// Values are checked against the types `registry` gives their elements;
 /// those of elements it does not have are not.
 pub fn encode_packet(out: &mut impl BufMut, packet: &Packet, registry: &Registry) -> Result<usize> {
@@ -120,14 +130,18 @@ pub fn encode_packet(out: &mut impl BufMut, packet: &Packet, registry: &Registry
 fn encode_message(out: &mut Vec<u8>, packet: &Packet, registry: &Registry) -> Result {
     let Packet { header, flow_sets } = packet;
     let Header {
-        version,
+        version: _,
         count,
         sys_uptime,
         unix_secs,
         sequence_number,
         source_id,
     } = *header;
-    out.put_u16(version);
+    let count = match record_count(flow_sets) {
+        Some(count) => u16::try_from(count).map_err(|_| EncodeError::TooManyRecords { count })?,
+        None => count,
+    };
+    out.put_u16(VERSION);
     out.put_u16(count);
     out.put_u32(sys_uptime);
     out.put_u32(unix_secs);
@@ -136,6 +150,22 @@ fn encode_message(out: &mut Vec<u8>, packet: &Packet, registry: &Registry) -> Re
     flow_sets
         .iter()
         .try_for_each(|flow_set| encode_flow_set(out, flow_set, registry))
+}
+
+/// The template, options template and data records together (RFC 3954 §5.1);
+/// `None` if a FlowSet is undecoded.
+fn record_count(flow_sets: &[FlowSet]) -> Option<usize> {
+    flow_sets
+        .iter()
+        .map(|flow_set| match flow_set {
+            FlowSet::Templates(templates) => Some(templates.len()),
+            FlowSet::OptionsTemplates(templates) => Some(templates.len()),
+            FlowSet::Data(data_set) => Some(data_set.records.len()),
+            FlowSet::OptionsData(data_set) => Some(data_set.records.len()),
+            FlowSet::Undecoded { .. } => None,
+            FlowSet::Unknown(_) => Some(0),
+        })
+        .sum()
 }
 
 fn encode_flow_set(out: &mut Vec<u8>, flow_set: &FlowSet, registry: &Registry) -> Result {
@@ -337,6 +367,47 @@ mod tests {
         let flow_sets = vec![flow_set];
         let packet = Packet { header, flow_sets };
         encode_packet(&mut Vec::new(), &packet, &Registry::iana()).map(drop)
+    }
+
+    #[test]
+    fn the_version_and_the_count_are_those_of_the_packet() {
+        let template = Arc::new(Template {
+            template_id: 256,
+            fields: vec![FieldSpecifier {
+                information_element_id: 4,
+                field_length: 1,
+                enterprise_number: None,
+            }],
+        });
+        let mut packet = Packet {
+            header: Header {
+                version: 5,
+                count: 77,
+                sys_uptime: 0,
+                unix_secs: 0,
+                sequence_number: 0,
+                source_id: 0,
+            },
+            flow_sets: vec![
+                FlowSet::Templates(vec![Arc::clone(&template)]),
+                FlowSet::Data(DataSet {
+                    template,
+                    records: vec![vec![Value::Unsigned8(6)]; 2],
+                }),
+            ],
+        };
+        let start = |packet: &Packet| {
+            let mut out = Vec::new();
+            encode_packet(&mut out, packet, &Registry::iana()).unwrap();
+            out[..4].to_vec()
+        };
+        assert_eq!(start(&packet), [0, 9, 0, 3]);
+
+        packet.flow_sets.push(FlowSet::Undecoded {
+            set_id: 257,
+            body: vec![0; 4],
+        });
+        assert_eq!(start(&packet), [0, 9, 0, 77]);
     }
 
     #[test]
