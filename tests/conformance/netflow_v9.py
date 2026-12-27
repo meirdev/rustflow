@@ -101,9 +101,9 @@ def template(template_id: int, fields: list[tuple[int, int]]) -> Pair:
     return Pair(wire, {"template_id": template_id, "fields": fields_text(fields)})
 
 
-def templates(*records: Pair) -> Pair:
+def templates(*records: Pair, padding: bytes = b"") -> Pair:
     """A Template FlowSet (section 5.2)."""
-    wire = flow_set(0, b"".join(r.wire for r in records))
+    wire = flow_set(0, b"".join(r.wire for r in records), padding)
     return Pair(wire, {"type": "templates", "templates": [r.text for r in records]})
 
 
@@ -1258,6 +1258,72 @@ def cases() -> list[Case]:
                 (Datagram(head.payload + overrun), None),
                 (Datagram(head.payload + short), None),
                 (after, after_text),
+            ],
+            clean=False,
+        )
+    )
+
+    sampled = [(SYSTEM, 4)], [(34, 4)]
+    flows = data(256, V4_NAMES, [v4_row("192.0.2.1", "198.51.100.1", 1, 100)])
+    out.append(
+        case(
+            "s5_2_template_flowset_padding",
+            "RFC 3954 sections 5.2 and 6.1 (robustness)",
+            "Zero octets after the last record of a Template FlowSet (4) "
+            "and of an Options Template FlowSet (8), enough to hold the "
+            "start of another record. RFC 3954 has no use for so many, and "
+            "does not say what a collector does; no record starts with "
+            "Template ID 0, so rustflow reads them as padding, and the "
+            "records after them by the templates before them.",
+            [
+                packet(
+                    4,
+                    [
+                        templates(template(256, V4), padding=b"\0" * 4),
+                        options_templates(
+                            options_template(257, *sampled), padding=b"\0" * 8
+                        ),
+                        flows,
+                        options_data(
+                            257,
+                            [scope_name(SYSTEM), name(34)],
+                            [[U(0, 4), U(1000, 4)]],
+                        ),
+                    ],
+                )
+            ],
+            clean=False,
+        )
+    )
+
+    out.append(
+        case(
+            "s5_3_flowset_shorter_than_a_record",
+            "RFC 3954 sections 2 and 5.3 (robustness)",
+            "A Data FlowSet is one or more records, so 8 octets sent by a "
+            "template of 16-octet records are not padding: the template is "
+            "not the one they were sent by, and they are reported as they "
+            "are. So is data of a template with a field of 65535 octets, "
+            "which is a variable length in IPFIX and has no meaning here. "
+            "A FlowSet of no octets at all loses nothing, and has no "
+            "records.",
+            [
+                packet(
+                    2,
+                    [
+                        templates(
+                            template(256, V4), template(257, [(8, 4), (82, 65535)])
+                        )
+                    ],
+                ),
+                packet(1, [undecoded(256, bytes(range(1, 9)))], sequence_number=1),
+                packet(
+                    1,
+                    [undecoded(257, IP("192.0.2.1").wire + b"\x04eth0")],
+                    sequence_number=2,
+                ),
+                packet(0, [data(256, V4_NAMES, [])], sequence_number=3),
+                packet(1, [flows], sequence_number=4),
             ],
             clean=False,
         )

@@ -1,0 +1,127 @@
+{
+  "reference": "RFC 3954 sections 2 and 5.3 (robustness)",
+  "description": "A Data FlowSet is one or more records, so 8 octets sent by a template of 16-octet records are not padding: the template is not the one they were sent by, and they are reported as they are. So is data of a template with a field of 65535 octets, which is a variable length in IPFIX and has no meaning here. A FlowSet of no octets at all loses nothing, and has no records.",
+  "datagrams": 5,
+  "expected": [
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 2,
+        "sys_uptime": 3600000,
+        "unix_secs": 1700000000,
+        "sequence_number": 0,
+        "source_id": 0,
+        "flow_sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              },
+              {
+                "template_id": 257,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 82, "field_length": 65535 }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 1,
+        "sys_uptime": 3600000,
+        "unix_secs": 1700000000,
+        "sequence_number": 1,
+        "source_id": 0,
+        "flow_sets": [
+          { "type": "undecoded", "set_id": 256, "body": "0102030405060708" }
+        ]
+      }
+    },
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 1,
+        "sys_uptime": 3600000,
+        "unix_secs": 1700000000,
+        "sequence_number": 2,
+        "source_id": 0,
+        "flow_sets": [
+          { "type": "undecoded", "set_id": 257, "body": "c00002010465746830" }
+        ]
+      }
+    },
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 0,
+        "sys_uptime": 3600000,
+        "unix_secs": 1700000000,
+        "sequence_number": 3,
+        "source_id": 0,
+        "flow_sets": [
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": []
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 1,
+        "sys_uptime": 3600000,
+        "unix_secs": 1700000000,
+        "sequence_number": 4,
+        "source_id": 0,
+        "flow_sets": [
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.1",
+                "destinationIPv4Address": "198.51.100.1",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 100
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "NETFLOW_V9",
+      "time_received_ns": 1700000004000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 4,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.1",
+      "dst_addr": "198.51.100.1",
+      "packets": 1,
+      "bytes": 100,
+      "etype": 2048
+    }
+  ],
+  "clean": false
+}

@@ -147,6 +147,11 @@ impl Parser {
         if !resolved.is_decodable(min_length) {
             return undecoded();
         }
+        // A set is one or more records (RFC 7011 §2), so this is not padding
+        // but data of another template.
+        if !body.is_empty() && body.len() < min_length {
+            return undecoded();
+        }
 
         let decoder = Decoder {
             parser: self,

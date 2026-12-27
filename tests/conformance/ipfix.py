@@ -2350,6 +2350,34 @@ def padding_and_malformed_templates() -> list[Case]:
         )
     )
 
+    out.append(
+        case(
+            "s3_4_3_set_shorter_than_a_record",
+            "RFC 7011 sections 2 and 3.4.3 (robustness)",
+            "A Data Set is one or more records, so 8 octets sent by a "
+            "template of 16-octet records are not padding: the template is "
+            "not the one they were sent by, and they are reported as they "
+            "are. A Set of no octets at all loses nothing, and has no "
+            "records.",
+            [
+                message([templates(template(256, V4))]),
+                message([undecoded(256, bytes(range(1, 9)))]),
+                message([data(256, names(V4), [])], sequence_number=1),
+                message(
+                    [
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.1", "198.51.100.1", 1, 100)],
+                        )
+                    ],
+                    sequence_number=1,
+                ),
+            ],
+            clean=False,
+        )
+    )
+
     return out
 
 

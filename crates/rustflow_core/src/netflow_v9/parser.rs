@@ -152,6 +152,11 @@ impl Parser {
         if !resolved.is_decodable(record_length) {
             return undecoded();
         }
+        // A FlowSet is one or more records (RFC 3954 §2), so this is not
+        // padding but data of another template.
+        if !body.is_empty() && body.len() < record_length {
+            return undecoded();
+        }
 
         let mut input = body;
         let mut records = Vec::with_capacity(body.len() / record_length);
@@ -202,7 +207,9 @@ fn parse_records<'i, T>(
     mut record: impl winnow::Parser<&'i [u8], T, ContextError>,
 ) -> Result<Vec<T>> {
     let mut records = Vec::new();
-    while body.len() >= min_record_length {
+    // Zero octets after the last record are padding: no record starts with
+    // Template ID 0.
+    while body.len() >= min_record_length && body.iter().any(|&octet| octet != 0) {
         records.push(record.parse_next(body)?);
     }
     Ok(records)

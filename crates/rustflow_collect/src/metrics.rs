@@ -42,8 +42,8 @@ pub struct InputMetrics {
     pub flows_processed: Family<TypeSourceLabel, Counter>,
     /// Parse errors, by protocol version and source.
     pub parse_errors: Family<TypeSourceLabel, Counter>,
-    /// Data sets dropped for lack of a matching template, by protocol
-    /// version and source.
+    /// Data sets dropped because their template is not known or does not
+    /// match them, by protocol version and source.
     pub undecoded_sets: Family<TypeSourceLabel, Counter>,
     /// What sequence numbers skipped over, by protocol version and source,
     /// in what the version's numbers count: flows for NetFlow v5, data
@@ -84,7 +84,7 @@ impl InputMetrics {
         );
         registry.register(
             "undecoded_sets",
-            "Total data sets dropped for lack of a matching template",
+            "Total data sets dropped because their template is not known or does not match them",
             self.undecoded_sets.clone(),
         );
         registry.register(
