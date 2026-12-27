@@ -122,9 +122,9 @@ impl Parser {
     fn data_type(&self, field: &FieldSpecifier) -> DataType {
         let id = field.element_id();
         self.registry
-            .get(id)
-            .or_else(|| self.learned.get(id, self.now))
-            .map_or(DataType::OctetArray, |element| element.data_type)
+            .data_type(id)
+            .or_else(|| self.learned.data_type(id, self.now))
+            .unwrap_or(DataType::OctetArray)
     }
 
     fn decode_data_set(&self, domain: DomainId, set_id: TemplateId, body: &[u8]) -> Set {

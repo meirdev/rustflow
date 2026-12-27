@@ -93,7 +93,7 @@ This can be used for enterprise-specific or vendor-specific Information Elements
 
 IPFIX exporters can also describe their own elements in type records ([RFC 5610](https://datatracker.ietf.org/doc/html/rfc5610)).
 RustFlow uses a type record for an element that neither the built-in mappings nor `--ie-mapping` define, for the exporter and observation domain that sent it.
-Elements described differently by two type records stay undecoded.
+An element that two type records give different types or semantics stays undecoded.
 
 ## Extra Fields
 

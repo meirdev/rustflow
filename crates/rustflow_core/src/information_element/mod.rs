@@ -186,54 +186,40 @@ pub enum Unit {
 }
 
 impl DataType {
+    /// Whether an element of this type can have `semantic` (RFC 5610 §3.10).
     pub const fn supports_semantic(self, semantic: Semantic) -> bool {
-        use DataType as D;
-        use Semantic as S;
-
-        match semantic {
-            S::List => matches!(
-                self,
-                D::BasicList | D::SubTemplateList | D::SubTemplateMultiList
-            ),
-
-            // Restrict SNMP semantics to the unsigned types corresponding to Counter32/64 and
-            // Gauge32/64.
-            S::SnmpCounter | S::SnmpGauge => {
-                matches!(self, D::Unsigned32 | D::Unsigned64)
+        match self {
+            // unsigned256 came later (RFC 9740), without a rule of its own.
+            Self::Unsigned8
+            | Self::Unsigned16
+            | Self::Unsigned32
+            | Self::Unsigned64
+            | Self::Unsigned256 => true,
+            Self::Signed8 | Self::Signed16 | Self::Signed32 | Self::Signed64 => {
+                !matches!(semantic, Semantic::Flags)
             }
-
-            S::Default
-            | S::Quantity
-            | S::TotalCounter
-            | S::DeltaCounter
-            | S::Identifier
-            | S::Flags => match self {
-                // Apply the unsigned-integer rules to unsigned256 too.
-                D::Unsigned8 | D::Unsigned16 | D::Unsigned32 | D::Unsigned64 | D::Unsigned256 => {
-                    true
-                }
-
-                D::Signed8 | D::Signed16 | D::Signed32 | D::Signed64 => {
-                    !matches!(semantic, S::Flags)
-                }
-
-                D::Float32 | D::Float64 => !matches!(semantic, S::Identifier | S::Flags),
-
-                // IANA uses octetArray with flags and identifier
-                D::OctetArray => matches!(semantic, S::Default | S::Identifier | S::Flags),
-
-                D::Boolean
-                | D::MacAddress
-                | D::String
-                | D::DateTimeSeconds
-                | D::DateTimeMilliseconds
-                | D::DateTimeMicroseconds
-                | D::DateTimeNanoseconds
-                | D::Ipv4Address
-                | D::Ipv6Address => matches!(semantic, S::Default),
-
-                D::BasicList | D::SubTemplateList | D::SubTemplateMultiList => false,
-            },
+            Self::Float32 | Self::Float64 => {
+                !matches!(semantic, Semantic::Identifier | Semantic::Flags)
+            }
+            // The RFC allows an octetArray only the default, but IANA has
+            // since registered some that are identifiers and flags.
+            Self::OctetArray => matches!(
+                semantic,
+                Semantic::Default | Semantic::Identifier | Semantic::Flags
+            ),
+            // Lists came later too (RFC 6313), with a semantic of their own.
+            Self::BasicList | Self::SubTemplateList | Self::SubTemplateMultiList => {
+                matches!(semantic, Semantic::Default | Semantic::List)
+            }
+            Self::Boolean
+            | Self::MacAddress
+            | Self::String
+            | Self::DateTimeSeconds
+            | Self::DateTimeMilliseconds
+            | Self::DateTimeMicroseconds
+            | Self::DateTimeNanoseconds
+            | Self::Ipv4Address
+            | Self::Ipv6Address => matches!(semantic, Semantic::Default),
         }
     }
 }

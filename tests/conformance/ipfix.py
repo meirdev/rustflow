@@ -2974,6 +2974,123 @@ def more_type_information() -> list[Case]:
         )
     )
 
+    # Element, data type, semantics, its value, and whether the two go together.
+    UNSIGNED8, UNSIGNED16, SIGNED32, FLOAT64, BASIC_LIST = 1, 2, 7, 10, 20
+    COUNTER, FLAGS, LIST, SNMP_COUNTER, SNMP_GAUGE = 3, 5, 6, 7, 8
+    combinations = [
+        (10, UNSIGNED8, SNMP_COUNTER, U(200, 1), True),
+        (11, UNSIGNED16, SNMP_GAUGE, U(300, 2), True),
+        (12, UNSIGNED32, LIST, U(400, 4), True),
+        (13, UNSIGNED32, FLAGS, U(5, 4), True),
+        (14, SIGNED32, SNMP_GAUGE, S(-1, 4), True),
+        (15, SIGNED32, FLAGS, S(-1, 4), False),
+        (16, FLOAT64, COUNTER, F64(1.5), True),
+        (17, FLOAT64, IDENTIFIER, F64(1.5), False),
+        (18, STRING, IDENTIFIER, STR("text"), False),
+    ]
+    combined = [(e, len(value.wire), PEN) for e, _, _, value, _ in combinations]
+    lists = [(19, VARIABLE, PEN), (20, VARIABLE, PEN)]
+    combined += lists
+    port = (7, 2)
+    a_list = Pair(
+        bytes([3]) + spec_wire(port) + u16(80) + u16(443),
+        listed(3, port, [80, 443]),
+    )
+    out.append(
+        case(
+            "rfc5610_3_10_types_and_semantics",
+            "RFC 5610 section 3.10",
+            "Type records with every kind of data type and semantics. Any "
+            "semantics is valid for an unsigned type, any but flags for a "
+            "signed one, any but identifier and flags for a float, and only "
+            "default for a string: records that keep to this take effect, "
+            "and the others are ignored, their values keeping their octets. "
+            "The RFC is older than lists; one described with the semantics "
+            "list and one with default are both read.",
+            [
+                message(
+                    [
+                        type_template,
+                        options_data(
+                            256,
+                            keys,
+                            [
+                                described(e, PEN, data_type, semantics)
+                                for e, data_type, semantics, _, _ in combinations
+                            ]
+                            + [
+                                described(19, PEN, BASIC_LIST, LIST),
+                                described(20, PEN, BASIC_LIST, DEFAULT),
+                            ],
+                        ),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(257, combined)),
+                        data(
+                            257,
+                            names(combined),
+                            [
+                                [
+                                    value if valid else HEX(value.wire)
+                                    for *_, value, valid in combinations
+                                ]
+                                + [short(a_list), short(a_list)]
+                            ],
+                        ),
+                    ],
+                    sequence_number=11,
+                ),
+            ],
+        )
+    )
+
+    labels = [(341, VARIABLE)]
+    renamed = [(21, 4, PEN), (22, 4, PEN)]
+    out.append(
+        case(
+            "rfc5610_3_9_renamed_element",
+            "RFC 5610 section 3.9",
+            "Two type records for element 21 of enterprise 32473 that give "
+            "it different names but the same type and semantics, and two "
+            "for element 22 that differ in semantics only. An exporter must "
+            "not do either, but only conflicting semantic or type "
+            "information has to be ignored: element 21 is read as an "
+            "unsigned32, and element 22 keeps its octets.",
+            [
+                message(
+                    [
+                        options_templates(options_template(258, scope, options + labels)),
+                        options_data(
+                            258,
+                            names(scope + options + labels),
+                            [
+                                [
+                                    *described(e, PEN, UNSIGNED32, semantics),
+                                    short(STR(label)),
+                                ]
+                                for e, semantics, label in [
+                                    (21, QUANTITY, "before"),
+                                    (21, QUANTITY, "after"),
+                                    (22, QUANTITY, "same"),
+                                    (22, IDENTIFIER, "same"),
+                                ]
+                            ],
+                        ),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(257, renamed)),
+                        data(257, names(renamed), [[U(1, 4), HEX("00000002")]]),
+                    ],
+                    sequence_number=4,
+                ),
+            ],
+        )
+    )
+
     late = [(9, 4, PEN)]
     out.append(
         case(

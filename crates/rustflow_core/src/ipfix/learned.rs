@@ -1,10 +1,9 @@
-use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 use num_enum::TryFromPrimitive;
 
 use super::{ENTERPRISE_BIT, OptionsTemplate};
-use crate::information_element::{ElementId, InformationElement, Registry};
+use crate::information_element::{DataType, ElementId, Registry, Semantic};
 use crate::set::DataSet;
 use crate::timed_map::BoundedTimedMap;
 use crate::value::Value;
@@ -15,9 +14,14 @@ pub(super) struct LearnedElements {
     definitions: BoundedTimedMap<ElementId, Definition>,
 }
 
-#[derive(Debug)]
+/// What a type record says about how to read an element. Records that differ
+/// in the rest, such as the element's name, do not conflict (RFC 5610 §3.9).
+#[derive(Debug, PartialEq)]
 enum Definition {
-    Element(InformationElement),
+    Type {
+        data_type: DataType,
+        semantic: Option<Semantic>,
+    },
     /// Defined in two ways, with no telling which one the values follow.
     Conflicting,
 }
@@ -29,9 +33,9 @@ impl LearnedElements {
         }
     }
 
-    pub(super) fn get(&self, id: ElementId, now: Instant) -> Option<&InformationElement> {
-        match self.definitions.get_at(&id, now)? {
-            Definition::Element(element) => Some(element),
+    pub(super) fn data_type(&self, id: ElementId, now: Instant) -> Option<DataType> {
+        match *self.definitions.get_at(&id, now)? {
+            Definition::Type { data_type, .. } => Some(data_type),
             Definition::Conflicting => None,
         }
     }
@@ -48,19 +52,18 @@ impl LearnedElements {
             return;
         }
         for record in &data_set.records {
-            let Some(element) = type_record_element(&data_set.template, record) else {
+            let Some((id, definition)) = parse_type_record(&data_set.template, record) else {
                 continue;
             };
-            if registry.get(element.id).is_some() || element.check().is_err() {
+            if registry.get(id).is_some() {
                 continue;
             }
-            let id = element.id;
             let definition = match self.definitions.get_at(&id, now) {
-                Some(Definition::Element(known)) if *known != element => Definition::Conflicting,
                 // Not refreshed, so the conflict ends and the element is
                 // learned anew.
                 Some(Definition::Conflicting) => continue,
-                _ => Definition::Element(element),
+                Some(known) if *known != definition => Definition::Conflicting,
+                _ => definition,
             };
             // Inserting again also refreshes the expiry, like a resent
             // template.
@@ -74,11 +77,13 @@ fn is_type_template(template: &OptionsTemplate) -> bool {
     has_scope(ElementId::INFORMATION_ELEMENT_ID) && has_scope(ElementId::PRIVATE_ENTERPRISE_NUMBER)
 }
 
-fn type_record_element(template: &OptionsTemplate, record: &[Value]) -> Option<InformationElement> {
-    let (mut id, mut enterprise, mut data_type) = (None, None, None);
-    let (mut semantic, mut unit, mut name, mut description) = (None, None, None, None);
-    let (mut range_begin, mut range_end) = (None, None);
-
+/// `None` for a record that does not define an element, or gives it a
+/// semantic its type cannot have, which is to be ignored (RFC 5610 §3.10).
+fn parse_type_record(
+    template: &OptionsTemplate,
+    record: &[Value],
+) -> Option<(ElementId, Definition)> {
+    let (mut id, mut enterprise, mut data_type, mut semantic) = (None, None, None, None);
     let fields = template.scope_fields.iter().chain(&template.option_fields);
     for (field, value) in fields.zip(record) {
         let number = value.as_u64();
@@ -95,26 +100,21 @@ fn type_record_element(template: &OptionsTemplate, record: &[Value]) -> Option<I
             }
             ElementId::INFORMATION_ELEMENT_DATA_TYPE => data_type = number.and_then(enum_value),
             ElementId::INFORMATION_ELEMENT_SEMANTICS => semantic = number.and_then(enum_value),
-            ElementId::INFORMATION_ELEMENT_UNITS => unit = number.and_then(enum_value),
-            ElementId::INFORMATION_ELEMENT_RANGE_BEGIN => range_begin = number,
-            ElementId::INFORMATION_ELEMENT_RANGE_END => range_end = number,
-            ElementId::INFORMATION_ELEMENT_NAME => name = text(value),
-            ElementId::INFORMATION_ELEMENT_DESCRIPTION => description = text(value),
             _ => {}
         }
     }
 
-    let enterprise = enterprise?;
+    let (enterprise, data_type): (_, DataType) = (enterprise?, data_type?);
     let id = ElementId::new((enterprise != 0).then_some(enterprise), id?).ok()?;
-    Some(InformationElement {
-        id,
-        name: name.unwrap_or_else(|| Cow::Owned(id.to_string())),
-        data_type: data_type?,
-        semantic,
-        unit,
-        range: range_begin.zip(range_end).map(|(begin, end)| begin..=end),
-        description,
-    })
+    semantic
+        .is_none_or(|semantic| data_type.supports_semantic(semantic))
+        .then_some((
+            id,
+            Definition::Type {
+                data_type,
+                semantic,
+            },
+        ))
 }
 
 fn enum_value<T: TryFromPrimitive>(number: u64) -> Option<T>
@@ -122,11 +122,4 @@ where
     T::Primitive: TryFrom<u64>,
 {
     T::try_from_primitive(T::Primitive::try_from(number).ok()?).ok()
-}
-
-fn text(value: &Value) -> Option<Cow<'static, str>> {
-    match value {
-        Value::String(text) => Some(Cow::Owned(text.clone())),
-        _ => None,
-    }
 }
