@@ -28,6 +28,7 @@ pub use notify::AlertCommand;
 use notify::Notify;
 use rustflow_core::common_flow::CommonFlow;
 use sampling::{Sampling, Unrated};
+use serde::Serialize;
 pub use stats::{RuleSnapshot, Snapshot, Stats};
 
 /// Hits a probe collects before it hands them over, unless their second
@@ -38,12 +39,15 @@ const BATCH_HITS: usize = 4096;
 const QUEUE_BATCHES: usize = 64;
 
 /// Rates at or over which a rule's alert is raised; any one is enough.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Threshold {
     /// Bits per second.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub bps: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub pps: Option<u64>,
     /// Flow records per second.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub fps: Option<u64>,
 }
 

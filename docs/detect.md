@@ -184,21 +184,22 @@ a rule with `threshold: { pps: 20k, bps: 70m }` is raised by its packets, and re
 bits two seconds later. A rule has one alert at a time, so an update is not a second alert.
 
 ```json
-{"event":"raised","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","labels":{"customer":"acme","service":"dns"},"match":{"dst_addr":"192.0.2.53","dst_port":53,"proto":"udp"},"start":"2027-01-15T08:00:26Z","detected":"2027-01-15T08:00:32Z","rates":{"bps":48000000,"pps":60000,"fps":2},"exceeded":["pps"]}
-{"event":"updated","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","labels":{"customer":"acme","service":"dns"},"match":{"dst_addr":"192.0.2.53","dst_port":53,"proto":"udp"},"start":"2027-01-15T08:00:26Z","detected":"2027-01-15T08:00:34Z","rates":{"bps":80000000,"pps":100000,"fps":4},"exceeded":["bps","pps"]}
-{"event":"cleared","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","labels":{"customer":"acme","service":"dns"},"match":{"dst_addr":"192.0.2.53","dst_port":53,"proto":"udp"},"start":"2027-01-15T08:00:26Z","end":"2027-01-15T08:01:03Z","detected":"2027-01-15T08:01:13Z","peak":{"bps":80000000,"pps":100000,"fps":4},"exceeded":["bps","pps"]}
+{"event":"raised","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","labels":{"customer":"acme","service":"dns"},"match":{"dst_addr":"192.0.2.53","dst_port":53,"proto":"udp"},"threshold":{"bps":70000000,"pps":20000},"start":"2027-01-15T08:00:26Z","detected":"2027-01-15T08:00:32Z","rates":{"bps":48000000,"pps":60000,"fps":2},"exceeded":["pps"]}
+{"event":"updated","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","labels":{"customer":"acme","service":"dns"},"match":{"dst_addr":"192.0.2.53","dst_port":53,"proto":"udp"},"threshold":{"bps":70000000,"pps":20000},"start":"2027-01-15T08:00:26Z","detected":"2027-01-15T08:00:34Z","rates":{"bps":80000000,"pps":100000,"fps":4},"exceeded":["bps","pps"]}
+{"event":"cleared","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","labels":{"customer":"acme","service":"dns"},"match":{"dst_addr":"192.0.2.53","dst_port":53,"proto":"udp"},"threshold":{"bps":70000000,"pps":20000},"start":"2027-01-15T08:00:26Z","end":"2027-01-15T08:01:03Z","detected":"2027-01-15T08:01:13Z","peak":{"bps":80000000,"pps":100000,"fps":4},"exceeded":["bps","pps"]}
 ```
 
-| Field      | Meaning                                                                          |
-| ---------- | -------------------------------------------------------------------------------- |
-| `labels`   | The rule's `labels`; empty when it has none.                                     |
-| `match`    | The rule's `match`, its values as written; empty when it has none.               |
-| `start`    | Start of the first window over the threshold.                                    |
-| `end`      | End of the last window over the threshold. Only when cleared.                    |
-| `detected` | The second the event came at.                                                    |
-| `rates`    | When raised, the highest rates over a window so far; when updated, the window's. |
-| `exceeded` | The thresholds reached since the alert started.                                  |
-| `peak`     | The highest rates over a window for the whole alert. Only when cleared.          |
+| Field       | Meaning                                                                          |
+| ----------- | -------------------------------------------------------------------------------- |
+| `labels`    | The rule's `labels`; empty when it has none.                                     |
+| `match`     | The rule's `match`, its values as written; empty when it has none.               |
+| `threshold` | The rule's `threshold`, in plain numbers per second; only the rates it sets.     |
+| `start`     | Start of the first window over the threshold.                                    |
+| `end`       | End of the last window over the threshold. Only when cleared.                    |
+| `detected`  | The second the event came at.                                                    |
+| `rates`     | When raised, the highest rates over a window so far; when updated, the window's. |
+| `exceeded`  | The thresholds reached since the alert started.                                  |
+| `peak`      | The highest rates over a window for the whole alert. Only when cleared.          |
 
 Times are when flows arrived, as in their `time_received_ns`. The flows behind an alert are
 those received from `start` to `end` that match the rule, in `collect`'s output.

@@ -258,6 +258,7 @@ mod tests {
     use jiff::Timestamp;
 
     use super::*;
+    use crate::Threshold;
 
     #[test]
     fn parses_targets() {
@@ -324,11 +325,16 @@ mod tests {
                 rule: "dns".into(),
                 labels: Default::default(),
                 r#match: Default::default(),
+                threshold: Threshold {
+                    bps: None,
+                    pps: None,
+                    fps: None,
+                },
                 start: Timestamp::UNIX_EPOCH,
                 end: Timestamp::UNIX_EPOCH,
                 detected: Timestamp::UNIX_EPOCH,
                 peak: crate::Rates::default(),
-                exceeded: Vec::new(),
+                exceeded: Default::default(),
             });
         }
         let started = Instant::now();

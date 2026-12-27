@@ -105,6 +105,7 @@ def at(second: int) -> str:
 # Only a window full of the flood reaches 70 Mbps, which updates the alert.
 # It clears 10 s after the last window over.
 MATCH = {"dst_addr": "192.0.2.53/32", "proto": "udp", "dst_port": 53}
+THRESHOLD = {"pps": 20_000, "bps": 70_000_000}
 EXPECTED = [
     {
         "event": "raised",
@@ -112,6 +113,7 @@ EXPECTED = [
         "rule": "acme-dns-udp",
         "labels": {"customer": "acme", "service": "dns"},
         "match": MATCH,
+        "threshold": THRESHOLD,
         "start": at(26),
         "detected": at(32),
         "rates": {"bps": 48_000_000, "pps": 60_000, "fps": 2},
@@ -123,6 +125,7 @@ EXPECTED = [
         "rule": "acme-dns-udp",
         "labels": {"customer": "acme", "service": "dns"},
         "match": MATCH,
+        "threshold": THRESHOLD,
         "start": at(26),
         "detected": at(34),
         "rates": {"bps": 80_000_000, "pps": 100_000, "fps": 4},
@@ -134,6 +137,7 @@ EXPECTED = [
         "rule": "acme-dns-udp",
         "labels": {"customer": "acme", "service": "dns"},
         "match": MATCH,
+        "threshold": THRESHOLD,
         "start": at(26),
         "end": at(63),
         "detected": at(73),

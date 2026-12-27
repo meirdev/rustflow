@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::{AddAssign, SubAssign};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -94,7 +94,7 @@ fn reached(limit: Option<u64>, rate: u64) -> bool {
 }
 
 impl Threshold {
-    fn exceeded(&self, rates: Rates) -> Vec<&'static str> {
+    fn exceeded(&self, rates: Rates) -> BTreeSet<&'static str> {
         [
             ("bps", reached(self.bps, rates.bps)),
             ("pps", reached(self.pps, rates.pps)),
@@ -124,13 +124,14 @@ pub enum Event {
         labels: BTreeMap<String, String>,
         /// The rule's `match`, as the rules file gives it.
         r#match: serde_json::Map<String, serde_json::Value>,
+        threshold: Threshold,
         /// Start of the first window over the threshold.
         start: Timestamp,
         /// The second the alert was raised at.
         detected: Timestamp,
         /// The highest rates of those `raise` seconds.
         rates: Rates,
-        exceeded: Vec<&'static str>,
+        exceeded: BTreeSet<&'static str>,
     },
     /// A raised alert has reached a threshold it had not reached before.
     Updated {
@@ -138,12 +139,13 @@ pub enum Event {
         rule: String,
         labels: BTreeMap<String, String>,
         r#match: serde_json::Map<String, serde_json::Value>,
+        threshold: Threshold,
         start: Timestamp,
         detected: Timestamp,
         /// The rates of the window that reached it.
         rates: Rates,
         /// Every threshold reached since the alert started.
-        exceeded: Vec<&'static str>,
+        exceeded: BTreeSet<&'static str>,
     },
     /// The rate has stayed under the threshold for `clear` seconds.
     Cleared {
@@ -151,13 +153,14 @@ pub enum Event {
         rule: String,
         labels: BTreeMap<String, String>,
         r#match: serde_json::Map<String, serde_json::Value>,
+        threshold: Threshold,
         start: Timestamp,
         /// End of the last window over the threshold.
         end: Timestamp,
         detected: Timestamp,
         peak: Rates,
         /// Every threshold reached while the alert was raised.
-        exceeded: Vec<&'static str>,
+        exceeded: BTreeSet<&'static str>,
     },
 }
 
@@ -167,6 +170,9 @@ struct Alert {
     start: i64,
     last_over: i64,
     peak: Rates,
+    /// Every threshold reached so far. Not to be told from `peak`: a
+    /// reload may have changed the rule's threshold since.
+    exceeded: BTreeSet<&'static str>,
 }
 
 #[derive(Debug)]
@@ -328,21 +334,24 @@ impl Track {
                     let first_over = second - i64::from(*run) + 1;
                     let start = first_over - i64::from(rule.timing.window) + 1;
                     let id = format!("{}@{}", rule.name, timestamp(start));
+                    let exceeded = rule.threshold.exceeded(*peak);
                     events.push(Event::Raised {
                         id: id.clone(),
                         rule: rule.name.clone(),
                         labels: rule.labels.clone(),
                         r#match: rule.r#match.clone(),
+                        threshold: rule.threshold,
                         start: timestamp(start),
                         detected: timestamp(second),
                         rates: *peak,
-                        exceeded: rule.threshold.exceeded(*peak),
+                        exceeded: exceeded.clone(),
                     });
                     self.state = State::Active(Alert {
                         id,
                         start,
                         last_over: second,
                         peak: *peak,
+                        exceeded,
                     });
                 }
             }
@@ -352,20 +361,20 @@ impl Track {
             }
             State::Active(alert) if over => {
                 alert.last_over = second;
-                // The peak reaches every threshold a window has reached.
-                let before = rule.threshold.exceeded(alert.peak).len();
                 alert.peak = alert.peak.max(rates);
-                let exceeded = rule.threshold.exceeded(alert.peak);
-                if exceeded.len() > before {
+                let before = alert.exceeded.len();
+                alert.exceeded.extend(rule.threshold.exceeded(rates));
+                if alert.exceeded.len() > before {
                     events.push(Event::Updated {
                         id: alert.id.clone(),
                         rule: rule.name.clone(),
                         labels: rule.labels.clone(),
                         r#match: rule.r#match.clone(),
+                        threshold: rule.threshold,
                         start: timestamp(alert.start),
                         detected: timestamp(second),
                         rates,
-                        exceeded,
+                        exceeded: alert.exceeded.clone(),
                     });
                 }
             }
@@ -376,11 +385,12 @@ impl Track {
                         rule: rule.name.clone(),
                         labels: rule.labels.clone(),
                         r#match: rule.r#match.clone(),
+                        threshold: rule.threshold,
                         start: timestamp(alert.start),
                         end: timestamp(alert.last_over),
                         detected: timestamp(second),
                         peak: alert.peak,
-                        exceeded: rule.threshold.exceeded(alert.peak),
+                        exceeded: alert.exceeded.clone(),
                     });
                     self.state = State::Idle {
                         run: 0,
@@ -520,11 +530,12 @@ impl Detector {
                             rule: old.name.clone(),
                             labels: old.labels.clone(),
                             r#match: old.r#match.clone(),
+                            threshold: old.threshold,
                             start: timestamp(alert.start),
                             end: timestamp(alert.last_over),
                             detected: timestamp(track.current),
                             peak: alert.peak,
-                            exceeded: old.threshold.exceeded(alert.peak),
+                            exceeded: alert.exceeded,
                         });
                     }
                 }
@@ -693,6 +704,10 @@ impl Detector {
     }
 }
 
+fn names(exceeded: &BTreeSet<&str>) -> String {
+    Vec::from_iter(exceeded.iter().copied()).join(", ")
+}
+
 fn log_events(events: &[Event]) {
     for event in events {
         match event {
@@ -706,7 +721,7 @@ fn log_events(events: &[Event]) {
                 rates.bps,
                 rates.pps,
                 rates.fps,
-                exceeded.join(", ")
+                names(exceeded)
             ),
             Event::Updated {
                 id,
@@ -715,7 +730,7 @@ fn log_events(events: &[Event]) {
                 ..
             } => info!(
                 "Alert {id} now over {}: {} bps, {} pps, {} fps",
-                exceeded.join(", "),
+                names(exceeded),
                 rates.bps,
                 rates.pps,
                 rates.fps
@@ -1017,12 +1032,75 @@ mod tests {
         else {
             panic!("{events:?}");
         };
-        assert_eq!(raised, &["pps"]);
+        assert_eq!(names(raised), "pps");
         assert_eq!(updated, id);
         assert_eq!(*detected, timestamp(T0 + 5));
         assert_eq!((rates.bps, rates.pps), (16_000, 1000));
-        assert_eq!(exceeded, &["bps", "pps"]);
-        assert_eq!(cleared, &["bps", "pps"]);
+        assert_eq!(names(exceeded), "bps, pps");
+        assert_eq!(names(cleared), "bps, pps");
+    }
+
+    /// The events of an alert on 5k pps over a limit of 1k, whose rule
+    /// gets `threshold` by a reload while the traffic goes on.
+    fn reload_while_raised(threshold: Threshold) -> Vec<Event> {
+        let mut detector = Detector::new(vec![rule(1000, 1)]);
+        let mut events = Vec::new();
+        for second in 0..100 {
+            detector.advance(T0 + second, &mut events);
+            if second == 10 {
+                let reloaded = Rule {
+                    threshold,
+                    ..rule(1000, 1)
+                };
+                detector.reload(vec![reloaded], &mut events);
+            }
+            detector.add(
+                u64::from(second >= 10),
+                Hit {
+                    rule: 0,
+                    second: T0 + second,
+                    bytes: 500_000,
+                    packets: 5000,
+                },
+            );
+        }
+        events
+    }
+
+    #[test]
+    fn a_threshold_added_by_a_reload_updates_the_alert() {
+        let threshold = Threshold {
+            bps: Some(1_000_000),
+            pps: Some(1000),
+            fps: None,
+        };
+        let events = reload_while_raised(threshold);
+        let [
+            Event::Raised { .. },
+            Event::Updated {
+                threshold: updated,
+                exceeded,
+                ..
+            },
+        ] = &events[..]
+        else {
+            panic!("{events:?}");
+        };
+        assert_eq!(updated, &threshold);
+        assert_eq!(names(exceeded), "bps, pps");
+    }
+
+    #[test]
+    fn a_threshold_a_reload_raised_over_the_peak_is_still_told_as_reached() {
+        let events = reload_while_raised(Threshold {
+            bps: None,
+            pps: Some(100_000),
+            fps: None,
+        });
+        let [Event::Raised { .. }, Event::Cleared { exceeded, .. }] = &events[..] else {
+            panic!("{events:?}");
+        };
+        assert_eq!(names(exceeded), "pps");
     }
 
     #[test]
