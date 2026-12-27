@@ -183,6 +183,8 @@ fn set_field(flow: &mut CommonFlow, export: &ExportTime, id: ElementId, value: &
         ElementId::BGP_DESTINATION_AS_NUMBER => set(&mut flow.dst_as, narrow(number)),
         ElementId::VLAN_ID => set(&mut flow.src_vlan, narrow(number)),
         ElementId::POST_VLAN_ID => set(&mut flow.dst_vlan, narrow(number)),
+        ElementId::DOT1Q_VLAN_ID => fallback(&mut flow.src_vlan, narrow(number)),
+        ElementId::POST_DOT1Q_VLAN_ID => fallback(&mut flow.dst_vlan, narrow(number)),
         ElementId::FORWARDING_STATUS => set(&mut flow.forwarding_status, narrow(number)),
 
         ElementId::FLOW_START_SYS_UP_TIME => {

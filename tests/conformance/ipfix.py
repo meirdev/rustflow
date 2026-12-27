@@ -43,6 +43,8 @@ NAMES = {
     41: "exportedMessageTotalCount",
     42: "exportedFlowRecordTotalCount",
     56: "sourceMacAddress",
+    58: "vlanId",
+    59: "postVlanId",
     60: "ipVersion",
     62: "ipNextHopIPv6Address",
     63: "bgpNextHopIPv6Address",
@@ -76,6 +78,8 @@ NAMES = {
     173: "flowKeyIndicator",
     195: "ipDiffServCodePoint",
     210: "paddingOctets",
+    243: "dot1qVlanId",
+    254: "postDot1qVlanId",
     256: "ethernetType",
     276: "dataRecordsReliability",
     291: "basicList",
@@ -3422,6 +3426,34 @@ def flow_values() -> list[Case]:
                             names([(60, 1), (4, 1)]),
                             [[U(6, 1), U(17, 1)]],
                         ),
+                    ]
+                )
+            ],
+        )
+    )
+
+    vlan, dot1q = [(58, 2), (59, 2)], [(243, 2), (254, 2)]
+    vlan_values, dot1q_values = [U(10, 2), U(20, 2)], [U(100, 2), U(200, 2)]
+    out.append(
+        case(
+            "s3_4_3_dot1q_vlan",
+            "IANA IPFIX elements 58, 59, 243 and 254",
+            "VLANs as dot1qVlanId and postDot1qVlanId, to which IANA's "
+            "vlanId and postVlanId refer for 802.1Q: a record with only "
+            "those, whose values the common flow has, and records with "
+            "both pairs, in either order, where it has vlanId and "
+            "postVlanId.",
+            [
+                message(
+                    [
+                        templates(
+                            template(256, dot1q),
+                            template(257, vlan + dot1q),
+                            template(258, dot1q + vlan),
+                        ),
+                        data(256, names(dot1q), [dot1q_values]),
+                        data(257, names(vlan + dot1q), [vlan_values + dot1q_values]),
+                        data(258, names(dot1q + vlan), [dot1q_values + vlan_values]),
                     ]
                 )
             ],

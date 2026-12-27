@@ -1742,4 +1742,52 @@ def cases() -> list[Case]:
         )
     )
 
+    v4_packet = sampled_frame(b"mpls")[14:]
+    v6_packet = sampled_frame(b"mpls", src="2001:db8::50")[14:]
+    top, bottom = label_entry(100, 0, False, 64), label_entry(200, 0, True, 64)
+    ethernet_v4 = ethernet + v4_packet
+    stacks = [
+        u32(bottom) + v4_packet,
+        u32(top) + u32(bottom) + v6_packet,
+        # A pseudowire, with a control word (RFC 4385).
+        u32(top) + u32(bottom) + u32(0) + ethernet_v4,
+        u32(top),
+    ]
+    out.append(
+        case(
+            "s5_sampled_header_mpls",
+            f"{SPEC}, header_protocol MPLS (13); RFC 3032 section 2.1",
+            "Sampled headers that start at an MPLS label stack: one label "
+            "and an IPv4 packet; two and an IPv6 packet; two and a "
+            "pseudowire's Ethernet frame after its control word; and a "
+            "stack cut before its bottom, whose packet is unknown. Then "
+            "the first in an Ethernet frame. The common flow is of the "
+            "packet the labels carry, and has MAC addresses only for the "
+            "Ethernet frame that was itself sampled.",
+            [
+                datagram(
+                    [
+                        *(
+                            simple_flow(n, [sampled_header(13, 100, 0, stack)])
+                            for n, stack in enumerate(stacks, 1)
+                        ),
+                        simple_flow(
+                            5,
+                            [
+                                sampled_header(
+                                    1, 118, 4, ethernet[:12] + b"\x88\x47" + stacks[0]
+                                )
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={
+                "sflow_245.header_protocol": ["13", "13", "13", "13", "1"],
+                "mpls.label": ["200", "100", "200", "100", "200", "100", "200"],
+            },
+            clean=False,
+        )
+    )
+
     return out

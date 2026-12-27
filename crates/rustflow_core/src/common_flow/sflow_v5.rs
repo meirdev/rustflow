@@ -75,6 +75,7 @@ fn add_header(flow: &mut CommonFlow, sampled: &SampledHeader) {
         HeaderProtocol::EthernetIso88023 => Protocol::Ethernet,
         HeaderProtocol::Ipv4 => Protocol::Ipv4,
         HeaderProtocol::Ipv6 => Protocol::Ipv6,
+        HeaderProtocol::Mpls => Protocol::Mpls,
         _ => return,
     };
     // The header is clipped; what was read before the end still counts.

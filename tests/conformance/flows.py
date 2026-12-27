@@ -10,7 +10,8 @@ The model follows these rules:
 - NetFlow v9 and IPFIX: each data record is a flow; the elements map to
   the flow's fields by their IANA name, a later element overwriting an
   earlier one except where it only fills a gap (octetTotalCount after
-  octetDeltaCount, minimumTTL after ipTTL, ipVersion after ethernetType) or
+  octetDeltaCount, minimumTTL after ipTTL, ipVersion after ethernetType,
+  dot1qVlanId after vlanId) or
   is the zero of an IP version the flow is not of. Times relative to the
   exporter's uptime need the packet's (v9) or the domain's
   systemInitTimeMilliseconds (IPFIX); 32-bit second counters take the era
@@ -27,8 +28,8 @@ The model follows these rules:
   read down to the transport header, and the other records fill in or
   overwrite what it gave.
 
-Of the tunnels inside a sampled header, only IP in IP and VXLAN are
-modeled; a case that needs another stops the generator.
+Of the tunnels inside a sampled header, only IP in IP, VXLAN and MPLS
+are modeled; a case that needs another stops the generator.
 """
 
 import ipaddress
@@ -512,6 +513,10 @@ def record_flow(
                 put("src_vlan", narrow(value, 16))
             case "postVlanId":
                 put("dst_vlan", narrow(value, 16))
+            case "dot1qVlanId":
+                fill("src_vlan", narrow(value, 16))
+            case "postDot1qVlanId":
+                fill("dst_vlan", narrow(value, 16))
             case "forwardingStatus":
                 put("forwarding_status", narrow(value, 32))
             case "flowStartSysUpTime":
@@ -630,6 +635,7 @@ def sflow_record(flow: dict, record: dict) -> None:
                 "ethernet_iso88023": "ethernet",
                 "ipv4": "ipv4",
                 "ipv6": "ipv6",
+                "mpls": "mpls",
             }.get(protocol)
             if start is not None:
                 dissect(flow, start, bytes.fromhex(record["header"]))
@@ -690,7 +696,9 @@ def after_ether_type(ether_type: int | None) -> str | None:
         return None
     if ether_type in (0x8100, 0x88A8, 0x9100):
         return "vlan"
-    if ether_type in (0x8847, 0x8848, 0x6558):
+    if ether_type in (0x8847, 0x8848):
+        return "mpls"
+    if ether_type == 0x6558:
         raise NotImplementedError(f"EtherType {ether_type:#06x} in a sampled header")
     return {ETHER_IPV4: "ipv4", ETHER_IPV6: "ipv6"}.get(ether_type, "other")
 
@@ -748,8 +756,8 @@ def dissect(flow: dict, protocol: str, data: bytes) -> None:
         the packet around it."""
         return destination is None and flow.get("dst_addr") is not None
 
-    # Inside VXLAN, whose ports are not the inner packet's, and whose inner
-    # frame is not the one sampled.
+    # Inside VXLAN or MPLS: the ports so far are not the inner packet's, and
+    # an inner frame is not the one sampled.
     tunneled = False
     while True:
         if protocol == "ethernet":
@@ -816,6 +824,22 @@ def dissect(flow: dict, protocol: str, data: bytes) -> None:
             assign("fragment_id", None)
             assign("fragment_offset", None)
             protocol = after_ip(payload) if isinstance(payload, int) else None
+        elif protocol == "mpls":
+            tunneled = True
+            bottom = False
+            while not bottom:
+                entry = take(4)
+                if len(entry) < 4:
+                    return
+                bottom = entry[2] & 1 == 1
+            # The labels do not say what they carry: a guess from its first
+            # four bits, 0 being a pseudowire's control word (RFC 4385).
+            if not data:
+                return
+            version = data[0] >> 4
+            if version == 0 and len(take(4)) < 4:
+                return
+            protocol = {4: "ipv4", 6: "ipv6"}.get(version, "ethernet")
         elif protocol == "udp":
             h = take(8)
             assign("src_port", u16(h, 0))
