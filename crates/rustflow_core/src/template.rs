@@ -2,6 +2,13 @@ use std::sync::Arc;
 
 use crate::information_element::{DataType, ElementId};
 
+/// Fields of no octets are allowed, but each still makes a [`Value`] in every
+/// record: without a limit, a template of thousands of them turns a small
+/// message into gigabytes.
+///
+/// [`Value`]: crate::value::Value
+const MAX_FIELDS_PER_OCTET: usize = 16;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Template {
@@ -66,4 +73,12 @@ impl TemplateRef {
 pub struct ResolvedTemplate<S = FieldSpecifier> {
     pub(crate) template: TemplateRef<S>,
     pub(crate) data_types: Box<[Option<DataType>]>,
+}
+
+impl<S> ResolvedTemplate<S> {
+    /// Whether records of at least `record_length` octets are safe to decode.
+    /// Those of no octets never are: any number of them fits in a set.
+    pub(crate) fn is_decodable(&self, record_length: usize) -> bool {
+        record_length > 0 && self.data_types.len() <= MAX_FIELDS_PER_OCTET * record_length
+    }
 }

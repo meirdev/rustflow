@@ -149,7 +149,7 @@ impl Parser {
             return undecoded();
         };
         let record_length = record_length(&resolved.template);
-        if record_length == 0 {
+        if !resolved.is_decodable(record_length) {
             return undecoded();
         }
 

@@ -116,16 +116,18 @@ impl Parser {
             if self.registry.get(element.id).is_some() || element.check().is_err() {
                 continue;
             }
-            // Inserting again also refreshes the expiry, like a resent
-            // template.
             let id = element.id;
             let learned = match self.learned.get_at(&id, self.now) {
                 Some(LearnedElement::Element(known)) if *known != element => {
                     LearnedElement::Conflicting
                 }
-                Some(LearnedElement::Conflicting) => LearnedElement::Conflicting,
+                // Not refreshed, so the conflict ends and the element is
+                // learned anew.
+                Some(LearnedElement::Conflicting) => continue,
                 _ => LearnedElement::Element(element),
             };
+            // Inserting again also refreshes the expiry, like a resent
+            // template.
             self.learned.insert_at(id, learned, self.now);
         }
     }
@@ -177,8 +179,7 @@ impl Parser {
             return undecoded();
         };
         let min_length = min_record_length(&resolved.template);
-        if min_length == 0 {
-            // Every record would be empty; there is nothing to decode.
+        if !resolved.is_decodable(min_length) {
             return undecoded();
         }
 
@@ -333,7 +334,10 @@ impl Parser {
         template_id: TemplateId,
         depth: usize,
     ) -> Result<ListRecords> {
-        Ok(match self.template(domain, template_id) {
+        let template = self
+            .template(domain, template_id)
+            .filter(|resolved| resolved.is_decodable(min_record_length(&resolved.template)));
+        Ok(match template {
             Some(template) => ListRecords::Decoded {
                 template: template.template.clone(),
                 records: parse_all(input, |input| {

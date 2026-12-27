@@ -75,6 +75,10 @@ output.
 rates and sFlow sequence numbers of two source ports of one address are kept
 apart with it, and shared without it.
 
+`test_parser_limits.py` checks what the parsers decide where the RFCs do not:
+how many empty fields a template may have, and when a conflict between two
+definitions of an element ends.
+
 ## Protocol conformance
 
 `test_conformance.py` replays the captures under `fixtures/conformance/`,
