@@ -45,10 +45,10 @@ pub fn run(args: ExportArgs) -> Result<()> {
         args.collector_host, args.collector_port
     );
     info!(
-        "  Active timeout: {}s, Inactive timeout: {}s",
+        "  Active timeout: {:?}, Inactive timeout: {:?}",
         args.active_timeout, args.inactive_timeout
     );
-    info!("  Template refresh: {}s", args.template_interval);
+    info!("  Template refresh: {:?}", args.template_interval);
     info!("  Sampling: {}", args.sampling());
     info!("  Mode: {:?}", args.mode);
     if let Some(filter) = args.filter() {

@@ -1,7 +1,9 @@
 use std::net::{SocketAddr, ToSocketAddrs};
+use std::time::Duration;
 
 use anyhow::Result;
 use clap::Args as ClapArgs;
+use rustflow_core::duration;
 
 use crate::capture::Backend;
 use crate::meter::Mode;
@@ -43,13 +45,13 @@ pub struct ExportArgs {
     #[arg(long, default_value = "1")]
     pub observation_domain_id: u32,
 
-    /// Active flow timeout in seconds
-    #[arg(long, default_value = "60")]
-    pub active_timeout: u64,
+    /// Active flow timeout, in seconds or with a unit (e.g. `2m`)
+    #[arg(long, default_value = "60", value_name = "DURATION", value_parser = duration::parse)]
+    pub active_timeout: Duration,
 
-    /// Inactive flow timeout in seconds
-    #[arg(long, default_value = "15")]
-    pub inactive_timeout: u64,
+    /// Inactive flow timeout, in seconds or with a unit (e.g. `30s`)
+    #[arg(long, default_value = "15", value_name = "DURATION", value_parser = duration::parse)]
+    pub inactive_timeout: Duration,
 
     /// Most flows kept at once; when the cache is full, the flows idle
     /// longest are exported early to make room
@@ -60,9 +62,9 @@ pub struct ExportArgs {
     )]
     pub max_flows: usize,
 
-    /// Template refresh interval in seconds
-    #[arg(long, default_value = "60")]
-    pub template_interval: u64,
+    /// Template refresh interval, in seconds or with a unit (e.g. `5m`)
+    #[arg(long, default_value = "60", value_name = "DURATION", value_parser = duration::parse)]
+    pub template_interval: Duration,
 
     /// Sampling packet interval
     #[arg(long, default_value = "1", value_parser = clap::value_parser!(u32).range(1..))]

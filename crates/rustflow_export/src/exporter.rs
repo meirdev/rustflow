@@ -1,6 +1,6 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use jiff::Timestamp;
@@ -73,7 +73,7 @@ impl Exporter {
     }
 
     pub fn should_send_template(&self) -> bool {
-        self.last_template_send.elapsed() >= Duration::from_secs(self.args.template_interval)
+        self.last_template_send.elapsed() >= self.args.template_interval
     }
 
     /// Sends one message with `sets`, which hold `records` data records;

@@ -66,7 +66,7 @@ The default is `1`.
 
 Templates are periodically re-sent according to `--template-interval`.
 
-The default interval is `30` seconds.
+The default interval is `30` seconds. It can also be given with a unit, such as `5m`.
 
 ```bash
 rustflow generate \

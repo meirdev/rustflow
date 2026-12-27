@@ -93,11 +93,11 @@ pub struct FlowCache {
 }
 
 impl FlowCache {
-    pub fn new(active_timeout: u64, inactive_timeout: u64, max_flows: usize) -> Self {
+    pub fn new(active_timeout: Duration, inactive_timeout: Duration, max_flows: usize) -> Self {
         Self {
             flows: HashMap::new(),
-            active_timeout: Duration::from_secs(active_timeout),
-            inactive_timeout: Duration::from_secs(inactive_timeout),
+            active_timeout,
+            inactive_timeout,
             max_flows,
             evicted: Vec::new(),
         }
@@ -188,6 +188,9 @@ impl FlowCache {
 mod tests {
     use super::*;
 
+    const ACTIVE: Duration = Duration::from_secs(60);
+    const INACTIVE: Duration = Duration::from_secs(15);
+
     fn key(source_port: u16) -> FlowKey {
         FlowKey {
             source_ip: [10, 0, 0, 1].into(),
@@ -200,7 +203,7 @@ mod tests {
 
     /// A cache of `ports` flows, last seen in port order.
     fn full_cache(ports: u16) -> FlowCache {
-        let mut cache = FlowCache::new(60, 15, usize::from(ports));
+        let mut cache = FlowCache::new(ACTIVE, INACTIVE, usize::from(ports));
         let now = Instant::now();
         for port in 0..ports {
             cache.update_flow(key(port), 100, 0, Seen::now());
@@ -246,7 +249,7 @@ mod tests {
 
     #[test]
     fn the_table_shrinks_once_a_burst_has_expired() {
-        let mut cache = FlowCache::new(60, 0, 1 << 20);
+        let mut cache = FlowCache::new(ACTIVE, Duration::ZERO, 1 << 20);
         for port in 0..50_000 {
             cache.update_flow(key(port), 100, 0, Seen::now());
         }
@@ -258,7 +261,7 @@ mod tests {
 
     #[test]
     fn timeouts_follow_the_monotonic_clock_not_the_capture_time() {
-        let mut cache = FlowCache::new(60, 15, 16);
+        let mut cache = FlowCache::new(ACTIVE, INACTIVE, 16);
         let start = Instant::now();
         // Capture times far before and after the monotonic clock's view.
         let long_ago = Timestamp::UNIX_EPOCH;

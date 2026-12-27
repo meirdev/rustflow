@@ -6,10 +6,10 @@ use std::time::Duration;
 use anyhow::{Result, bail};
 use clap::builder::PossibleValue;
 use clap::{Args as ClapArgs, ValueEnum};
+use rustflow_core::duration;
 use rustflow_detect::AlertCommand;
 use strum::VariantArray;
 
-use crate::duration;
 use crate::extra_field::ExtraFieldArg;
 use crate::sink::{
     LEVEL_3_MINUTES, MAX_PARTITION_LEVEL, OutputFormat, Partitioning, Serialization, SinkConfig,

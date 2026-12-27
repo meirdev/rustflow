@@ -12,6 +12,7 @@ use jiff::{SignedDuration, Timestamp};
 use rand::Rng;
 use rand::distr::uniform::SampleUniform;
 use rand::seq::IndexedRandom;
+use rustflow_core::duration;
 use rustflow_core::information_element::{ElementId, Registry};
 use rustflow_core::ipfix::{
     DataSet, FieldSpecifier, Header, OptionsTemplate, Packet, Set, Template, VERSION, encode_packet,
@@ -147,9 +148,9 @@ pub struct GenerateArgs {
     #[arg(long, default_value = "1")]
     observation_domain_id: u32,
 
-    /// Template refresh interval in seconds
-    #[arg(long, default_value = "30")]
-    template_interval: u64,
+    /// Template refresh interval, in seconds or with a unit (e.g. `5m`)
+    #[arg(long, default_value = "30", value_name = "DURATION", value_parser = duration::parse)]
+    template_interval: Duration,
 
     /// Source IP CIDR range (e.g. 10.0.0.0/8 or 2001:db8::/32)
     #[arg(long, default_value = "10.0.0.0/8")]
@@ -449,7 +450,6 @@ pub fn run(args: GenerateArgs) -> anyhow::Result<()> {
         Duration::ZERO
     };
 
-    let template_interval = Duration::from_secs(args.template_interval);
     let mut last_template = Instant::now();
     let mut packets_sent: u64 = 0;
     let mut total_flows: u64 = 0;
@@ -459,7 +459,7 @@ pub fn run(args: GenerateArgs) -> anyhow::Result<()> {
     let mut next_deadline = Instant::now();
 
     loop {
-        if last_template.elapsed() >= template_interval {
+        if last_template.elapsed() >= args.template_interval {
             generator.send_templates()?;
             generator.send_options()?;
             last_template = Instant::now();

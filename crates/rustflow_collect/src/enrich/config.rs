@@ -4,9 +4,8 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use rustflow_core::common_flow::CommonFlow;
-use rustflow_core::for_each_flow_field;
+use rustflow_core::{duration, for_each_flow_field};
 
-use crate::duration;
 use crate::enrich::{Error, Key, ReloadPolicy, Result};
 use crate::field::{Field, Kind, Value};
 

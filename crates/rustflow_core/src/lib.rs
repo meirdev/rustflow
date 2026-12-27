@@ -1,4 +1,5 @@
 pub mod common_flow;
+pub mod duration;
 pub mod information_element;
 pub mod ipfix;
 pub mod mac_address;

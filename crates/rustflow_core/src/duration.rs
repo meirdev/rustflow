@@ -4,7 +4,7 @@ use jiff::{Span, SpanRelativeTo};
 
 /// A number of seconds, or a duration with units such as `90s`, `10m`,
 /// `1h30m` or `7d`.
-pub(crate) fn parse(value: &str) -> Result<Duration, String> {
+pub fn parse(value: &str) -> Result<Duration, String> {
     if let Ok(seconds) = value.parse::<u32>() {
         return Ok(Duration::from_secs(seconds.into()));
     }

@@ -39,7 +39,8 @@ The default observation domain ID is `1`.
 
 ## Flow Timeouts
 
-The exporter uses active and inactive timeouts to determine when flows are exported.
+The exporter uses active and inactive timeouts to determine when flows are exported. They are
+given in seconds, or with a unit such as `90s` or `2m`.
 
 ### Active Timeout
 
@@ -78,7 +79,7 @@ The default is `262144` flows.
 IPFIX templates, and the sampling rate with them, are periodically re-exported using
 `--template-interval`.
 
-The default refresh interval is `60` seconds.
+The default refresh interval is `60` seconds. It takes a unit too, such as `5m`.
 
 ```bash
 rustflow export \
