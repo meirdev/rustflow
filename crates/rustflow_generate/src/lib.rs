@@ -18,7 +18,7 @@ use rustflow_core::information_element::{ElementId, Registry};
 use rustflow_core::ipfix::{
     DataSet, FieldSpecifier, Header, OptionsTemplate, Packet, Set, Template, VERSION, encode_packet,
 };
-use rustflow_core::net::tcp_flag;
+use rustflow_core::net::{ip_protocol, tcp_flag};
 use rustflow_core::value::Value;
 
 const FLOW_TEMPLATE_ID: u16 = 256;
@@ -40,10 +40,13 @@ fn random_ip_in_cidr(cidr: &IpNet, rng: &mut impl Rng) -> IpAddr {
 }
 
 fn parse_protocol(value: &str) -> Result<u8, String> {
-    value
-        .trim()
-        .parse::<u8>()
-        .map_err(|_| format!("invalid protocol number '{}'", value.trim()))
+    let value = value.trim();
+    match ip_protocol(value) {
+        Some(number) => Ok(number),
+        None => value
+            .parse()
+            .map_err(|_| format!("invalid protocol '{value}'")),
+    }
 }
 
 fn parse_tcp_flag(value: &str) -> Result<u16, String> {
@@ -155,7 +158,8 @@ pub struct GenerateArgs {
     #[arg(long, default_value = "192.168.0.0/16")]
     dst_cidr: IpNet,
 
-    /// Comma-separated list of protocol numbers (e.g. 6,17 for TCP,UDP)
+    /// Comma-separated list of protocols, by name or number (e.g. tcp,udp or
+    /// 6,17)
     #[arg(long, default_value = "6,17", value_delimiter = ',', value_parser = parse_protocol)]
     protocols: Vec<u8>,
 
@@ -272,7 +276,7 @@ impl IpfixGenerator {
             anyhow::bail!("--src-cidr and --dst-cidr must use the same IP address family");
         }
         if args.protocols.is_empty() {
-            anyhow::bail!("--protocols must contain at least one protocol number");
+            anyhow::bail!("--protocols must contain at least one protocol");
         }
 
         // `--collector-host` may be an IP address or a hostname (e.g. a compose

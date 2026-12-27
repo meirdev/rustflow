@@ -37,9 +37,32 @@ const IP_PROTOCOL_TCP: u8 = 6;
 const IP_PROTOCOL_UDP: u8 = 17;
 const IP_PROTOCOL_IPV6: u8 = 41;
 const IP_PROTOCOL_GRE: u8 = 47;
+const IP_PROTOCOL_ESP: u8 = 50;
+const IP_PROTOCOL_AH: u8 = 51;
 const IP_PROTOCOL_ICMPV6: u8 = 58;
+const IP_PROTOCOL_SCTP: u8 = 132;
 /// MPLS in IP (RFC 4023).
 const IP_PROTOCOL_MPLS: u8 = 137;
+
+const IP_PROTOCOLS: [(&str, u8); 9] = [
+    ("icmp", IP_PROTOCOL_ICMP),
+    ("tcp", IP_PROTOCOL_TCP),
+    ("udp", IP_PROTOCOL_UDP),
+    ("gre", IP_PROTOCOL_GRE),
+    ("esp", IP_PROTOCOL_ESP),
+    ("ah", IP_PROTOCOL_AH),
+    ("icmp6", IP_PROTOCOL_ICMPV6),
+    ("ipv6-icmp", IP_PROTOCOL_ICMPV6),
+    ("sctp", IP_PROTOCOL_SCTP),
+];
+
+/// The number of the IP protocol `name`, in either case.
+pub fn ip_protocol(name: &str) -> Option<u8> {
+    IP_PROTOCOLS
+        .iter()
+        .find(|(protocol, _)| protocol.eq_ignore_ascii_case(name))
+        .map(|&(_, number)| number)
+}
 
 const UDP_PORT_VXLAN: u16 = 4789;
 const UDP_PORT_GENEVE: u16 = 6081;
@@ -118,4 +141,18 @@ fn clipped<'a>(input: &mut &'a [u8], length: usize) -> &'a [u8] {
 
 fn octets_at<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
     bytes.get(at..)?.first_chunk().copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ip_protocols_are_named_in_either_case() {
+        assert_eq!(ip_protocol("tcp"), Some(6));
+        assert_eq!(ip_protocol("UDP"), Some(17));
+        assert_eq!(ip_protocol("icmp6"), ip_protocol("ipv6-icmp"));
+        assert_eq!(ip_protocol("6"), None);
+        assert_eq!(ip_protocol(""), None);
+    }
 }

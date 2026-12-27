@@ -7,7 +7,7 @@ use std::ops::RangeInclusive;
 use anyhow::{Context, Result, bail, ensure};
 use ipnet::{IpNet, Ipv4Net};
 use jiff::SignedDuration;
-use rustflow_core::net::tcp_flag;
+use rustflow_core::net::{ip_protocol, tcp_flag};
 use serde::{Deserialize, Serialize};
 
 use crate::matcher::TcpFlags;
@@ -174,21 +174,10 @@ pub(crate) fn ports(value: &Scalar) -> Result<RangeInclusive<u16>> {
 }
 
 pub(crate) fn protocol(value: &Scalar) -> Result<u8> {
-    if let Scalar::Text(text) = value {
-        let number = match text.trim().to_ascii_lowercase().as_str() {
-            "icmp" => Some(1),
-            "tcp" => Some(6),
-            "udp" => Some(17),
-            "gre" => Some(47),
-            "esp" => Some(50),
-            "ah" => Some(51),
-            "icmp6" | "ipv6-icmp" => Some(58),
-            "sctp" => Some(132),
-            _ => None,
-        };
-        if let Some(number) = number {
-            return Ok(number);
-        }
+    if let Scalar::Text(text) = value
+        && let Some(number) = ip_protocol(text.trim())
+    {
+        return Ok(number);
     }
     number(value).with_context(|| {
         format!(

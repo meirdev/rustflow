@@ -103,7 +103,8 @@ rustflow generate \
 
 ## Protocols
 
-Use `--protocols` to specify a comma-separated list of IP protocol numbers.
+Use `--protocols` to specify a comma-separated list of IP protocols, each a number or one of
+the names `tcp`, `udp`, `icmp`, `icmp6`, `gre`, `esp`, `ah` and `sctp`.
 
 By default, RustFlow generates TCP and UDP traffic:
 
@@ -115,14 +116,14 @@ For example, to generate only TCP flows:
 
 ```bash
 rustflow generate \
-  --protocols 6
+  --protocols tcp
 ```
 
 Or TCP, UDP, and ICMP:
 
 ```bash
 rustflow generate \
-  --protocols 6,17,1
+  --protocols tcp,udp,icmp
 ```
 
 ## Port Ranges
