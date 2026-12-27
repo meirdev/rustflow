@@ -9,6 +9,7 @@ use super::*;
 pub enum EncodeError {
     BufferTooSmall { needed: usize, remaining: usize },
     Sampling(Sampling),
+    TooManyRecords { count: usize },
 }
 
 impl fmt::Display for EncodeError {
@@ -22,14 +23,22 @@ impl fmt::Display for EncodeError {
                 f,
                 "sampling mode {mode} and interval {interval} do not fit in 2 and 14 bits"
             ),
+            Self::TooManyRecords { count } => {
+                write!(f, "{count} flow records are more than the count holds")
+            }
         }
     }
 }
 
 impl std::error::Error for EncodeError {}
 
+/// Writes a packet, its count being the number of its flow records whatever
+/// the header says.
 pub fn encode_packet(out: &mut impl BufMut, packet: &Packet) -> Result<usize, EncodeError> {
-    let needed = HEADER_LENGTH + packet.flow_records.len() * RECORD_LENGTH;
+    let records = packet.flow_records.len();
+    let count =
+        u16::try_from(records).map_err(|_| EncodeError::TooManyRecords { count: records })?;
+    let needed = HEADER_LENGTH + records * RECORD_LENGTH;
     let remaining = out.remaining_mut();
     if remaining < needed {
         return Err(EncodeError::BufferTooSmall { needed, remaining });
@@ -40,7 +49,7 @@ pub fn encode_packet(out: &mut impl BufMut, packet: &Packet) -> Result<usize, En
         header,
         flow_records,
     } = packet;
-    put_header(out, header, sampling);
+    put_header(out, header, count, sampling);
     for record in flow_records {
         put_flow_record(out, record);
     }
@@ -55,10 +64,10 @@ fn sampling_word(sampling: Sampling) -> Result<u16, EncodeError> {
     Ok((u16::from(mode) << 14) | interval)
 }
 
-fn put_header(out: &mut impl BufMut, header: &Header, sampling: u16) {
+fn put_header(out: &mut impl BufMut, header: &Header, count: u16, sampling: u16) {
     let Header {
         version,
-        count,
+        count: _,
         sys_uptime,
         unix_secs,
         unix_nsecs,
