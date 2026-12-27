@@ -312,7 +312,7 @@ fn encode_record(
                 data_type,
             });
         }
-        encode_value(out, value, length).map_err(|error| EncodeError::Value {
+        encode_value(out, value, *data_type, length).map_err(|error| EncodeError::Value {
             template_id,
             field,
             error,

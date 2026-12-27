@@ -14,6 +14,7 @@ pub struct BasicList {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SubTemplateList {
     pub semantic: ListSemantic,
+    #[cfg_attr(feature = "serde", serde(flatten))]
     pub records: ListRecords,
 }
 
@@ -25,7 +26,6 @@ pub struct SubTemplateMultiList {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub enum ListRecords {
     Decoded {
         template: TemplateRef,
@@ -33,7 +33,6 @@ pub enum ListRecords {
     },
     Undecoded {
         template_id: u16,
-        #[cfg_attr(feature = "serde", serde(serialize_with = "hex::serialize"))]
         data: Vec<u8>,
     },
 }

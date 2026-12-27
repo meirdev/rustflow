@@ -403,7 +403,7 @@ impl Encoder<'_> {
         at.check_type(data_type, value)?;
         if length != VARIABLE_LENGTH {
             let start = self.out.len();
-            self.encode_content(at, value, Some(length))?;
+            self.encode_content(at, value, data_type, Some(length))?;
             // Only a list can come out another length than asked.
             if self.out.len() - start != usize::from(length) {
                 return Err(at.value_error(value::EncodeError::InvalidLength { length }));
@@ -415,7 +415,7 @@ impl Encoder<'_> {
         // content turns out to be longer.
         let prefix_at = self.out.len();
         self.out.put_u8(0);
-        self.encode_content(at, value, None)?;
+        self.encode_content(at, value, data_type, None)?;
         let content = self.out.len() - prefix_at - 1;
         if content < usize::from(LONG_LENGTH) {
             self.out[prefix_at] = content as u8;
@@ -428,7 +428,13 @@ impl Encoder<'_> {
         Ok(())
     }
 
-    fn encode_content(&mut self, at: Field, value: &Value, length: Option<u16>) -> Result {
+    fn encode_content(
+        &mut self,
+        at: Field,
+        value: &Value,
+        data_type: Option<DataType>,
+        length: Option<u16>,
+    ) -> Result {
         match value {
             Value::BasicList(list) => self.encode_basic_list(at, list),
             Value::SubTemplateList(list) => {
@@ -453,7 +459,8 @@ impl Encoder<'_> {
                         u16::try_from(natural).map_err(|_| at.too_long(natural))?
                     }
                 };
-                encode_value(&mut self.out, value, length).map_err(|error| at.value_error(error))
+                encode_value(&mut self.out, value, data_type, length)
+                    .map_err(|error| at.value_error(error))
             }
         }
     }

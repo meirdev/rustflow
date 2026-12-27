@@ -66,10 +66,31 @@ impl DataType {
             Value::OctetArray(_) | Value::Null => true,
         }
     }
+
+    /// The octets of an integer or a float of this type, the most a field of
+    /// it may take (RFC 7011 §6.2); 0 for the other types.
+    fn number_length(self) -> usize {
+        match self {
+            Self::Unsigned8 | Self::Signed8 => 1,
+            Self::Unsigned16 | Self::Signed16 => 2,
+            Self::Unsigned32 | Self::Signed32 | Self::Float32 => 4,
+            Self::Unsigned64 | Self::Signed64 | Self::Float64 => 8,
+            Self::Unsigned256 => 32,
+            _ => 0,
+        }
+    }
 }
 
-pub fn encode_value(out: &mut impl BufMut, value: &Value, length: u16) -> Result<(), EncodeError> {
-    out.put_slice(octets(value, length)?.as_slice());
+/// Writes `value` in a field of `length` octets. An integer or a float may be
+/// of fewer octets than the field, up to those of `data_type`, the type of the
+/// field's element, if it is known.
+pub fn encode_value(
+    out: &mut impl BufMut,
+    value: &Value,
+    data_type: Option<DataType>,
+    length: u16,
+) -> Result<(), EncodeError> {
+    out.put_slice(octets(value, data_type, length)?.as_slice());
     Ok(())
 }
 
@@ -98,18 +119,24 @@ impl Octets<'_> {
     }
 }
 
-fn octets(value: &Value, length: u16) -> Result<Octets<'_>, EncodeError> {
+fn octets(
+    value: &Value,
+    data_type: Option<DataType>,
+    length: u16,
+) -> Result<Octets<'_>, EncodeError> {
     let invalid = EncodeError::InvalidLength { length };
     let exactly = |size: usize| (usize::from(length) == size).then_some(()).ok_or(invalid);
+    let type_length = data_type.map_or(0, DataType::number_length);
+    let up_to = |size: usize| size.max(type_length);
 
     Ok(match value {
-        Value::Unsigned8(v) => unsigned(u64::from(*v), 1, length)?,
-        Value::Unsigned16(v) => unsigned(u64::from(*v), 2, length)?,
-        Value::Unsigned32(v) => unsigned(u64::from(*v), 4, length)?,
-        Value::Unsigned64(v) => unsigned(*v, 8, length)?,
-        Value::Signed8(v) => signed(i64::from(*v), 1, length)?,
-        Value::Signed16(v) => signed(i64::from(*v), 2, length)?,
-        Value::Signed32(v) => signed(i64::from(*v), 4, length)?,
+        Value::Unsigned8(v) => unsigned(u64::from(*v), up_to(1), length)?,
+        Value::Unsigned16(v) => unsigned(u64::from(*v), up_to(2), length)?,
+        Value::Unsigned32(v) => unsigned(u64::from(*v), up_to(4), length)?,
+        Value::Unsigned64(v) => unsigned(*v, up_to(8), length)?,
+        Value::Signed8(v) => signed(i64::from(*v), up_to(1), length)?,
+        Value::Signed16(v) => signed(i64::from(*v), up_to(2), length)?,
+        Value::Signed32(v) => signed(i64::from(*v), up_to(4), length)?,
         Value::Signed64(v) => signed(*v, 8, length)?,
         Value::Unsigned256(v) => {
             let size = usize::from(length);
@@ -119,10 +146,11 @@ fn octets(value: &Value, length: u16) -> Result<Octets<'_>, EncodeError> {
             Octets::Borrowed(&v[32 - size..])
         }
 
-        Value::Float32(v) => {
-            exactly(4)?;
-            Octets::inline(&v.to_be_bytes())
-        }
+        Value::Float32(v) => match length {
+            4 => Octets::inline(&v.to_be_bytes()),
+            8 if type_length == 8 => Octets::inline(&f64::from(*v).to_be_bytes()),
+            _ => return Err(invalid),
+        },
         Value::Float64(v) => match length {
             8 => Octets::inline(&v.to_be_bytes()),
             4 if v.is_nan() || f64::from(*v as f32) == *v => {
@@ -206,11 +234,13 @@ pub fn natural_length(value: &Value) -> Option<usize> {
 
 fn unsigned(value: u64, size: usize, length: u16) -> Result<Octets<'static>, EncodeError> {
     let octets = usize::from(length);
-    let fits = (1..=size).contains(&octets) && (octets == 8 || value >> (8 * octets) == 0);
+    let fits = (1..=size).contains(&octets) && (octets >= 8 || value >> (8 * octets) == 0);
     if !fits {
         return Err(EncodeError::InvalidLength { length });
     }
-    Ok(Octets::inline(&value.to_be_bytes()[8 - octets..]))
+    let mut buf = [0; 32];
+    buf[24..].copy_from_slice(&value.to_be_bytes());
+    Ok(Octets::inline(&buf[32 - octets..]))
 }
 
 fn signed(value: i64, size: usize, length: u16) -> Result<Octets<'static>, EncodeError> {
@@ -234,7 +264,7 @@ mod tests {
 
     fn encoded(value: &Value, length: u16) -> std::result::Result<Vec<u8>, EncodeError> {
         let mut out = Vec::new();
-        encode_value(&mut out, value, length)?;
+        encode_value(&mut out, value, None, length)?;
         Ok(out)
     }
 
@@ -259,6 +289,44 @@ mod tests {
         assert_eq!(encoded(&Value::Unsigned8(0), 0), invalid(0));
         assert_eq!(encoded(&Value::Signed64(1), 9), invalid(9));
         assert_eq!(encoded(&Value::Signed8(0), 0), invalid(0));
+    }
+
+    #[test]
+    fn numbers_fill_a_field_up_to_the_length_of_its_type() {
+        let encoded = |value, data_type, length| {
+            let mut out = Vec::new();
+            encode_value(&mut out, &value, Some(data_type), length).map(|()| out)
+        };
+        assert_eq!(
+            encoded(Value::Unsigned16(443), DataType::Unsigned64, 4),
+            Ok(vec![0, 0, 1, 187])
+        );
+        assert_eq!(
+            encoded(Value::Unsigned8(7), DataType::Unsigned256, 32),
+            Ok([vec![0; 31], vec![7]].concat())
+        );
+        assert_eq!(
+            encoded(Value::Signed8(-2), DataType::Signed32, 4),
+            Ok(vec![0xff, 0xff, 0xff, 0xfe])
+        );
+        assert_eq!(
+            encoded(Value::Float32(1.5), DataType::Float64, 8),
+            Ok(1.5f64.to_be_bytes().to_vec())
+        );
+
+        let invalid = |length| Err(EncodeError::InvalidLength { length });
+        assert_eq!(
+            encoded(Value::Unsigned8(6), DataType::Unsigned16, 4),
+            invalid(4)
+        );
+        assert_eq!(
+            encoded(Value::Signed8(1), DataType::Signed64, 9),
+            invalid(9)
+        );
+        assert_eq!(
+            encoded(Value::Float32(1.5), DataType::Float32, 8),
+            invalid(8)
+        );
     }
 
     #[test]
@@ -287,7 +355,7 @@ mod tests {
     #[test]
     fn errors_write_nothing() {
         let mut out = vec![0xff];
-        assert!(encode_value(&mut out, &Value::Unsigned16(1), 4).is_err());
+        assert!(encode_value(&mut out, &Value::Unsigned16(1), None, 4).is_err());
         assert_eq!(out, [0xff]);
     }
 

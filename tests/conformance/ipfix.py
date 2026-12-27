@@ -48,6 +48,7 @@ NAMES = {
     150: "flowStartSeconds",
     151: "flowEndSeconds",
     152: "flowStartMilliseconds",
+    153: "flowEndMilliseconds",
     154: "flowStartMicroseconds",
     155: "flowEndMicroseconds",
     156: "flowStartNanoseconds",
@@ -2385,6 +2386,44 @@ def encodings() -> list[Case]:
     """RFC 7011 section 6, RFC 7012 and RFC 7373: values at the edges of
     their encodings."""
     out = []
+
+    times = [(152, 8), (153, 8)]
+    out.append(
+        case(
+            "s6_1_8_milliseconds_past_the_year_9999",
+            "RFC 7011 section 6.1.8; RFC 7373 section 4.8",
+            "dateTimeMilliseconds counts milliseconds for some 500 million "
+            "years, while its text form has a year of four digits. A time "
+            "past the year 9999, such as microseconds sent for "
+            "milliseconds, has no text: the packet shows the number as "
+            "sent and the flow has no such time. The record after it is "
+            "read.",
+            [
+                message(
+                    [
+                        templates(template(256, times)),
+                        data(
+                            256,
+                            names(times),
+                            [
+                                [U(1_700_000_000_000_000, 8), U(2**64 - 1, 8)],
+                                [
+                                    Pair(
+                                        (1_700_000_000_000).to_bytes(8, "big"),
+                                        "2023-11-14T22:13:20.000",
+                                    ),
+                                    Pair(
+                                        (1_700_000_000_500).to_bytes(8, "big"),
+                                        "2023-11-14T22:13:20.500",
+                                    ),
+                                ],
+                            ],
+                        ),
+                    ]
+                )
+            ],
+        )
+    )
 
     not_reducible = [(8, 2), (56, 4), (152, 4), (150, 8), (311, 2), (10, 4)]
     out.append(

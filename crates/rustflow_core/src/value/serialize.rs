@@ -14,7 +14,6 @@ impl Serialize for Value {
             Self::Unsigned16(v) => serializer.serialize_u16(*v),
             Self::Unsigned32(v) => serializer.serialize_u32(*v),
             Self::Unsigned64(v) => serializer.serialize_u64(*v),
-            Self::Unsigned256(v) => serializer.serialize_str(&format!("0x{}", hex::encode(&v[..]))),
             Self::Signed8(v) => serializer.serialize_i8(*v),
             Self::Signed16(v) => serializer.serialize_i16(*v),
             Self::Signed32(v) => serializer.serialize_i32(*v),
@@ -31,9 +30,15 @@ impl Serialize for Value {
             Self::MacAddress(v) => v.serialize(serializer),
             Self::OctetArray(v) => hex::serialize(v, serializer),
             Self::String(v) => serializer.serialize_str(v),
-            // RFC 7373 §4.8: in UTC, without an offset.
-            Self::DateTimeSeconds(_)
-            | Self::DateTimeMilliseconds(_)
+            // RFC 7373 §4.8 writes a year in four digits, so a time past 9999
+            // has no text and is given as the number it is.
+            Self::DateTimeMilliseconds(millis) => match self.to_text() {
+                Ok(text) => serializer.serialize_str(&text),
+                Err(_) => serializer.serialize_u64(*millis),
+            },
+            // RFC 7373 §4.8: in UTC, without an offset; §4.2: in hexadecimal.
+            Self::Unsigned256(_)
+            | Self::DateTimeSeconds(_)
             | Self::DateTimeMicroseconds(_)
             | Self::DateTimeNanoseconds(_) => match self.to_text() {
                 Ok(text) => serializer.serialize_str(&text),
@@ -42,60 +47,36 @@ impl Serialize for Value {
             Self::Ipv4Address(v) => serializer.collect_str(v),
             Self::Ipv6Address(v) => serializer.collect_str(v),
             Self::BasicList(list) => list.serialize(serializer),
-            Self::SubTemplateList(list) => {
-                let mut map = serializer.serialize_map(Some(3))?;
-                map.serialize_entry("semantic", &list.semantic)?;
-                serialize_group(&mut map, &list.records)?;
-                map.end()
-            }
-            Self::SubTemplateMultiList(list) => {
-                let mut map = serializer.serialize_map(Some(2))?;
-                map.serialize_entry("semantic", &list.semantic)?;
-                map.serialize_entry("groups", &Groups(&list.groups))?;
-                map.end()
-            }
+            Self::SubTemplateList(list) => list.serialize(serializer),
+            Self::SubTemplateMultiList(list) => list.serialize(serializer),
             Self::Null => serializer.serialize_unit(),
         }
     }
 }
 
-struct Groups<'a>(&'a [ListRecords]);
-
-impl Serialize for Groups<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(Group))
-    }
-}
-
-struct Group<'a>(&'a ListRecords);
-
-impl Serialize for Group<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(2))?;
-        serialize_group(&mut map, self.0)?;
-        map.end()
-    }
-}
-
 /// The template ID and the records, or for a template the collector does
 /// not have, the octets: RFC 7011 §9 has it note what it cannot read.
-fn serialize_group<M: SerializeMap>(map: &mut M, group: &ListRecords) -> Result<(), M::Error> {
-    match group {
-        ListRecords::Decoded { template, records } => {
-            map.serialize_entry("template_id", &template.template_id())?;
-            let shape = Shape::new(template_keys(template));
-            map.serialize_entry(
-                "records",
-                &Records {
-                    shape: &shape,
-                    records,
-                },
-            )
+impl Serialize for ListRecords {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(2))?;
+        match self {
+            Self::Decoded { template, records } => {
+                map.serialize_entry("template_id", &template.template_id())?;
+                let shape = Shape::new(template_keys(template));
+                map.serialize_entry(
+                    "records",
+                    &Records {
+                        shape: &shape,
+                        records,
+                    },
+                )?;
+            }
+            Self::Undecoded { template_id, data } => {
+                map.serialize_entry("template_id", template_id)?;
+                map.serialize_entry("data", &hex::encode(data))?;
+            }
         }
-        ListRecords::Undecoded { template_id, data } => {
-            map.serialize_entry("template_id", template_id)?;
-            map.serialize_entry("data", &hex::encode(data))
-        }
+        map.end()
     }
 }
 
