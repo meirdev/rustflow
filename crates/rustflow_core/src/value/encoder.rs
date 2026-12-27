@@ -180,8 +180,10 @@ fn unsigned(value: u64, size: usize, length: u16) -> Result<Octets<'static>, Enc
 
 fn signed(value: i64, size: usize, length: u16) -> Result<Octets<'static>, EncodeError> {
     let octets = usize::from(length);
-    let shift = 64 - 8 * octets as u32;
-    let fits = (1..=size).contains(&octets) && (value << shift) >> shift == value;
+    let fits = (1..=size).contains(&octets) && {
+        let shift = 64 - 8 * octets;
+        (value << shift) >> shift == value
+    };
     if !fits {
         return Err(EncodeError::InvalidLength { length });
     }
@@ -222,6 +224,8 @@ mod tests {
         // Longer than the type, or empty.
         assert_eq!(encoded(&Value::Unsigned16(1), 4), invalid(4));
         assert_eq!(encoded(&Value::Unsigned8(0), 0), invalid(0));
+        assert_eq!(encoded(&Value::Signed64(1), 9), invalid(9));
+        assert_eq!(encoded(&Value::Signed8(0), 0), invalid(0));
     }
 
     #[test]
