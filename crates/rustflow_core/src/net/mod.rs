@@ -100,30 +100,6 @@ impl Protocol {
         }
     }
 
-    /// The IP protocol number, the reverse of
-    /// [`from_ip_protocol`](Self::from_ip_protocol); `None` for what is not
-    /// carried over IP by a protocol number, such as a fragment.
-    pub fn ip_protocol(self) -> Option<u8> {
-        Some(match self {
-            Self::Ipv4 => IP_PROTOCOL_IPV4,
-            Self::Ipv6 => IP_PROTOCOL_IPV6,
-            Self::Icmp => IP_PROTOCOL_ICMP,
-            Self::Icmpv6 => IP_PROTOCOL_ICMPV6,
-            Self::Tcp => IP_PROTOCOL_TCP,
-            Self::Udp => IP_PROTOCOL_UDP,
-            Self::Gre => IP_PROTOCOL_GRE,
-            Self::Mpls => IP_PROTOCOL_MPLS,
-            Self::IpProtocol(protocol) => protocol,
-            Self::Ethernet
-            | Self::Vlan
-            | Self::Vxlan
-            | Self::Geneve
-            | Self::EtherType(_)
-            | Self::UdpPort(_)
-            | Self::Fragment => return None,
-        })
-    }
-
     /// By UDP destination port.
     pub fn from_udp_port(port: u16) -> Self {
         match port {

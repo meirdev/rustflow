@@ -65,8 +65,8 @@ pub(super) fn dissect(flow: &mut CommonFlow, mut protocol: Protocol, input: &mut
                 flow.etype = Some(ETHER_TYPE_IPV6);
                 flow.src_addr = ip.source().map(IpAddr::from);
                 flow.dst_addr = ip.destination().map(IpAddr::from);
-                // After the extension headers; unknown past a fragment.
-                flow.proto = ip.protocol().and_then(Protocol::ip_protocol);
+                // After the extension headers.
+                flow.proto = ip.upper_layer_protocol();
                 flow.ip_tos = ip.traffic_class();
                 flow.ip_ttl = ip.hop_limit();
                 flow.ipv6_flow_label = ip.flow_label();

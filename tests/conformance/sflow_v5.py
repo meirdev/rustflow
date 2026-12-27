@@ -1790,4 +1790,46 @@ def cases() -> list[Case]:
         )
     )
 
+    # A UDP datagram in two fragments: the first has the UDP header, the
+    # second starts in the middle of the payload.
+    ports = bytes([0x9C, 0x40, 0xC3, 0x50]) + bytes([0x0B, 0xB8, 0, 0])
+    v4_fragment = bytes([0x45, 0, 0x05, 0xDC, 0, 7])
+    v4_addresses = bytes([64, 17, 0, 0]) + ip("192.0.2.50") + ip("198.51.100.60")
+    v6_header = bytes([0x60, 0, 0, 0, 0x05, 0xB0, 44, 64])
+    v6_header += ip("2001:db8::50") + ip("2001:db8::60")
+    ethernet_v6 = ethernet[:12] + b"\x86\xdd"
+    fragments = [
+        ethernet + v4_fragment + bytes([0x20, 0]) + v4_addresses + ports,
+        ethernet + v4_fragment + bytes([0, 185]) + v4_addresses + b"payload.",
+        # Next header UDP, offset in 8-octet units and the M flag, identification.
+        ethernet_v6 + v6_header + bytes([17, 0, 0, 1, 0, 0, 0, 7]) + ports,
+        ethernet_v6 + v6_header + bytes([17, 0, 0x05, 0xA8, 0, 0, 0, 7]) + b"payload.",
+    ]
+    out.append(
+        case(
+            "s5_sampled_header_fragments",
+            f"{SPEC}, sampled_header (format 1); RFC 791 section 3.1; "
+            "RFC 8200 section 4.5",
+            "Sampled headers of the first and of a later fragment of a UDP "
+            "datagram, over IPv4 and over IPv6. Every fragment names UDP, "
+            "in the IPv4 header or in the IPv6 fragment header, so the "
+            "common flow of each has that protocol. Only the first has "
+            "the UDP header and so the ports: what follows the headers of "
+            "a later one is the middle of the payload.",
+            [
+                datagram(
+                    [
+                        simple_flow(n, [sampled_header(1, 1518, 4, header)])
+                        for n, header in enumerate(fragments, 1)
+                    ]
+                )
+            ],
+            tshark={
+                "ipv6.fraghdr.nxt": ["17", "17"],
+                "ipv6.fraghdr.offset": ["0", "181"],
+            },
+            clean=False,
+        )
+    )
+
     return out

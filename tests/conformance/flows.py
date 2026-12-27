@@ -718,13 +718,15 @@ EXTENSIONS_IN_8 = {0, 43, 60, 135, 139, 140}
 AUTHENTICATION, FRAGMENT = 51, 44
 
 
-def ipv6_payload(data: bytes, next_header: int) -> tuple[int | str | None, bytes]:
-    """The protocol after the extension headers, and the octets after them;
-    `None` when they are cut off, "fragment" past a later fragment."""
+def ipv6_payload(data: bytes, next_header: int) -> tuple[int | None, bool, bytes]:
+    """The protocol after the extension headers, `None` when they are cut
+    off; whether the packet is a fragment other than the first, which has
+    none of that protocol's header and whose fragment header (RFC 8200
+    section 4.5) names the protocol; and the octets after the headers."""
     while True:
         if next_header in EXTENSIONS_IN_8 or next_header == AUTHENTICATION:
             if len(data) < 2:
-                return None, data
+                return None, False, data
             length = (
                 (data[1] + 1) * 8
                 if next_header != AUTHENTICATION
@@ -733,12 +735,12 @@ def ipv6_payload(data: bytes, next_header: int) -> tuple[int | str | None, bytes
         elif next_header == FRAGMENT:
             length = 8
         else:
-            return next_header, data
+            return next_header, False, data
         if len(data) < length:
-            return None, data
+            return None, False, data
         header, data = data[:length], data[length:]
         if next_header == FRAGMENT and int.from_bytes(header[2:4], "big") >> 3:
-            return "fragment", data
+            return header[0], True, data
         next_header = header[0]
 
 
@@ -803,7 +805,9 @@ def dissect(flow: dict, protocol: str, data: bytes) -> None:
             protocol = None if offset is None or offset != 0 else after_ip(byte(h, 9))
         elif protocol == "ipv6":
             h = take(40)
-            payload, data = ipv6_payload(data, h[6]) if len(h) == 40 else (None, data)
+            payload, later_fragment, data = (
+                ipv6_payload(data, h[6]) if len(h) == 40 else (None, False, data)
+            )
             word = octets(h, 0, 4)
             if cut_off(octets(h, 24, 16)):
                 return
@@ -814,7 +818,7 @@ def dissect(flow: dict, protocol: str, data: bytes) -> None:
             assign(
                 "dst_addr", address(octets(h, 24, 16)) if octets(h, 24, 16) else None
             )
-            assign("proto", payload if isinstance(payload, int) else None)
+            assign("proto", payload)
             assign("ip_tos", (u16(h, 0) >> 4) & 0xFF if u16(h, 0) is not None else None)
             assign("ip_ttl", byte(h, 7))
             assign(
@@ -823,7 +827,7 @@ def dissect(flow: dict, protocol: str, data: bytes) -> None:
             )
             assign("fragment_id", None)
             assign("fragment_offset", None)
-            protocol = after_ip(payload) if isinstance(payload, int) else None
+            protocol = None if later_fragment else after_ip(payload)
         elif protocol == "mpls":
             tunneled = True
             bottom = False
