@@ -232,6 +232,11 @@ curl -fsS -m 10 -H 'Content-Type: application/json' --data-binary @- "$ALERT_URL
 When `collect` stops, alerts still waiting are given 30 seconds; after that it logs how many
 were not delivered, and exits.
 
+Stopping does not clear the alerts that are up, since their traffic may go on: they get no
+`cleared`. If it does go on, `collect` raises them again when it is back, as new alerts with
+an `id` of their own. A receiver that keeps alerts open should close them itself after a
+while, or when the same `rule` is raised again.
+
 ## Metrics
 
 `collect` exports what detection is doing with its other [Prometheus

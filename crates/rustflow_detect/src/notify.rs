@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail, ensure};
 use log::{debug, error};
 use process_wrap::std::CommandWrap;
 
-use crate::Event;
+use crate::event::Event;
 
 /// Alerts waiting for a target before new ones are dropped.
 const QUEUE: usize = 1024;
@@ -258,7 +258,8 @@ mod tests {
     use jiff::Timestamp;
 
     use super::*;
-    use crate::{AlertInfo, Threshold};
+    use crate::Threshold;
+    use crate::event::AlertInfo;
 
     #[test]
     fn parses_targets() {

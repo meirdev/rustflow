@@ -1,11 +1,12 @@
-//! Flow records that carry no sampling rate: the rate the rules file gives
-//! for their exporter, and a warning when it gives none.
+//! The sampling rate a flow record is scaled by: its own, or when it carries
+//! none, the one the rules file gives for its exporter.
 
 use std::net::IpAddr;
 
 use ipnet::IpNet;
 use log::warn;
 use rustc_hash::FxHashMap;
+use rustflow_core::common_flow::CommonFlow;
 
 /// How long an exporter's records may carry no rate before it is warned
 /// about: NetFlow v9 and IPFIX exporters send theirs apart from the flows,
@@ -36,6 +37,27 @@ impl Sampling {
     }
 }
 
+/// The sampling rate of a record, and where it comes from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Rate {
+    /// The record carries it.
+    Reported(u32),
+    /// The rules file gives it for the record's exporter.
+    Assumed(u32),
+    /// Nowhere: the record counts as it is.
+    Missing,
+}
+
+impl Rate {
+    pub fn scale(self, count: Option<u64>) -> u64 {
+        let rate = match self {
+            Self::Reported(rate) | Self::Assumed(rate) => rate,
+            Self::Missing => 1,
+        };
+        count.unwrap_or(0).saturating_mul(u64::from(rate))
+    }
+}
+
 struct Exporter {
     /// The rate the rules give it.
     rate: Option<u32>,
@@ -51,9 +73,19 @@ pub(crate) struct Unrated {
 }
 
 impl Unrated {
+    /// The rate of `flow`, received at `now`, a Unix second.
+    pub fn rate_of(&mut self, sampling: &Sampling, flow: &CommonFlow, now: i64) -> Rate {
+        // A rate of 0 is no rate.
+        if let Some(rate) = flow.sampling_rate.filter(|&rate| rate > 0) {
+            return Rate::Reported(rate);
+        }
+        self.given(sampling, flow.sampler_address, now)
+            .map_or(Rate::Missing, Rate::Assumed)
+    }
+
     /// The rate the rules give for a record of `exporter` received at
     /// `now`, a Unix second, that carries none.
-    pub fn rate(&mut self, sampling: &Sampling, exporter: IpAddr, now: i64) -> Option<u32> {
+    fn given(&mut self, sampling: &Sampling, exporter: IpAddr, now: i64) -> Option<u32> {
         let known = self.exporters.entry(exporter).or_insert_with(|| Exporter {
             rate: sampling.rate_for(exporter),
             since: now,
@@ -79,7 +111,27 @@ impl Unrated {
 
 #[cfg(test)]
 mod tests {
+    use rustflow_core::common_flow::FlowType;
+
     use super::*;
+
+    #[test]
+    fn traffic_is_scaled_by_sampling() {
+        let mut flow = CommonFlow::new(FlowType::Ipfix, 0, [198, 51, 100, 1].into(), 0);
+        let given = Sampling::new(Vec::new(), Some(5));
+        let rate = |flow: &_, sampling: &_| Unrated::default().rate_of(sampling, flow, 0);
+        flow.sampling_rate = Some(100);
+        assert_eq!(rate(&flow, &given), Rate::Reported(100));
+        // A rate of 0 is no rate.
+        flow.sampling_rate = Some(0);
+        assert_eq!(rate(&flow, &given), Rate::Assumed(5));
+        assert_eq!(rate(&flow, &Sampling::default()), Rate::Missing);
+
+        assert_eq!(Rate::Reported(100).scale(Some(1000)), 100_000);
+        assert_eq!(Rate::Assumed(5).scale(Some(1000)), 5000);
+        assert_eq!(Rate::Missing.scale(Some(1000)), 1000);
+        assert_eq!(Rate::Missing.scale(None), 0);
+    }
 
     #[test]
     fn the_longest_prefix_gives_the_rate() {
@@ -99,9 +151,9 @@ mod tests {
     fn a_reload_changes_the_rate_of_an_exporter_already_seen() {
         let exporter: IpAddr = [192, 0, 2, 1].into();
         let mut unrated = Unrated::default();
-        assert_eq!(unrated.rate(&Sampling::default(), exporter, 0), None);
+        assert_eq!(unrated.given(&Sampling::default(), exporter, 0), None);
         let sampling = Sampling::new(Vec::new(), Some(100));
         unrated.reload(&sampling);
-        assert_eq!(unrated.rate(&sampling, exporter, 1), Some(100));
+        assert_eq!(unrated.given(&sampling, exporter, 1), Some(100));
     }
 }

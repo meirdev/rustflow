@@ -9,13 +9,13 @@ mod detector;
 mod event;
 mod matcher;
 mod notify;
+mod probe;
+mod rule;
 mod sampling;
 mod stats;
 mod track;
 
-use std::collections::BTreeMap;
 use std::io;
-use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -23,20 +23,14 @@ use std::thread::{self, JoinHandle};
 
 use anyhow::{Context, Result};
 use detector::{Detector, Hit};
-pub use event::{AlertInfo, Event, Rates};
-use jiff::Timestamp;
+pub use event::Rates;
 use log::info;
-use matcher::Matcher;
 pub use notify::AlertCommand;
 use notify::Notify;
-use rustflow_core::common_flow::CommonFlow;
-use sampling::{Sampling, Unrated};
-use serde::Serialize;
+pub use probe::Probe;
+use rule::Matching;
+pub use rule::{Rule, Rules, Threshold, Timing};
 pub use stats::{RuleSnapshot, Snapshot, Stats};
-
-/// Hits a probe collects before it hands them over, unless their second
-/// ends first.
-const BATCH_HITS: usize = 4096;
 
 /// Batches waiting for the detection thread before probes block.
 const QUEUE_BATCHES: usize = 64;
@@ -44,87 +38,6 @@ const QUEUE_BATCHES: usize = 64;
 /// Seconds an input's clock may be behind the latest before the others
 /// stop waiting for it, and may go back before it counts as set back.
 const MAX_LAG: i64 = 2;
-
-/// Rates at or over which a rule's alert is raised; any one is enough.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-pub struct Threshold {
-    /// Bits per second.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bps: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pps: Option<u64>,
-    /// Flow records per second.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fps: Option<u64>,
-}
-
-/// In seconds.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Timing {
-    /// The span rates are averaged over.
-    pub window: u32,
-    /// Windows in a row over the threshold before an alert is raised.
-    pub raise: u32,
-    /// Seconds under the threshold before an alert is cleared.
-    pub clear: u32,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Rule {
-    pub name: String,
-    /// Names and values the rule's alerts and metrics carry.
-    pub labels: BTreeMap<String, String>,
-    /// The rule's `match`, as the rules file gives it, for its alerts.
-    pub r#match: serde_json::Map<String, serde_json::Value>,
-    pub threshold: Threshold,
-    pub timing: Timing,
-}
-
-/// The rules of a rules file.
-pub struct Rules {
-    rules: Vec<Rule>,
-    matching: Matching,
-}
-
-/// The part of the rules the probes work by.
-struct Matching {
-    matcher: Matcher,
-    sampling: Sampling,
-}
-
-impl Rules {
-    pub fn load(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path)?;
-        Self::parse(&text)
-    }
-
-    pub fn parse(text: &str) -> Result<Self> {
-        let parsed = config::parse(text)?;
-        Ok(Self {
-            rules: parsed.rules,
-            matching: Matching {
-                matcher: Matcher::new(parsed.conditions),
-                sampling: parsed.sampling,
-            },
-        })
-    }
-
-    pub fn rules(&self) -> &[Rule] {
-        &self.rules
-    }
-
-    /// Rules with neither a destination nor a source prefix, which every
-    /// flow is tested against.
-    pub fn unindexed(&self) -> usize {
-        self.matching.matcher.unindexed()
-    }
-
-    /// Calls `each` with the index of every rule `flow` matches.
-    pub fn for_each_match(&self, flow: &CommonFlow, mut each: impl FnMut(usize)) {
-        let matcher = &self.matching.matcher;
-        matcher.for_each_match(flow, |rule| each(rule as usize));
-    }
-}
 
 /// The detection thread is gone, having panicked: no alert can be raised
 /// or cleared any more. [`Detection::finish`] reports it.
@@ -159,10 +72,16 @@ struct Published {
     /// The version in `current`, for probes to check without locking.
     version: AtomicU64,
     current: Mutex<(u64, Arc<Matching>)>,
-    probes: AtomicUsize,
 }
 
 impl Published {
+    fn new(matching: Matching) -> Self {
+        Self {
+            version: AtomicU64::new(0),
+            current: Mutex::new((0, Arc::new(matching))),
+        }
+    }
+
     fn current(&self) -> (u64, Arc<Matching>) {
         let (version, matching) = &*self.current.lock().unwrap_or_else(|e| e.into_inner());
         (*version, Arc::clone(matching))
@@ -177,6 +96,8 @@ impl Published {
 /// The detection thread, counting what the probes match.
 pub struct Detection {
     published: Arc<Published>,
+    /// Probes made so far, which number them.
+    probes: AtomicUsize,
     stats: Stats,
     tx: SyncSender<Message>,
     thread: JoinHandle<()>,
@@ -193,11 +114,7 @@ impl Detection {
             detector: detector.counters(),
             target: notify.counters(),
         };
-        let published = Arc::new(Published {
-            version: AtomicU64::new(0),
-            current: Mutex::new((0, Arc::new(rules.matching))),
-            probes: AtomicUsize::new(0),
-        });
+        let published = Arc::new(Published::new(rules.matching));
         let (tx, rx) = mpsc::sync_channel(QUEUE_BATCHES);
         let thread_published = Arc::clone(&published);
         let thread = thread::Builder::new()
@@ -206,6 +123,7 @@ impl Detection {
             .context("Failed to start the detection thread")?;
         Ok(Self {
             published,
+            probes: AtomicUsize::new(0),
             stats,
             tx,
             thread,
@@ -219,19 +137,8 @@ impl Detection {
 
     /// A probe for one ingest thread.
     pub fn probe(&self) -> Probe {
-        let (version, matching) = self.published.current();
-        Probe {
-            id: self.published.probes.fetch_add(1, Ordering::Relaxed),
-            published: Arc::clone(&self.published),
-            version,
-            matching,
-            tx: self.tx.clone(),
-            hits: Vec::new(),
-            assumed: 0,
-            unscaled: 0,
-            unrated: Unrated::default(),
-            now: i64::MIN,
-        }
+        let id = self.probes.fetch_add(1, Ordering::Relaxed);
+        Probe::new(id, Arc::clone(&self.published), self.tx.clone())
     }
 
     /// A handle to replace the rules while detection runs.
@@ -289,144 +196,10 @@ fn run(mut detector: Detector, notify: Notify, published: &Published, rx: Receiv
     notify.finish();
 }
 
-/// Matches flows against the rules in an ingest thread and sends what they
-/// hit to the detection thread.
-pub struct Probe {
-    id: usize,
-    published: Arc<Published>,
-    /// The version of `matching`.
-    version: u64,
-    matching: Arc<Matching>,
-    tx: SyncSender<Message>,
-    /// The hits of the second `now`, not handed over yet.
-    hits: Vec<Hit>,
-    assumed: u64,
-    unscaled: u64,
-    unrated: Unrated,
-    /// The probe's clock, a Unix second: when its latest datagram arrived.
-    now: i64,
-}
-
-impl Probe {
-    /// Counts the flows of a datagram received at `received`. A datagram
-    /// without flows still moves the clock, so alerts can clear.
-    pub fn observe(
-        &mut self,
-        received: Timestamp,
-        flows: &[CommonFlow],
-    ) -> Result<(), DetectionGone> {
-        if self.published.version.load(Ordering::Acquire) != self.version {
-            // Hits go out with the version they were matched by.
-            self.send(self.now)?;
-            (self.version, self.matching) = self.published.current();
-            self.unrated.reload(&self.matching.sampling);
-        }
-        self.tick(received)?;
-        let second = self.now;
-        let Matching { matcher, sampling } = &*self.matching;
-        for flow in flows {
-            let (hits, unrated) = (&mut self.hits, &mut self.unrated);
-            let (assumed, unscaled) = (&mut self.assumed, &mut self.unscaled);
-            let mut traffic = None;
-            matcher.for_each_match(flow, |rule| {
-                let (bytes, packets, rate) = *traffic.get_or_insert_with(|| {
-                    traffic_of(flow, || {
-                        unrated.rate(sampling, flow.sampler_address, second)
-                    })
-                });
-                match rate {
-                    Rate::Reported => {}
-                    Rate::Assumed => *assumed += 1,
-                    Rate::Missing => *unscaled += 1,
-                }
-                hits.push(Hit {
-                    rule,
-                    second,
-                    bytes,
-                    packets,
-                });
-            });
-        }
-        if self.hits.len() >= BATCH_HITS {
-            self.send(self.now)?;
-        }
-        Ok(())
-    }
-
-    /// Moves the clock on while no datagrams arrive.
-    pub fn idle(&mut self, now: Timestamp) -> Result<(), DetectionGone> {
-        self.tick(now)
-    }
-
-    fn tick(&mut self, now: Timestamp) -> Result<(), DetectionGone> {
-        let now = now.as_second();
-        // A clock a little behind holds still; further back, it was set
-        // back, and detection follows it.
-        if now > self.now || now.saturating_add(MAX_LAG) < self.now {
-            self.send(now)?;
-        }
-        Ok(())
-    }
-
-    /// Hands over the hits so far, and moves the clock to `now`.
-    fn send(&mut self, now: i64) -> Result<(), DetectionGone> {
-        if self.hits.is_empty() && now == self.now {
-            return Ok(());
-        }
-        self.now = now;
-        let batch = Batch {
-            probe: self.id,
-            now,
-            version: self.version,
-            hits: std::mem::take(&mut self.hits),
-            assumed: std::mem::take(&mut self.assumed),
-            unscaled: std::mem::take(&mut self.unscaled),
-        };
-        self.tx
-            .send(Message::Batch(batch))
-            .map_err(|_| DetectionGone)
-    }
-}
-
-impl Drop for Probe {
-    fn drop(&mut self) {
-        let _ = self.send(self.now);
-        let _ = self.tx.send(Message::Left(self.id));
-    }
-}
-
-/// Where the sampling rate a record is scaled by comes from.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Rate {
-    /// The record carries it.
-    Reported,
-    /// The rules file gives it for the record's exporter.
-    Assumed,
-    /// Nowhere: the record counts as it is.
-    Missing,
-}
-
-/// A flow's bytes and packets, scaled by its sampling rate, or by the one
-/// the rules file has `given` when it carries none.
-fn traffic_of(flow: &CommonFlow, given: impl FnOnce() -> Option<u32>) -> (u64, u64, Rate) {
-    let (scale, rate) = match flow.sampling_rate.filter(|&rate| rate > 0) {
-        Some(scale) => (scale, Rate::Reported),
-        None => match given() {
-            Some(scale) => (scale, Rate::Assumed),
-            None => (1, Rate::Missing),
-        },
-    };
-    let scale = u64::from(scale);
-    (
-        flow.bytes.unwrap_or(0).saturating_mul(scale),
-        flow.packets.unwrap_or(0).saturating_mul(scale),
-        rate,
-    )
-}
-
 #[cfg(test)]
 mod tests {
-    use rustflow_core::common_flow::FlowType;
+    use jiff::Timestamp;
+    use rustflow_core::common_flow::{CommonFlow, FlowType};
     use serde_json::Value;
 
     use super::*;
@@ -608,33 +381,6 @@ rules:
         assert_eq!((web.rule.name.as_str(), web.rates.pps), ("web", 100));
         assert!(!web.alert);
         assert_eq!(web.raised, 0);
-    }
-
-    #[test]
-    fn a_probe_reports_detection_gone() {
-        let detection = Detection::start(Rules::parse(RULES).unwrap(), Notify::to(|_| {})).unwrap();
-        let mut probe = detection.probe();
-        let (tx, rx) = mpsc::sync_channel(1);
-        drop(rx);
-        probe.tx = tx;
-        assert!(probe.observe(at(0), &[]).is_err());
-        assert!(probe.idle(at(1000)).is_err());
-    }
-
-    #[test]
-    fn traffic_is_scaled_by_sampling() {
-        let mut flow = flow("192.0.2.53", 10);
-        flow.bytes = Some(1000);
-        flow.sampling_rate = Some(100);
-        assert_eq!(
-            traffic_of(&flow, || Some(5)),
-            (100_000, 1000, Rate::Reported)
-        );
-
-        // A rate of 0 is no rate.
-        flow.sampling_rate = Some(0);
-        assert_eq!(traffic_of(&flow, || Some(5)), (5000, 50, Rate::Assumed));
-        assert_eq!(traffic_of(&flow, || None), (1000, 10, Rate::Missing));
     }
 
     #[test]

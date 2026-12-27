@@ -33,7 +33,7 @@ impl fmt::Display for Rates {
 /// What every event of an alert tells about it. All but `id` and `start`
 /// are its rule's, as of the event.
 #[derive(Debug, PartialEq, Serialize)]
-pub struct AlertInfo {
+pub(crate) struct AlertInfo {
     pub id: String,
     pub rule: String,
     pub labels: BTreeMap<String, String>,
@@ -48,7 +48,7 @@ pub struct AlertInfo {
 /// as in `time_received_ns`.
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
-pub enum Event {
+pub(crate) enum Event {
     /// The rule's rate has been at or over its threshold for `raise`
     /// seconds.
     Raised {
