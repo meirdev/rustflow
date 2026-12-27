@@ -20,6 +20,7 @@ pub enum EncodeError {
     TooManyFields {
         template_id: u16,
     },
+    InvalidTemplateId(u16),
     EnterpriseField {
         template_id: u16,
     },
@@ -52,6 +53,7 @@ impl fmt::Display for EncodeError {
             Self::TooManyFields { template_id } => {
                 write!(f, "template {template_id} has too many fields")
             }
+            Self::InvalidTemplateId(template_id) => write!(f, "invalid template ID {template_id}"),
             Self::EnterpriseField { template_id } => write!(
                 f,
                 "template {template_id} has a field with an enterprise number"
@@ -123,8 +125,8 @@ fn encode_flow_set(out: &mut Vec<u8>, flow_set: &FlowSet) -> Result {
     let flow_set_id = match flow_set {
         FlowSet::Templates(_) => TEMPLATE_FLOW_SET_ID,
         FlowSet::OptionsTemplates(_) => OPTIONS_TEMPLATE_FLOW_SET_ID,
-        FlowSet::Data(data) => data.template.template_id,
-        FlowSet::OptionsData(data) => data.template.template_id,
+        FlowSet::Data(data) => check_template_id(data.template.template_id)?,
+        FlowSet::OptionsData(data) => check_template_id(data.template.template_id)?,
         FlowSet::Undecoded {
             set_id: flow_set_id,
             ..
@@ -196,6 +198,13 @@ fn encode_flow_set(out: &mut Vec<u8>, flow_set: &FlowSet) -> Result {
     Ok(())
 }
 
+fn check_template_id(template_id: u16) -> Result<u16> {
+    if template_id < MIN_TEMPLATE_ID {
+        return Err(EncodeError::InvalidTemplateId(template_id));
+    }
+    Ok(template_id)
+}
+
 fn encode_template(out: &mut Vec<u8>, template: &Template) -> Result {
     let Template {
         template_id,
@@ -204,7 +213,7 @@ fn encode_template(out: &mut Vec<u8>, template: &Template) -> Result {
     let field_count = u16::try_from(fields.len()).map_err(|_| EncodeError::TooManyFields {
         template_id: *template_id,
     })?;
-    out.put_u16(*template_id);
+    out.put_u16(check_template_id(*template_id)?);
     out.put_u16(field_count);
     fields
         .iter()
@@ -226,7 +235,7 @@ fn encode_options_template(out: &mut Vec<u8>, template: &OptionsTemplate<ScopeFi
                 template_id: *template_id,
             })
     };
-    out.put_u16(*template_id);
+    out.put_u16(check_template_id(*template_id)?);
     out.put_u16(octets(scope_fields.len())?);
     out.put_u16(octets(option_fields.len())?);
     for scope in scope_fields {
@@ -284,4 +293,55 @@ fn options_field_lengths(template: &OptionsTemplate<ScopeField>) -> impl Iterato
         .iter()
         .map(|field| field.field_length);
     scope.chain(options)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+
+    #[test]
+    fn template_ids_below_256_are_refused() {
+        let encode = |flow_set| {
+            let header = Header {
+                version: VERSION,
+                count: 1,
+                sys_uptime: 0,
+                unix_secs: 0,
+                sequence_number: 0,
+                source_id: 0,
+            };
+            let flow_sets = vec![flow_set];
+            encode_packet(&mut Vec::new(), &Packet { header, flow_sets }).map(drop)
+        };
+        for (template_id, expected) in [
+            (255, Err(EncodeError::InvalidTemplateId(255))),
+            (256, Ok(())),
+        ] {
+            let template = Arc::new(Template {
+                template_id,
+                fields: Vec::new(),
+            });
+            let options_template = Arc::new(OptionsTemplate {
+                template_id,
+                scope_fields: Vec::new(),
+                option_fields: Vec::new(),
+            });
+            for flow_set in [
+                FlowSet::Templates(vec![Arc::clone(&template)]),
+                FlowSet::OptionsTemplates(vec![Arc::clone(&options_template)]),
+                FlowSet::Data(DataSet {
+                    template,
+                    records: Vec::new(),
+                }),
+                FlowSet::OptionsData(DataSet {
+                    template: options_template,
+                    records: Vec::new(),
+                }),
+            ] {
+                assert_eq!(encode(flow_set), expected);
+            }
+        }
+    }
 }
