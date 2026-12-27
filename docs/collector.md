@@ -111,8 +111,9 @@ rustflow collect \
 ```
 
 `ELEMENT` is an element name, an ID (`61`), or `enterprise/ID` (`9/12235`). It must be an IANA
-element or one from `--ie-mapping`, whose data type sets the column's type. `@NUMBER` after it,
-as in `vrf=ingressVRFID@1000`, gives the field its [protobuf field number](output.md#protobuf).
+element or one from `--ie-mapping`, whose data type sets the column's type. A name that several
+elements have is an error: give the ID instead. `@NUMBER` after the element, as in
+`vrf=ingressVRFID@1000`, gives the field its [protobuf field number](output.md#protobuf).
 
 
 | Element data type                       | Column                                          |

@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use rustflow_core::common_flow::CommonFlow;
 use rustflow_core::information_element::{DataType, ElementId, Registry};
 use rustflow_core::value;
@@ -59,7 +59,7 @@ impl ExtraFieldArg {
             number,
         } = self;
         let id = element_id(element, registry)
-            .with_context(|| format!("Extra field '{name}': unknown element '{element}'"))?;
+            .with_context(|| format!("Extra field '{name}': cannot look up element '{element}'"))?;
         let element = registry.get(id).ok_or_else(|| {
             anyhow!(
                 "Extra field '{name}': element {element} is not in the registry; \
@@ -153,11 +153,13 @@ fn element_id(element: &str, registry: &Registry) -> Result<ElementId> {
         None if element.starts_with(|c: char| c.is_ascii_digit()) => {
             ElementId::new(None, number(element)?)?
         }
-        None => {
-            return registry
-                .find(element)
-                .ok_or_else(|| anyhow!("no such name"));
-        }
+        None => match registry.find(element).as_slice() {
+            [] => bail!("no such name"),
+            [id] => *id,
+            [first, second, ..] => {
+                bail!("elements {first} and {second} both have that name; give the ID instead")
+            }
+        },
     };
     Ok(id)
 }

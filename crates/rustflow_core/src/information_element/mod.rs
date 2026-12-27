@@ -247,8 +247,8 @@ pub struct ElementId {
 impl fmt::Display for ElementId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.enterprise {
-            None => write!(f, "({})", self.id),
-            Some(enterprise) => write!(f, "({enterprise}/{})", self.id),
+            None => write!(f, "{}", self.id),
+            Some(enterprise) => write!(f, "{enterprise}/{}", self.id),
         }
     }
 }

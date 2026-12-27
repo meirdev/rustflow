@@ -79,11 +79,17 @@ impl Registry {
         self.get(element).map(|element| element.data_type)
     }
 
-    pub fn find(&self, name: &str) -> Option<ElementId> {
-        self.elements
+    /// The elements named `name`, IANA's first. Enterprises name their
+    /// elements themselves, so there can be several.
+    pub fn find(&self, name: &str) -> Vec<ElementId> {
+        let mut ids: Vec<_> = self
+            .elements
             .values()
-            .find(|element| element.name == name)
+            .filter(|element| element.name == name)
             .map(|element| element.id)
+            .collect();
+        ids.sort_unstable_by_key(|id| (id.enterprise(), id.id()));
+        ids
     }
 
     pub fn len(&self) -> usize {
