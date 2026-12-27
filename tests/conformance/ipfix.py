@@ -4770,10 +4770,6 @@ def structured_data_rules() -> list[Case]:
                 )
             ],
             tshark={"cflow.flowset_length": ["44", "16", "12", "12"]},
-            deviation="rustflow counts a variable-length field as one octet "
-            "when it works out the shortest record of a template, so it "
-            "reads each padding octet after such a record as one more "
-            "record, holding an empty list, and writes a flow for it.",
         )
     )
 

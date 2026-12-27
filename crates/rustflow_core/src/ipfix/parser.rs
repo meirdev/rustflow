@@ -127,6 +127,13 @@ impl Parser {
             .unwrap_or(DataType::OctetArray)
     }
 
+    fn has_variable_length_list(&self, template: &ResolvedTemplate) -> bool {
+        (template.template.fields().zip(&template.data_types)).any(|(field, data_type)| {
+            field.field_length == VARIABLE_LENGTH
+                && data_type.unwrap_or_else(|| self.data_type(field)).is_list()
+        })
+    }
+
     fn decode_data_set(&self, domain: DomainId, set_id: TemplateId, body: &[u8]) -> Set {
         let undecoded = || Set::Undecoded {
             set_id,
@@ -154,13 +161,23 @@ impl Parser {
         // Variable-length fields can make records longer than the least
         // they can be, so this is a guess, and a bounded one.
         let mut records = Vec::with_capacity((body.len() / min_length).min(64));
+        // A record of zeros would hold a list of no octets, and a list is
+        // never shorter than its header (RFC 6313 §4.5): at the end of a set
+        // such records are its padding.
+        let zeros_are_padding = self.has_variable_length_list(resolved);
+        let mut end = 0;
         // Fewer octets than the smallest record are padding (RFC 7011 §3.3.1).
         while input.len() >= min_length {
+            let zeros = zeros_are_padding && input[..min_length].iter().all(|&octet| octet == 0);
             match decoder.parse_record(&mut input, resolved) {
                 Ok(record) => records.push(record),
                 Err(_) => return undecoded(),
             }
+            if !zeros {
+                end = records.len();
+            }
         }
+        records.truncate(end);
 
         match &resolved.template {
             TemplateRef::Data(template) => Set::Data(DataSet {

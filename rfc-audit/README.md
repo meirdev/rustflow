@@ -38,10 +38,10 @@ Nothing in rustflow's behaviour was changed. Added:
   tests for set padding and refused template records in both encoders; a test that an
   exported message carries the current time.
 
-Three of the new cases state what the RFC requires and fail today. They carry a
-`deviation` note and turn into errors once fixed:
-`ipfix/rfc6313_5_5_set_padding_after_lists`, `ipfix/rfc5610_3_9_observation_domain`,
-`ipfix/rfc5610_3_10_unassigned_semantics`.
+Two of the new cases state what the RFC requires and fail today. They carry a
+`deviation` note and turn into errors once fixed: `ipfix/rfc5610_3_9_observation_domain`,
+`ipfix/rfc5610_3_10_unassigned_semantics`. A third, `ipfix/rfc6313_5_5_set_padding_after_lists`,
+passes since the list padding fix below.
 
 Rows that still have no test: integers in a field wider than their type (waits for a
 decision, below); the bytes the IPFIX encoder writes for lists; `rustflow export` sending
@@ -53,7 +53,7 @@ templates first and again (it needs root); eviction past 4096 exporters; the UDP
 
 | Row | What happens | Seen with |
 | --- | --- | --- |
-| 6313 `5.5-2` | When a template holds only a variable-length list, each padding octet at the end of a Set is read as one more record, and an empty flow is written for it. | `experiments/rfc6313/padding.py` |
+| 6313 `5.5-2` (fixed) | When a template holds only a variable-length list, each padding octet at the end of a Set was read as one more record, and an empty flow was written for it. Records of zeros at the end of such a Set are now its padding. | `experiments/rfc6313/padding.py` |
 | 5610 `3.9-1` | Type records are kept per exporter, not per observation domain: a record sent in domain 1 types the element in domain 2. `docs/collector.md` says they are per domain. | `experiments/rfc5610/exp1.py` |
 | 5610 `3.10-5b` | A type record with a semantics value IANA has not assigned is accepted as if it had none. | same |
 | 3954 `8-S` (not an RFC rule) | With two samplers of different rates, a flow that names no sampler, sampler 0 or an unknown one takes the rate of whichever sampler was announced last. | `experiments/rfc3954/e25_unsampled_sampler_0.py` |

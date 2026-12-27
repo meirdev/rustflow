@@ -100,6 +100,13 @@ pub enum FlowEndReason {
 }
 
 impl DataType {
+    pub(crate) const fn is_list(self) -> bool {
+        matches!(
+            self,
+            Self::BasicList | Self::SubTemplateList | Self::SubTemplateMultiList
+        )
+    }
+
     /// Whether an element of this type can have `semantic` (RFC 5610 §3.10).
     pub const fn supports_semantic(self, semantic: Semantic) -> bool {
         match self {
