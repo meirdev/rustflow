@@ -140,22 +140,20 @@ impl<'a> Record<'a> {
     }
 }
 
+/// Visits each element of `fields` with its value and, right after a
+/// commonPropertiesId, the elements of the set it names in `common`.
 pub(super) fn visit_elements<'a>(
     fields: &[FieldSpecifier],
     values: &'a [Value],
     common: Option<DomainProperties<'a>>,
     mut visit: impl FnMut(ElementId, &'a Value),
 ) {
-    let Some(common) = common else {
-        for (field, value) in fields.iter().zip(values) {
-            visit(field.element_id(), value);
-        }
-        return;
-    };
     for (field, value) in fields.iter().zip(values) {
         let id = field.element_id();
         visit(id, value);
-        if id == ElementId::COMMON_PROPERTIES_ID {
+        if let Some(common) = common
+            && id == ElementId::COMMON_PROPERTIES_ID
+        {
             for (id, value) in common.get(value).into_iter().flatten() {
                 visit(*id, value);
             }
@@ -191,6 +189,8 @@ pub(super) fn learn_options<S: Scope>(
 ) {
     for data_set in sets.iter().filter_map(Set::as_options_data) {
         let template = &data_set.template;
+        // Properties scoped to several IDs at once (RFC 5473 figure 7) are
+        // not read.
         if let [scope] = template.scope_fields.as_slice()
             && scope.element_id() == Some(ElementId::COMMON_PROPERTIES_ID)
         {

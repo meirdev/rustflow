@@ -6,6 +6,8 @@ use crate::template::FieldSpecifier;
 use crate::timed_map::BoundedTimedMap;
 use crate::value::Value;
 
+/// The most sets kept for an exporter. One more replaces the set that
+/// expires soonest.
 const CAPACITY: usize = 4096;
 
 /// The most elements kept of a set of common properties, with those of the
