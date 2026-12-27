@@ -38,10 +38,10 @@ Nothing in rustflow's behaviour was changed. Added:
   tests for set padding and refused template records in both encoders; a test that an
   exported message carries the current time.
 
-Two of the new cases state what the RFC requires and fail today. They carry a
-`deviation` note and turn into errors once fixed: `ipfix/rfc5610_3_9_observation_domain`,
-`ipfix/rfc5610_3_10_unassigned_semantics`. A third, `ipfix/rfc6313_5_5_set_padding_after_lists`,
-passes since the list padding fix below.
+One of the new cases states what the RFC requires and fails today:
+`ipfix/rfc5610_3_10_unassigned_semantics`. It carries a `deviation` note and turns into an
+error once fixed. Two more, `ipfix/rfc6313_5_5_set_padding_after_lists` and
+`ipfix/rfc5610_3_9_observation_domain`, pass since the fixes below.
 
 Rows that still have no test: integers in a field wider than their type (waits for a
 decision, below); the bytes the IPFIX encoder writes for lists; `rustflow export` sending
@@ -54,7 +54,7 @@ templates first and again (it needs root); eviction past 4096 exporters; the UDP
 | Row | What happens | Seen with |
 | --- | --- | --- |
 | 6313 `5.5-2` (fixed) | When a template holds only a variable-length list, each padding octet at the end of a Set was read as one more record, and an empty flow was written for it. Records of zeros at the end of such a Set are now its padding. | `experiments/rfc6313/padding.py` |
-| 5610 `3.9-1` | Type records are kept per exporter, not per observation domain: a record sent in domain 1 types the element in domain 2. `docs/collector.md` says they are per domain. | `experiments/rfc5610/exp1.py` |
+| 5610 `3.9-1` (fixed) | Type records were kept per exporter, not per observation domain: a record sent in domain 1 typed the element in domain 2. They are now kept per domain, as `docs/collector.md` says. | `experiments/rfc5610/exp1.py` |
 | 5610 `3.10-5b` | A type record with a semantics value IANA has not assigned is accepted as if it had none. | same |
 | 3954 `8-S` (not an RFC rule) | With two samplers of different rates, a flow that names no sampler, sampler 0 or an unknown one takes the rate of whichever sampler was announced last. | `experiments/rfc3954/e25_unsampled_sampler_0.py` |
 | 7011 `10.3.2-5` | A duplicated message is taken for a late one: its flows are written again, and it is counted as recovering an earlier loss. | `experiments/rfc7011-part2/e05_sequence_live.py` |
@@ -117,7 +117,5 @@ malformed list is kept as octets and its neighbours are still read.
 
 ## Docs that do not match
 
-- `docs/collector.md` says a type record applies "for the exporter and observation domain
-  that sent it"; it applies to the whole exporter.
 - Not written anywhere: the life of a stated sampling rate, the list nesting limit, what a
   malformed list is printed as, that a basicList of commonPropertiesId is not expanded.

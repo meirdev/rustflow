@@ -5489,10 +5489,6 @@ def more_type_information() -> list[Case]:
                     domain=1,
                 ),
             ],
-            deviation="rustflow keeps type records for the exporter and not "
-            "for each of its observation domains: domain 2 reads element 1 "
-            "by the record of domain 1, and element 2, which the two "
-            "domains describe differently, keeps its octets in both.",
         )
     )
 

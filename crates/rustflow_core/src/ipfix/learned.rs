@@ -2,16 +2,18 @@ use std::time::{Duration, Instant};
 
 use num_enum::TryFromPrimitive;
 
+use super::parser::DomainId;
 use super::{ENTERPRISE_BIT, OptionsTemplate};
 use crate::information_element::{DataType, ElementId, Registry, Semantic};
 use crate::set::DataSet;
 use crate::timed_map::BoundedTimedMap;
 use crate::value::Value;
 
-/// The elements an exporter defines itself, in options records (RFC 5610).
+/// The elements an exporter defines itself, in options records, each for
+/// the observation domain the record was sent in (RFC 5610 §3.9).
 #[derive(Debug)]
 pub(super) struct LearnedElements {
-    definitions: BoundedTimedMap<ElementId, Definition>,
+    definitions: BoundedTimedMap<(DomainId, ElementId), Definition>,
 }
 
 /// What a type record says about how to read an element. Records that differ
@@ -33,8 +35,13 @@ impl LearnedElements {
         }
     }
 
-    pub(super) fn data_type(&self, id: ElementId, now: Instant) -> Option<DataType> {
-        match *self.definitions.get_at(&id, now)? {
+    pub(super) fn data_type(
+        &self,
+        domain: DomainId,
+        id: ElementId,
+        now: Instant,
+    ) -> Option<DataType> {
+        match *self.definitions.get_at(&(domain, id), now)? {
             Definition::Type { data_type, .. } => Some(data_type),
             Definition::Conflicting => None,
         }
@@ -44,6 +51,7 @@ impl LearnedElements {
     /// leaving out those of `registry`, which may not be redefined.
     pub(super) fn learn(
         &mut self,
+        domain: DomainId,
         data_set: &DataSet<OptionsTemplate>,
         registry: &Registry,
         now: Instant,
@@ -58,7 +66,8 @@ impl LearnedElements {
             if registry.get(id).is_some() {
                 continue;
             }
-            let definition = match self.definitions.get_at(&id, now) {
+            let key = (domain, id);
+            let definition = match self.definitions.get_at(&key, now) {
                 // Not refreshed, so the conflict ends and the element is
                 // learned anew.
                 Some(Definition::Conflicting) => continue,
@@ -67,7 +76,7 @@ impl LearnedElements {
             };
             // Inserting again also refreshes the expiry, like a resent
             // template.
-            self.definitions.insert_at(id, definition, now);
+            self.definitions.insert_at(key, definition, now);
         }
     }
 }
