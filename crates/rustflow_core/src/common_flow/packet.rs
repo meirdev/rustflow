@@ -5,7 +5,9 @@ use crate::net::{self, ETHER_TYPE_IPV4, ETHER_TYPE_IPV6, Protocol};
 
 /// Steps through the headers, into tunnels, down to the innermost transport
 /// header: the flow is of the innermost IP packet the octets reach, with
-/// the MAC addresses and VLAN of the outer frame, the one sampled.
+/// the MAC addresses and VLAN of the outer frame, the one sampled. An IP
+/// header cut off before the end of its addresses does not count: the flow
+/// stays that of the packet around it.
 ///
 /// Every header that names a next one has taken octets, so the steps end.
 pub(super) fn dissect(flow: &mut CommonFlow, mut protocol: Protocol, input: &mut &[u8]) {
@@ -34,6 +36,12 @@ pub(super) fn dissect(flow: &mut CommonFlow, mut protocol: Protocol, input: &mut
             }
             Protocol::Ipv4 => {
                 let ip = net::ipv4(input);
+                if ip.destination().is_none() && flow.dst_addr.is_some() {
+                    return;
+                }
+                if tunneled {
+                    (flow.src_port, flow.dst_port) = (None, None);
+                }
                 flow.etype = Some(ETHER_TYPE_IPV4);
                 flow.src_addr = ip.source().map(IpAddr::from);
                 flow.dst_addr = ip.destination().map(IpAddr::from);
@@ -48,6 +56,12 @@ pub(super) fn dissect(flow: &mut CommonFlow, mut protocol: Protocol, input: &mut
             }
             Protocol::Ipv6 => {
                 let ip = net::ipv6(input);
+                if ip.destination().is_none() && flow.dst_addr.is_some() {
+                    return;
+                }
+                if tunneled {
+                    (flow.src_port, flow.dst_port) = (None, None);
+                }
                 flow.etype = Some(ETHER_TYPE_IPV6);
                 flow.src_addr = ip.source().map(IpAddr::from);
                 flow.dst_addr = ip.destination().map(IpAddr::from);
@@ -81,15 +95,9 @@ pub(super) fn dissect(flow: &mut CommonFlow, mut protocol: Protocol, input: &mut
             // too; the parsers give what there is.
             Protocol::Udp => {
                 let udp = net::udp(input);
-                match udp.protocol() {
-                    // The ports are the tunnel's; the inner packet's follow.
-                    Some(tunnel @ (Protocol::Vxlan | Protocol::Geneve)) => Some(tunnel),
-                    _ => {
-                        flow.src_port = udp.source();
-                        flow.dst_port = udp.destination();
-                        return;
-                    }
-                }
+                flow.src_port = udp.source();
+                flow.dst_port = udp.destination();
+                udp.protocol()
             }
             Protocol::Tcp => {
                 let tcp = net::tcp(input);

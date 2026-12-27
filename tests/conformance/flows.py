@@ -10,22 +10,25 @@ The model follows these rules:
 - NetFlow v9 and IPFIX: each data record is a flow; the elements map to
   the flow's fields by their IANA name, a later element overwriting an
   earlier one except where it only fills a gap (octetTotalCount after
-  octetDeltaCount, minimumTTL after ipTTL). Times relative to the
+  octetDeltaCount, minimumTTL after ipTTL, ipVersion after ethernetType) or
+  is the zero of an IP version the flow is not of. Times relative to the
   exporter's uptime need the packet's (v9) or the domain's
   systemInitTimeMilliseconds (IPFIX); 32-bit second counters take the era
   nearest the packet's export time (RFC 7011 section 5.2).
 - Sampling: a rate in the record itself; else from options records, by
   the sampler the record names, in its domain and then any domain of the
   exporter; then the domain's own rate; then the rate every sampler of the
-  domain agrees on; then the latest rate of a NetFlow v9 System-scoped
-  record, which covers the whole exporter. A record scoped to an interface
-  or a line card gives only a rate that names a sampler.
+  domain agrees on; then the latest rate of a record about the whole
+  exporter: a System-scoped one in NetFlow v9, and in IPFIX one that names
+  no domain, sent in domain 0. An IPFIX record is about the domain it names,
+  whichever it is sent in. A record scoped to an interface or a line card
+  gives only a rate that names a sampler.
 - sFlow: each flow sample is one sampled packet; the sampled header is
   read down to the transport header, and the other records fill in or
   overwrite what it gave.
 
-Tunnels inside a sampled header are not modeled; a case that needs them
-stops the generator.
+Of the tunnels inside a sampled header, only IP in IP and VXLAN are
+modeled; a case that needs another stops the generator.
 """
 
 import ipaddress
@@ -184,7 +187,20 @@ V9_PARTIAL = {"interface", "lineCard", "template"}
 IPFIX_PARTIAL = {10, 14, 141}
 
 
-def extent(v9: bool, scopes: list[dict]) -> str:
+# The IPFIX scopes that are the exporter itself, or none of its domains.
+IPFIX_EXPORTER = {130, 131, 144, 149}
+
+
+def subject(v9: bool, scopes: list[dict], record: dict, domain: int) -> tuple[int, str]:
+    """The domain an options record is about, and how much of it."""
+    if v9:
+        return domain, extent(v9, scopes, domain)
+    if any(s["information_element_id"] == 149 for s in scopes):
+        domain = narrow(record["observationDomainId"], 32) or domain
+    return domain, extent(v9, scopes, domain)
+
+
+def extent(v9: bool, scopes: list[dict], domain: int) -> str:
     if v9:
         types = [s["field_type"] for s in scopes]
         if any(not isinstance(t, str) or t in V9_PARTIAL for t in types):
@@ -195,7 +211,14 @@ def extent(v9: bool, scopes: list[dict]) -> str:
         and s["information_element_id"] in IPFIX_PARTIAL
         for s in scopes
     )
-    return "partial" if partial else "domain"
+    if partial:
+        return "partial"
+    exporter = all(
+        s.get("enterprise_number") is None
+        and s["information_element_id"] in IPFIX_EXPORTER
+        for s in scopes
+    )
+    return "system" if domain == 0 and exporter else "domain"
 
 
 class Sampling:
@@ -251,7 +274,7 @@ class Exporter:
 
     def __init__(self):
         self.rates: dict = {}
-        self.init_ms: dict[int, int] = {}
+        self.init_ms: dict[int | str, int] = {}
         self.scopes: dict[tuple[int, int], list[dict]] = {}
 
     def learn(self, domain: int, extent: str, record: dict) -> None:
@@ -260,6 +283,8 @@ class Exporter:
                 if name == "systemInitTimeMilliseconds" and is_time(value):
                     seconds, nanos = instant(value)
                     self.init_ms[domain] = seconds * 1000 + nanos // MS
+                    if extent == "system":
+                        self.init_ms["system"] = self.init_ms[domain]
         sampling = Sampling(record)
         rate = sampling.one_in()
         if rate is None:
@@ -330,13 +355,13 @@ def templated(
         elif flow_set["type"] == "options_data":
             scopes = exporter.scopes.get((domain, flow_set["template_id"]), [])
             for record in flow_set["records"]:
-                exporter.learn(domain, extent(v9, scopes), record)
+                exporter.learn(*subject(v9, scopes, record, domain), record)
 
     if v9:
         export_secs, uptime = packet["unix_secs"], packet["sys_uptime"]
     else:
         export_secs = packet["export_time"]
-        init_ms = exporter.init_ms.get(domain)
+        init_ms = exporter.init_ms.get(domain, exporter.init_ms.get("system"))
         uptime = (
             (export_secs * 1000 - init_ms) % ERA
             if init_ms is not None and export_secs * 1000 >= init_ms
@@ -397,9 +422,10 @@ def record_flow(
         if flow.get(key) is None:
             flow[key] = value
 
-    def interface(key, value):
-        """A logical interface: 0, unknown, does not replace a known one."""
-        if value != 0 or flow.get(key) is None:
+    def put_unless_zero(key, value):
+        """What several elements can give, such as an IPv4 and an IPv6 one:
+        the zeros of those a flow does not use replace nothing."""
+        if value not in (0, "0.0.0.0", "::") or flow.get(key) is None:
             put(key, value)
 
     def physical_interface(key, value):
@@ -418,17 +444,17 @@ def record_flow(
             case "postPacketDeltaCount" | "packetTotalCount":
                 fill("packets", number(value))
             case "sourceIPv4Address" | "sourceIPv6Address":
-                put("src_addr", address(value))
+                put_unless_zero("src_addr", address(value))
             case "destinationIPv4Address" | "destinationIPv6Address":
-                put("dst_addr", address(value))
+                put_unless_zero("dst_addr", address(value))
             case "sourceIPv4PrefixLength" | "sourceIPv6PrefixLength":
-                put("src_net", narrow(value, 8))
+                put_unless_zero("src_net", narrow(value, 8))
             case "destinationIPv4PrefixLength" | "destinationIPv6PrefixLength":
-                put("dst_net", narrow(value, 8))
+                put_unless_zero("dst_net", narrow(value, 8))
             case "ipNextHopIPv4Address" | "ipNextHopIPv6Address":
-                put("next_hop", address(value))
+                put_unless_zero("next_hop", address(value))
             case "bgpNextHopIPv4Address" | "bgpNextHopIPv6Address":
-                put("bgp_next_hop", address(value))
+                put_unless_zero("bgp_next_hop", address(value))
             case "sourceMacAddress":
                 put("src_mac", mac(value))
             case "destinationMacAddress":
@@ -440,7 +466,7 @@ def record_flow(
             case "ethernetType":
                 put("etype", narrow(value, 16))
             case "ipVersion":
-                put("etype", {4: ETHER_IPV4, 6: ETHER_IPV6}.get(number(value)))
+                fill("etype", {4: ETHER_IPV4, 6: ETHER_IPV6}.get(number(value)))
             case "protocolIdentifier":
                 put("proto", narrow(value, 8))
             case "sourceTransportPort":
@@ -464,15 +490,16 @@ def record_flow(
             case "icmpTypeCodeIPv4" | "icmpTypeCodeIPv6":
                 n = narrow(value, 16)
                 if n is not None:
-                    flow["icmp_type"], flow["icmp_code"] = n >> 8, n & 0xFF
+                    put_unless_zero("icmp_type", n >> 8)
+                    put_unless_zero("icmp_code", n & 0xFF)
             case "icmpTypeIPv4" | "icmpTypeIPv6":
-                put("icmp_type", narrow(value, 8))
+                put_unless_zero("icmp_type", narrow(value, 8))
             case "icmpCodeIPv4" | "icmpCodeIPv6":
-                put("icmp_code", narrow(value, 8))
+                put_unless_zero("icmp_code", narrow(value, 8))
             case "ingressInterface":
-                interface("in_if", narrow(value, 32))
+                put_unless_zero("in_if", narrow(value, 32))
             case "egressInterface":
-                interface("out_if", narrow(value, 32))
+                put_unless_zero("out_if", narrow(value, 32))
             case "ingressPhysicalInterface":
                 physical_interface("in_if", narrow(value, 32))
             case "egressPhysicalInterface":
@@ -716,21 +743,30 @@ def dissect(flow: dict, protocol: str, data: bytes) -> None:
     def assign(key, value):
         flow[key] = value
 
+    def cut_off(destination) -> bool:
+        """An inner IP header without its addresses: the flow stays that of
+        the packet around it."""
+        return destination is None and flow.get("dst_addr") is not None
+
+    # Inside VXLAN, whose ports are not the inner packet's, and whose inner
+    # frame is not the one sampled.
+    tunneled = False
     while True:
         if protocol == "ethernet":
             h = take(14)
             dst, src = octets(h, 0, 6), octets(h, 6, 6)
-            assign("dst_mac", dst and ":".join(f"{b:02x}" for b in dst))
-            assign("src_mac", src and ":".join(f"{b:02x}" for b in src))
-            assign("etype", u16(h, 12))
+            if not tunneled:
+                assign("dst_mac", dst and ":".join(f"{b:02x}" for b in dst))
+                assign("src_mac", src and ":".join(f"{b:02x}" for b in src))
+                assign("etype", u16(h, 12))
             protocol = after_ether_type(u16(h, 12))
         elif protocol == "vlan":
             h = take(4)
             tci = u16(h, 0)
-            if flow.get("src_vlan") is None and tci is not None:
+            if not tunneled and flow.get("src_vlan") is None and tci is not None:
                 flow["src_vlan"] = tci & 0x0FFF
             ether_type = u16(h, 2)
-            if ether_type is not None:
+            if not tunneled and ether_type is not None:
                 flow["etype"] = ether_type
             protocol = after_ether_type(ether_type)
         elif protocol == "ipv4":
@@ -743,6 +779,10 @@ def dissect(flow: dict, protocol: str, data: bytes) -> None:
             h = take(length)
             offset = u16(h, 6)
             offset = None if offset is None else offset & 0x1FFF
+            if cut_off(octets(h, 16, 4)):
+                return
+            if tunneled:
+                flow["src_port"] = flow["dst_port"] = None
             assign("etype", ETHER_IPV4)
             assign("src_addr", address(octets(h, 12, 4)) if octets(h, 12, 4) else None)
             assign("dst_addr", address(octets(h, 16, 4)) if octets(h, 16, 4) else None)
@@ -757,6 +797,10 @@ def dissect(flow: dict, protocol: str, data: bytes) -> None:
             h = take(40)
             payload, data = ipv6_payload(data, h[6]) if len(h) == 40 else (None, data)
             word = octets(h, 0, 4)
+            if cut_off(octets(h, 24, 16)):
+                return
+            if tunneled:
+                flow["src_port"] = flow["dst_port"] = None
             assign("etype", ETHER_IPV6)
             assign("src_addr", address(octets(h, 8, 16)) if octets(h, 8, 16) else None)
             assign(
@@ -774,11 +818,14 @@ def dissect(flow: dict, protocol: str, data: bytes) -> None:
             protocol = after_ip(payload) if isinstance(payload, int) else None
         elif protocol == "udp":
             h = take(8)
-            if u16(h, 2) in (4789, 6081):
-                raise NotImplementedError("a UDP tunnel in a sampled header")
             assign("src_port", u16(h, 0))
             assign("dst_port", u16(h, 2))
-            return
+            if u16(h, 2) == 6081:
+                raise NotImplementedError("Geneve in a sampled header")
+            if u16(h, 2) != 4789 or len(take(8)) < 8:
+                return
+            tunneled = True
+            protocol = "ethernet"
         elif protocol == "tcp":
             h = take(20)
             assign("src_port", u16(h, 0))

@@ -117,22 +117,22 @@ fn set_field(flow: &mut CommonFlow, export: &ExportTime, id: ElementId, value: &
         }
 
         ElementId::SOURCE_IPV4_ADDRESS | ElementId::SOURCE_IPV6_ADDRESS => {
-            set(&mut flow.src_addr, address);
+            set_address(&mut flow.src_addr, address);
         }
         ElementId::DESTINATION_IPV4_ADDRESS | ElementId::DESTINATION_IPV6_ADDRESS => {
-            set(&mut flow.dst_addr, address);
+            set_address(&mut flow.dst_addr, address);
         }
         ElementId::SOURCE_IPV4_PREFIX_LENGTH | ElementId::SOURCE_IPV6_PREFIX_LENGTH => {
-            set(&mut flow.src_net, narrow(number));
+            set_unless_zero(&mut flow.src_net, narrow(number));
         }
         ElementId::DESTINATION_IPV4_PREFIX_LENGTH | ElementId::DESTINATION_IPV6_PREFIX_LENGTH => {
-            set(&mut flow.dst_net, narrow(number));
+            set_unless_zero(&mut flow.dst_net, narrow(number));
         }
         ElementId::IP_NEXT_HOP_IPV4_ADDRESS | ElementId::IP_NEXT_HOP_IPV6_ADDRESS => {
-            set(&mut flow.next_hop, address);
+            set_address(&mut flow.next_hop, address);
         }
         ElementId::BGP_NEXT_HOP_IPV4_ADDRESS | ElementId::BGP_NEXT_HOP_IPV6_ADDRESS => {
-            set(&mut flow.bgp_next_hop, address);
+            set_address(&mut flow.bgp_next_hop, address);
         }
         ElementId::SOURCE_MAC_ADDRESS => set(&mut flow.src_mac, mac_address(value)),
         ElementId::DESTINATION_MAC_ADDRESS => set(&mut flow.dst_mac, mac_address(value)),
@@ -143,7 +143,7 @@ fn set_field(flow: &mut CommonFlow, export: &ExportTime, id: ElementId, value: &
         }
 
         ElementId::ETHERNET_TYPE => set(&mut flow.etype, narrow(number)),
-        ElementId::IP_VERSION => set(&mut flow.etype, number.and_then(ether_type)),
+        ElementId::IP_VERSION => fallback(&mut flow.etype, number.and_then(ether_type)),
         ElementId::PROTOCOL_IDENTIFIER => set(&mut flow.proto, narrow(number)),
         ElementId::SOURCE_TRANSPORT_PORT => set(&mut flow.src_port, narrow(number)),
         ElementId::DESTINATION_TRANSPORT_PORT => set(&mut flow.dst_port, narrow(number)),
@@ -158,19 +158,19 @@ fn set_field(flow: &mut CommonFlow, export: &ExportTime, id: ElementId, value: &
         // Type in the high byte, code in the low one.
         ElementId::ICMP_TYPE_CODE_IPV4 | ElementId::ICMP_TYPE_CODE_IPV6 => {
             if let Some([icmp_type, icmp_code]) = narrow::<u16>(number).map(u16::to_be_bytes) {
-                flow.icmp_type = Some(icmp_type);
-                flow.icmp_code = Some(icmp_code);
+                set_unless_zero(&mut flow.icmp_type, Some(icmp_type));
+                set_unless_zero(&mut flow.icmp_code, Some(icmp_code));
             }
         }
         ElementId::ICMP_TYPE_IPV4 | ElementId::ICMP_TYPE_IPV6 => {
-            set(&mut flow.icmp_type, narrow(number));
+            set_unless_zero(&mut flow.icmp_type, narrow(number));
         }
         ElementId::ICMP_CODE_IPV4 | ElementId::ICMP_CODE_IPV6 => {
-            set(&mut flow.icmp_code, narrow(number));
+            set_unless_zero(&mut flow.icmp_code, narrow(number));
         }
 
-        ElementId::INGRESS_INTERFACE => set_interface(&mut flow.in_if, narrow(number)),
-        ElementId::EGRESS_INTERFACE => set_interface(&mut flow.out_if, narrow(number)),
+        ElementId::INGRESS_INTERFACE => set_unless_zero(&mut flow.in_if, narrow(number)),
+        ElementId::EGRESS_INTERFACE => set_unless_zero(&mut flow.out_if, narrow(number)),
         // Nokia SR OS sends the interfaces only as these, with
         // ingressInterface and egressInterface 0 or left out.
         ElementId::INGRESS_PHYSICAL_INTERFACE => {
@@ -240,8 +240,18 @@ fn fallback<T>(field: &mut Option<T>, value: Option<T>) {
     }
 }
 
-fn set_interface(field: &mut Option<u32>, value: Option<u32>) {
-    if value != Some(0) || field.is_none() {
+/// For a field that several elements of a template can give, such as an IPv4
+/// and an IPv6 one: exporters send zeros in those a flow does not use, and
+/// they do not replace the value of the one it does.
+fn set_unless_zero<T: Default + PartialEq>(field: &mut Option<T>, value: Option<T>) {
+    if field.is_none() || value != Some(T::default()) {
+        set(field, value);
+    }
+}
+
+/// [`set_unless_zero`] for an address.
+fn set_address(field: &mut Option<IpAddr>, value: Option<IpAddr>) {
+    if field.is_none() || !value.is_some_and(|address| address.is_unspecified()) {
         set(field, value);
     }
 }

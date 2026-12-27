@@ -144,9 +144,9 @@
       "in_if": 0,
       "bytes": 0,
       "src_mac": "00:00:00:00:00:00",
-      "src_addr": "::",
+      "src_addr": "0.0.0.0",
       "time_flow_start_ns": 951782400125000000,
-      "etype": 34525
+      "etype": 2048
     }
   ],
   "tshark": {

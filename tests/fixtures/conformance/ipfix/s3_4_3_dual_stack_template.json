@@ -1,0 +1,204 @@
+{
+  "reference": "RFC 7011 section 3.4.3",
+  "description": "Templates with the IPv4 and the IPv6 elements both, in either order, whose records have zeros in those the flow does not use: an IPv4 flow and an IPv6 one of each. RFC 7011 has no way to say a field is not used. The common flow has the addresses, prefix lengths, next hops and ICMP type of the version in use, whichever comes last.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 500,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 9, "field_length": 1 },
+                  { "information_element_id": 13, "field_length": 1 },
+                  { "information_element_id": 15, "field_length": 4 },
+                  { "information_element_id": 18, "field_length": 4 },
+                  { "information_element_id": 32, "field_length": 2 },
+                  { "information_element_id": 27, "field_length": 16 },
+                  { "information_element_id": 28, "field_length": 16 },
+                  { "information_element_id": 29, "field_length": 1 },
+                  { "information_element_id": 30, "field_length": 1 },
+                  { "information_element_id": 62, "field_length": 16 },
+                  { "information_element_id": 63, "field_length": 16 },
+                  { "information_element_id": 139, "field_length": 2 }
+                ]
+              },
+              {
+                "template_id": 257,
+                "fields": [
+                  { "information_element_id": 27, "field_length": 16 },
+                  { "information_element_id": 28, "field_length": 16 },
+                  { "information_element_id": 29, "field_length": 1 },
+                  { "information_element_id": 30, "field_length": 1 },
+                  { "information_element_id": 62, "field_length": 16 },
+                  { "information_element_id": 63, "field_length": 16 },
+                  { "information_element_id": 139, "field_length": 2 },
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 9, "field_length": 1 },
+                  { "information_element_id": 13, "field_length": 1 },
+                  { "information_element_id": 15, "field_length": 4 },
+                  { "information_element_id": 18, "field_length": 4 },
+                  { "information_element_id": 32, "field_length": 2 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "sourceIPv4PrefixLength": 24,
+                "destinationIPv4PrefixLength": 25,
+                "ipNextHopIPv4Address": "192.0.2.254",
+                "bgpNextHopIPv4Address": "203.0.113.1",
+                "icmpTypeCodeIPv4": 769,
+                "sourceIPv6Address": "::",
+                "destinationIPv6Address": "::",
+                "sourceIPv6PrefixLength": 0,
+                "destinationIPv6PrefixLength": 0,
+                "ipNextHopIPv6Address": "::",
+                "bgpNextHopIPv6Address": "::",
+                "icmpTypeCodeIPv6": 0
+              },
+              {
+                "sourceIPv4Address": "0.0.0.0",
+                "destinationIPv4Address": "0.0.0.0",
+                "sourceIPv4PrefixLength": 0,
+                "destinationIPv4PrefixLength": 0,
+                "ipNextHopIPv4Address": "0.0.0.0",
+                "bgpNextHopIPv4Address": "0.0.0.0",
+                "icmpTypeCodeIPv4": 0,
+                "sourceIPv6Address": "2001:db8:1::10",
+                "destinationIPv6Address": "2001:db8:2::20",
+                "sourceIPv6PrefixLength": 48,
+                "destinationIPv6PrefixLength": 56,
+                "ipNextHopIPv6Address": "2001:db8:1::fe",
+                "bgpNextHopIPv6Address": "2001:db8:3::1",
+                "icmpTypeCodeIPv6": 32768
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv6Address": "::",
+                "destinationIPv6Address": "::",
+                "sourceIPv6PrefixLength": 0,
+                "destinationIPv6PrefixLength": 0,
+                "ipNextHopIPv6Address": "::",
+                "bgpNextHopIPv6Address": "::",
+                "icmpTypeCodeIPv6": 0,
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "sourceIPv4PrefixLength": 24,
+                "destinationIPv4PrefixLength": 25,
+                "ipNextHopIPv4Address": "192.0.2.254",
+                "bgpNextHopIPv4Address": "203.0.113.1",
+                "icmpTypeCodeIPv4": 769
+              },
+              {
+                "sourceIPv6Address": "2001:db8:1::10",
+                "destinationIPv6Address": "2001:db8:2::20",
+                "sourceIPv6PrefixLength": 48,
+                "destinationIPv6PrefixLength": 56,
+                "ipNextHopIPv6Address": "2001:db8:1::fe",
+                "bgpNextHopIPv6Address": "2001:db8:3::1",
+                "icmpTypeCodeIPv6": 32768,
+                "sourceIPv4Address": "0.0.0.0",
+                "destinationIPv4Address": "0.0.0.0",
+                "sourceIPv4PrefixLength": 0,
+                "destinationIPv4PrefixLength": 0,
+                "ipNextHopIPv4Address": "0.0.0.0",
+                "bgpNextHopIPv4Address": "0.0.0.0",
+                "icmpTypeCodeIPv4": 0
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "src_net": 24,
+      "dst_net": 25,
+      "next_hop": "192.0.2.254",
+      "bgp_next_hop": "203.0.113.1",
+      "icmp_type": 3,
+      "icmp_code": 1,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "2001:db8:1::10",
+      "dst_addr": "2001:db8:2::20",
+      "src_net": 48,
+      "dst_net": 56,
+      "next_hop": "2001:db8:1::fe",
+      "bgp_next_hop": "2001:db8:3::1",
+      "icmp_type": 128,
+      "icmp_code": 0,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "src_net": 24,
+      "dst_net": 25,
+      "next_hop": "192.0.2.254",
+      "bgp_next_hop": "203.0.113.1",
+      "icmp_type": 3,
+      "icmp_code": 1,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "2001:db8:1::10",
+      "dst_addr": "2001:db8:2::20",
+      "src_net": 48,
+      "dst_net": 56,
+      "next_hop": "2001:db8:1::fe",
+      "bgp_next_hop": "2001:db8:3::1",
+      "icmp_type": 128,
+      "icmp_code": 0,
+      "etype": 34525
+    }
+  ]
+}

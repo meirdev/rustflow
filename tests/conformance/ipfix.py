@@ -23,26 +23,39 @@ NAMES = {
     6: "tcpControlBits",
     7: "sourceTransportPort",
     8: "sourceIPv4Address",
+    9: "sourceIPv4PrefixLength",
     10: "ingressInterface",
     11: "destinationTransportPort",
     12: "destinationIPv4Address",
+    13: "destinationIPv4PrefixLength",
     14: "egressInterface",
     15: "ipNextHopIPv4Address",
     16: "bgpSourceAsNumber",
+    18: "bgpNextHopIPv4Address",
+    21: "flowEndSysUpTime",
+    22: "flowStartSysUpTime",
     27: "sourceIPv6Address",
     28: "destinationIPv6Address",
+    29: "sourceIPv6PrefixLength",
+    30: "destinationIPv6PrefixLength",
+    32: "icmpTypeCodeIPv4",
     40: "exportedOctetTotalCount",
     41: "exportedMessageTotalCount",
     42: "exportedFlowRecordTotalCount",
     56: "sourceMacAddress",
+    60: "ipVersion",
+    62: "ipNextHopIPv6Address",
+    63: "bgpNextHopIPv6Address",
     82: "interfaceName",
     83: "interfaceDescription",
     85: "octetTotalCount",
     86: "packetTotalCount",
     90: "mplsVpnRouteDistinguisher",
     130: "exporterIPv4Address",
+    139: "icmpTypeCodeIPv6",
     141: "lineCardId",
     143: "meteringProcessId",
+    144: "exportingProcessId",
     145: "templateId",
     149: "observationDomainId",
     150: "flowStartSeconds",
@@ -54,6 +67,7 @@ NAMES = {
     156: "flowStartNanoseconds",
     158: "flowStartDeltaMicroseconds",
     159: "flowEndDeltaMicroseconds",
+    160: "systemInitTimeMilliseconds",
     164: "ignoredPacketTotalCount",
     165: "ignoredOctetTotalCount",
     166: "notSentFlowTotalCount",
@@ -62,11 +76,14 @@ NAMES = {
     173: "flowKeyIndicator",
     195: "ipDiffServCodePoint",
     210: "paddingOctets",
+    256: "ethernetType",
     276: "dataRecordsReliability",
     291: "basicList",
     292: "subTemplateList",
     293: "subTemplateMultiList",
     303: "informationElementId",
+    305: "samplingPacketInterval",
+    306: "samplingPacketSpace",
     311: "samplingProbability",
     322: "observationTimeSeconds",
     323: "observationTimeMilliseconds",
@@ -3314,6 +3331,179 @@ def rfc5471() -> list[Case]:
     return out
 
 
+def flow_values() -> list[Case]:
+    """What the common flow takes from elements that give the same thing,
+    where RFC 7011 leaves it to the collector."""
+    out = []
+
+    v4 = [(8, 4), (12, 4), (9, 1), (13, 1), (15, 4), (18, 4), (32, 2)]
+    v6 = [(27, 16), (28, 16), (29, 1), (30, 1), (62, 16), (63, 16), (139, 2)]
+    v4_values = [
+        IP("192.0.2.10"),
+        IP("198.51.100.20"),
+        U(24, 1),
+        U(25, 1),
+        IP("192.0.2.254"),
+        IP("203.0.113.1"),
+        U(0x0301, 2),
+    ]
+    v6_values = [
+        IP("2001:db8:1::10"),
+        IP("2001:db8:2::20"),
+        U(48, 1),
+        U(56, 1),
+        IP("2001:db8:1::fe"),
+        IP("2001:db8:3::1"),
+        U(0x8000, 2),
+    ]
+    no_v4 = [IP("0.0.0.0") if length == 4 else U(0, length) for _, length in v4]
+    no_v6 = [IP("::") if length == 16 else U(0, length) for _, length in v6]
+    out.append(
+        case(
+            "s3_4_3_dual_stack_template",
+            "RFC 7011 section 3.4.3",
+            "Templates with the IPv4 and the IPv6 elements both, in either "
+            "order, whose records have zeros in those the flow does not "
+            "use: an IPv4 flow and an IPv6 one of each. RFC 7011 has no "
+            "way to say a field is not used. The common flow has the "
+            "addresses, prefix lengths, next hops and ICMP type of the "
+            "version in use, whichever comes last.",
+            [
+                message(
+                    [
+                        templates(template(256, v4 + v6), template(257, v6 + v4)),
+                        data(
+                            256,
+                            names(v4 + v6),
+                            [v4_values + no_v6, no_v4 + v6_values],
+                        ),
+                        data(
+                            257,
+                            names(v6 + v4),
+                            [no_v6 + v4_values, v6_values + no_v4],
+                        ),
+                    ]
+                )
+            ],
+        )
+    )
+
+    type_first, version_first = [(256, 2), (60, 1)], [(60, 1), (256, 2)]
+    out.append(
+        case(
+            "s3_4_3_ethernet_type_and_ip_version",
+            "RFC 7011 section 3.4.3; IANA IPFIX elements 60 and 256",
+            "Records of an MPLS frame with an IPv4 packet: ethernetType "
+            "0x8847 and ipVersion 4, in either order. The common flow's "
+            "EtherType is the one sent, and is derived from the version "
+            "only in a record without it.",
+            [
+                message(
+                    [
+                        templates(
+                            template(256, type_first),
+                            template(257, version_first),
+                            template(258, [(60, 1), (4, 1)]),
+                        ),
+                        data(
+                            256,
+                            names(type_first),
+                            [[U(0x8847, 2), U(4, 1)]],
+                            padding=b"\0",
+                        ),
+                        data(
+                            257,
+                            names(version_first),
+                            [[U(4, 1), U(0x8847, 2)]],
+                            padding=b"\0",
+                        ),
+                        data(
+                            258,
+                            names([(60, 1), (4, 1)]),
+                            [[U(6, 1), U(17, 1)]],
+                        ),
+                    ]
+                )
+            ],
+        )
+    )
+
+    sampling = [(305, 4), (306, 4)]
+    about_domain = options_template(300, [(149, 4)], sampling)
+    about_exporter = options_template(301, [(144, 4)], [*sampling, (160, 8)])
+    flow = [*V4, (22, 4), (21, 4)]
+
+    def flows(domain: int, sequence_number: int) -> tuple[Datagram, dict]:
+        row = [*v4_row("192.0.2.1", "198.51.100.1", 1, 100), U(1000, 4), U(2000, 4)]
+        return message(
+            [templates(template(256, flow)), data(256, names(flow), [row])],
+            domain=domain,
+            sequence_number=sequence_number,
+        )
+
+    def domain_rate(sent_in: int, about: int, one_in: int, sequence_number: int):
+        return message(
+            [
+                options_templates(about_domain),
+                options_data(
+                    300,
+                    names([(149, 4), *sampling]),
+                    [[U(about, 4), U(1, 4), U(one_in - 1, 4)]],
+                ),
+            ],
+            domain=sent_in,
+            sequence_number=sequence_number,
+        )
+
+    out.append(
+        case(
+            "s3_4_2_1_options_about_another_domain",
+            "RFC 7011 sections 3.1 and 3.4.2.1",
+            "Options records scoped by observationDomainId are about the "
+            "domain they name, not the one they are sent in: a sampling "
+            "rate for domain 5 sent in domain 0, which domain 6 does not "
+            "get, and one for domain 6 sent in domain 5. Then one sent in "
+            "domain 0 and scoped by exportingProcessId, so about the whole "
+            "exporter, with the time its uptimes count from: domain 7, "
+            "which has no rate of its own, gets both, and domain 5 keeps "
+            "its rate.",
+            [
+                domain_rate(0, 5, 100, 0),
+                flows(5, 0),
+                flows(6, 0),
+                domain_rate(5, 6, 200, 1),
+                flows(5, 2),
+                flows(6, 1),
+                message(
+                    [
+                        options_templates(about_exporter),
+                        options_data(
+                            301,
+                            names([(144, 4), *sampling, (160, 8)]),
+                            [
+                                [
+                                    U(1, 4),
+                                    U(1, 4),
+                                    U(299, 4),
+                                    Pair(
+                                        (1_699_990_000_000).to_bytes(8, "big"),
+                                        "2023-11-14T19:26:40.000",
+                                    ),
+                                ]
+                            ],
+                        ),
+                    ],
+                    sequence_number=1,
+                ),
+                flows(7, 0),
+                flows(5, 3),
+            ],
+        )
+    )
+
+    return out
+
+
 def cases() -> list[Case]:
     return [
         *appendix_a(),
@@ -3331,4 +3521,5 @@ def cases() -> list[Case]:
         *more_structured_data(),
         *more_type_information(),
         *rfc5471(),
+        *flow_values(),
     ]

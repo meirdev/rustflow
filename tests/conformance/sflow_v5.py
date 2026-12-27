@@ -1700,4 +1700,46 @@ def cases() -> list[Case]:
         )
     )
 
+    def ipv4_header(protocol: int, src: str, dst: str) -> bytes:
+        header = bytes([0x45, 0, 0, 200, 0, 1, 0, 0, 64, protocol, 0, 0])
+        return header + ip(src) + ip(dst)
+
+    ethernet = mac("02:00:00:00:00:02") + mac("02:00:00:00:00:01") + b"\x08\x00"
+    inner = ipv4_header(6, "10.0.0.1", "10.0.0.2") + bytes([0x9C, 0x40, 0x01, 0xBB])
+    ip_in_ip = ethernet + ipv4_header(4, "192.0.2.1", "198.51.100.1") + inner
+    vxlan = ethernet + ipv4_header(17, "192.0.2.1", "198.51.100.1")
+    vxlan += bytes([0xC0, 0, 0x12, 0xB5, 0, 180, 0, 0])  # Port 4789.
+    vxlan += bytes([8, 0, 0, 0, 0, 0, 100, 0]) + ethernet + inner
+    outer = 14 + 20
+    # Whole; in the inner destination address; nothing of the inner packet.
+    cuts = [
+        ip_in_ip,
+        ip_in_ip[: outer + 18],
+        ip_in_ip[:outer],
+        vxlan,
+        vxlan[: outer + 16 + 14 + 18],
+        vxlan[: outer + 8],
+    ]
+    out.append(
+        case(
+            "s5_sampled_header_cut_inside_a_tunnel",
+            f"{SPEC}, sampled_header (format 1)",
+            "Sampled headers of an IP-in-IP packet and of a VXLAN one, "
+            "each whole to the inner ports, cut inside the inner IP "
+            "header's destination address, and cut before the inner "
+            "packet. The common flow is of the innermost packet whose "
+            "addresses are there: the inner one, then twice the outer one, "
+            "with its own protocol and, for VXLAN, its UDP ports.",
+            [
+                datagram(
+                    [
+                        simple_flow(n, [sampled_header(1, 218, 4, header)])
+                        for n, header in enumerate(cuts, 1)
+                    ]
+                )
+            ],
+            clean=False,
+        )
+    )
+
     return out
