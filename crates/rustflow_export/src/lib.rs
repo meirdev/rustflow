@@ -48,7 +48,7 @@ pub fn run(args: ExportArgs) -> Result<()> {
         "  Active timeout: {}s, Inactive timeout: {}s",
         args.active_timeout, args.inactive_timeout
     );
-    info!("  Template refresh: {}s", args.template_refresh_rate);
+    info!("  Template refresh: {}s", args.template_interval);
     info!("  Sampling: {}", args.sampling());
     info!("  Mode: {:?}", args.mode);
     if let Some(filter) = args.filter() {

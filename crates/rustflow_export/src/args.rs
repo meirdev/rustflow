@@ -60,9 +60,9 @@ pub struct ExportArgs {
     )]
     pub max_flows: usize,
 
-    /// Template refresh rate in seconds
+    /// Template refresh interval in seconds
     #[arg(long, default_value = "60")]
-    pub template_refresh_rate: u64,
+    pub template_interval: u64,
 
     /// Sampling packet interval
     #[arg(long, default_value = "1", value_parser = clap::value_parser!(u32).range(1..))]

@@ -76,14 +76,14 @@ The default is `262144` flows.
 ## Template Refresh
 
 IPFIX templates, and the sampling rate with them, are periodically re-exported using
-`--template-refresh-rate`.
+`--template-interval`.
 
 The default refresh interval is `60` seconds.
 
 ```bash
 rustflow export \
   -i eth0 \
-  --template-refresh-rate 30
+  --template-interval 30
 ```
 
 ## Sampling

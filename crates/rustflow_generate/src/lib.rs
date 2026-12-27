@@ -125,11 +125,11 @@ impl AddressFamily {
 pub struct GenerateArgs {
     /// Collector host address
     #[arg(short = 'H', long, default_value = "127.0.0.1")]
-    host: String,
+    collector_host: String,
 
     /// Collector port
-    #[arg(short, long, default_value = "4739")]
-    port: u16,
+    #[arg(short = 'p', long, default_value = "4739")]
+    collector_port: u16,
 
     /// Packets per second (0 = unlimited)
     #[arg(short = 'r', long, default_value = "1000")]
@@ -279,15 +279,16 @@ impl IpfixGenerator {
             anyhow::bail!("--protocols must contain at least one protocol number");
         }
 
-        // `--host` may be an IP address or a hostname (e.g. a compose service).
-        let target: SocketAddr = (args.host.as_str(), args.port)
+        // `--collector-host` may be an IP address or a hostname (e.g. a compose
+        // service).
+        let target: SocketAddr = (args.collector_host.as_str(), args.collector_port)
             .to_socket_addrs()?
             .next()
             .ok_or_else(|| {
                 anyhow::anyhow!(
                     "cannot resolve collector address {}:{}",
-                    args.host,
-                    args.port
+                    args.collector_host,
+                    args.collector_port
                 )
             })?;
         let socket = UdpSocket::bind(if target.is_ipv6() {
@@ -410,7 +411,7 @@ pub fn run(args: GenerateArgs) -> anyhow::Result<()> {
     let mut generator = IpfixGenerator::new(&args)?;
 
     println!("IPFIX Generator");
-    println!("  Target: {}:{}", args.host, args.port);
+    println!("  Target: {}:{}", args.collector_host, args.collector_port);
     println!(
         "  Rate: {} packets/sec",
         if args.rate == 0 {

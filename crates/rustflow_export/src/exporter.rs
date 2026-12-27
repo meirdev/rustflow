@@ -73,7 +73,7 @@ impl Exporter {
     }
 
     pub fn should_send_template(&self) -> bool {
-        self.last_template_send.elapsed() >= Duration::from_secs(self.args.template_refresh_rate)
+        self.last_template_send.elapsed() >= Duration::from_secs(self.args.template_interval)
     }
 
     /// Sends one message with `sets`, which hold `records` data records;

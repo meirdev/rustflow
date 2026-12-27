@@ -44,7 +44,7 @@ def test_the_collector_reads_what_the_generator_sends(
         wait_for(lambda: counters(metrics_port) is not None, "the collector to listen")
         subprocess.run(
             [
-                rustflow_bin, "generate", "--host", "127.0.0.1", "--port", str(port),
+                rustflow_bin, "generate", "--collector-host", "127.0.0.1", "--collector-port", str(port),
                 "--count", str(PACKETS), "--flows-per-packet", str(FLOWS_PER_PACKET),
                 "--observation-domain-id", "7",
                 "--src-cidr", src_cidr, "--dst-cidr", dst_cidr,
