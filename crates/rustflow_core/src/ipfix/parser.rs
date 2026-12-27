@@ -1,17 +1,16 @@
-use std::borrow::Cow;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use num_enum::TryFromPrimitive;
 use winnow::binary::{be_u16, be_u32, u8};
 use winnow::combinator::{cond, repeat, seq};
 use winnow::error::{ContextError, StrContext, StrContextValue};
 use winnow::token::take;
 use winnow::{Parser as _, Result};
 
+use super::learned::LearnedElements;
 use super::*;
 use crate::ParseError;
-use crate::information_element::{DataType, ElementId, InformationElement, ListSemantic, Registry};
+use crate::information_element::{DataType, ListSemantic, Registry};
 use crate::set::DataSet;
 use crate::template::{ResolvedTemplate, TemplateRef};
 use crate::timed_map::BoundedTimedMap;
@@ -20,30 +19,30 @@ use crate::value::{BasicList, ListRecords, SubTemplateList, SubTemplateMultiList
 type DomainId = u32;
 type TemplateId = u16;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LearnedElement {
-    Element(InformationElement),
-    Conflicting,
-}
-
 #[derive(Debug)]
 pub struct Parser {
     registry: Registry,
-    learned: BoundedTimedMap<ElementId, LearnedElement>,
+    learned: LearnedElements,
     templates: BoundedTimedMap<(DomainId, TemplateId), ResolvedTemplate>,
+    /// When the message being parsed was received, which templates and
+    /// learned elements expire by.
     now: Instant,
 }
 
 impl Parser {
+    /// Keeps up to `template_capacity` templates and `element_capacity`
+    /// elements the exporter defines itself, each until `ttl` after it was
+    /// last received.
     pub fn new(
         registry: Registry,
-        templates: BoundedTimedMap<(DomainId, TemplateId), ResolvedTemplate>,
-        learned: BoundedTimedMap<ElementId, LearnedElement>,
+        template_capacity: usize,
+        element_capacity: usize,
+        ttl: Duration,
     ) -> Self {
         Self {
             registry,
-            learned,
-            templates,
+            learned: LearnedElements::new(element_capacity, ttl),
+            templates: BoundedTimedMap::new(template_capacity, ttl),
             now: Instant::now(),
         }
     }
@@ -76,27 +75,26 @@ impl Parser {
 
     fn parse_set(&mut self, input: &mut &[u8], domain: DomainId) -> Result<Set> {
         let (set_id, mut body) = parse_set_header(input)?;
+        // Withdrawals are ignored, as they must be over UDP (RFC 7011 §8.4).
         let set = match set_id {
             TEMPLATE_SET_ID => {
                 let templates = parse_records(&mut body, parse_template.map(Arc::new))?;
                 for template in templates.iter().filter(|t| !is_withdrawal(t)) {
-                    let template_ref = TemplateRef::Data(Arc::clone(template));
-                    self.insert(domain, template.template_id, template_ref);
+                    self.insert(domain, TemplateRef::Data(Arc::clone(template)));
                 }
                 Set::Templates(templates)
             }
             OPTIONS_TEMPLATE_SET_ID => {
                 let templates = parse_records(&mut body, parse_options_template.map(Arc::new))?;
                 for template in templates.iter().filter(|t| !is_options_withdrawal(t)) {
-                    let template_ref = TemplateRef::Options(Arc::clone(template));
-                    self.insert(domain, template.template_id, template_ref);
+                    self.insert(domain, TemplateRef::Options(Arc::clone(template)));
                 }
                 Set::OptionsTemplates(templates)
             }
             id if id >= MIN_TEMPLATE_ID => {
                 let set = self.decode_data_set(domain, id, body);
                 if let Set::OptionsData(data_set) = &set {
-                    self.learn_elements(data_set);
+                    self.learned.learn(data_set, &self.registry, self.now);
                 }
                 set
             }
@@ -105,46 +103,11 @@ impl Parser {
         Ok(set)
     }
 
-    fn learn_elements(&mut self, data_set: &DataSet<OptionsTemplate>) {
-        if !is_type_template(&data_set.template) {
-            return;
-        }
-        for record in &data_set.records {
-            let Some(element) = type_record_element(&data_set.template, record) else {
-                continue;
-            };
-            if self.registry.get(element.id).is_some() || element.check().is_err() {
-                continue;
-            }
-            let id = element.id;
-            let learned = match self.learned.get_at(&id, self.now) {
-                Some(LearnedElement::Element(known)) if *known != element => {
-                    LearnedElement::Conflicting
-                }
-                // Not refreshed, so the conflict ends and the element is
-                // learned anew.
-                Some(LearnedElement::Conflicting) => continue,
-                _ => LearnedElement::Element(element),
-            };
-            // Inserting again also refreshes the expiry, like a resent
-            // template.
-            self.learned.insert_at(id, learned, self.now);
-        }
-    }
-
-    fn element(&self, id: ElementId) -> Option<&InformationElement> {
-        self.registry
-            .get(id)
-            .or_else(|| match self.learned.get_at(&id, self.now)? {
-                LearnedElement::Element(element) => Some(element),
-                LearnedElement::Conflicting => None,
-            })
-    }
-
     /// Keeps `template` with the data types the registry gives its fields;
     /// the others are learned elements, looked up as each record is decoded
     /// since what is learned changes.
-    fn insert(&mut self, domain: DomainId, template_id: TemplateId, template: TemplateRef) {
+    fn insert(&mut self, domain: DomainId, template: TemplateRef) {
+        let key = (domain, template.template_id());
         let data_types = template
             .fields()
             .map(|field| {
@@ -157,8 +120,7 @@ impl Parser {
             template,
             data_types,
         };
-        self.templates
-            .insert_at((domain, template_id), template, self.now);
+        self.templates.insert_at(key, template, self.now);
     }
 
     fn template(&self, domain: DomainId, template_id: TemplateId) -> Option<&ResolvedTemplate> {
@@ -166,7 +128,10 @@ impl Parser {
     }
 
     fn data_type(&self, field: &FieldSpecifier) -> DataType {
-        self.element(field.element_id())
+        let id = field.element_id();
+        self.registry
+            .get(id)
+            .or_else(|| self.learned.get(id, self.now))
             .map_or(DataType::OctetArray, |element| element.data_type)
     }
 
@@ -183,13 +148,18 @@ impl Parser {
             return undecoded();
         }
 
+        let decoder = Decoder {
+            parser: self,
+            domain,
+            depth: 0,
+        };
         let mut input = body;
         // Variable-length fields can make records longer than the least
         // they can be, so this is a guess, and a bounded one.
         let mut records = Vec::with_capacity((body.len() / min_length).min(64));
         // Fewer octets than the smallest record are padding (RFC 7011 §3.3.1).
         while input.len() >= min_length {
-            match self.parse_record(&mut input, domain, resolved, 0) {
+            match decoder.parse_record(&mut input, resolved) {
                 Ok(record) => records.push(record),
                 Err(_) => return undecoded(),
             }
@@ -206,80 +176,69 @@ impl Parser {
             }),
         }
     }
+}
 
-    fn parse_record(
-        &self,
-        input: &mut &[u8],
-        domain: DomainId,
-        template: &ResolvedTemplate,
-        depth: usize,
-    ) -> Result<Vec<Value>> {
+/// Decodes the values of one domain's records. Lists hold records and
+/// values too, so it recurses, and `depth` says into how many lists.
+struct Decoder<'a> {
+    parser: &'a Parser,
+    domain: DomainId,
+    depth: usize,
+}
+
+impl Decoder<'_> {
+    fn parse_record(&self, input: &mut &[u8], template: &ResolvedTemplate) -> Result<Vec<Value>> {
         let mut record = Vec::with_capacity(template.data_types.len());
         for (field, data_type) in template.template.fields().zip(&template.data_types) {
             let length = parse_field_length(input, field.field_length)?;
             let bytes = take(length).parse_next(input)?;
-            let data_type = data_type.unwrap_or_else(|| self.data_type(field));
-            record.push(self.decode_field(domain, data_type, bytes, depth));
+            let data_type = data_type.unwrap_or_else(|| self.parser.data_type(field));
+            record.push(self.decode_value(data_type, bytes));
         }
         Ok(record)
     }
 
-    fn decode_field(
-        &self,
-        domain: DomainId,
-        data_type: DataType,
-        bytes: &[u8],
-        depth: usize,
-    ) -> Value {
+    fn decode_value(&self, data_type: DataType, bytes: &[u8]) -> Value {
         let list = match data_type {
-            DataType::BasicList | DataType::SubTemplateList | DataType::SubTemplateMultiList
-                if depth < MAX_LIST_DEPTH =>
-            {
-                self.decode_list(domain, data_type, bytes, depth)
-            }
+            DataType::BasicList => self
+                .decode_list(bytes, Self::parse_basic_list)
+                .map(Value::BasicList),
+            DataType::SubTemplateList => self
+                .decode_list(bytes, Self::parse_sub_template_list)
+                .map(Value::SubTemplateList),
+            DataType::SubTemplateMultiList => self
+                .decode_list(bytes, Self::parse_sub_template_multi_list)
+                .map(Value::SubTemplateMultiList),
             _ => None,
         };
         list.unwrap_or_else(|| data_type.decode_or_octets(bytes))
     }
 
-    fn decode_list(
+    /// `None` for a list that is malformed or nested too deep, which is kept
+    /// as octets.
+    fn decode_list<T>(
         &self,
-        domain: DomainId,
-        data_type: DataType,
-        bytes: &[u8],
-        depth: usize,
-    ) -> Option<Value> {
-        let mut input = bytes;
-        let value = match data_type {
-            DataType::BasicList => Value::BasicList(Box::new(
-                self.parse_basic_list(&mut input, domain, depth).ok()?,
-            )),
-            DataType::SubTemplateList => Value::SubTemplateList(Box::new(
-                self.parse_sub_template_list(&mut input, domain, depth)
-                    .ok()?,
-            )),
-            DataType::SubTemplateMultiList => Value::SubTemplateMultiList(Box::new(
-                self.parse_sub_template_multi_list(&mut input, domain, depth)
-                    .ok()?,
-            )),
-            _ => return None,
+        mut bytes: &[u8],
+        parse: impl Fn(&Self, &mut &[u8]) -> Result<T>,
+    ) -> Option<Box<T>> {
+        if self.depth == MAX_LIST_DEPTH {
+            return None;
+        }
+        let content = Self {
+            depth: self.depth + 1,
+            ..*self
         };
-        Some(value)
+        parse(&content, &mut bytes).ok().map(Box::new)
     }
 
-    fn parse_basic_list(
-        &self,
-        input: &mut &[u8],
-        domain: DomainId,
-        depth: usize,
-    ) -> Result<BasicList> {
+    fn parse_basic_list(&self, input: &mut &[u8]) -> Result<BasicList> {
         let semantic = parse_list_semantic(input)?;
         let field = parse_field_specifier(input)?;
-        let data_type = self.data_type(&field);
+        let data_type = self.parser.data_type(&field);
         let values = parse_all(input, |input| {
             let length = parse_field_length(input, field.field_length)?;
             let bytes = take(length).parse_next(input)?;
-            Ok(self.decode_field(domain, data_type, bytes, depth + 1))
+            Ok(self.decode_value(data_type, bytes))
         })?;
 
         Ok(BasicList {
@@ -289,25 +248,15 @@ impl Parser {
         })
     }
 
-    fn parse_sub_template_list(
-        &self,
-        input: &mut &[u8],
-        domain: DomainId,
-        depth: usize,
-    ) -> Result<SubTemplateList> {
+    fn parse_sub_template_list(&self, input: &mut &[u8]) -> Result<SubTemplateList> {
         let semantic = parse_list_semantic(input)?;
         let template_id = be_u16.parse_next(input)?;
-        let records = self.parse_list_records(input, domain, template_id, depth)?;
+        let records = self.parse_list_records(input, template_id)?;
 
         Ok(SubTemplateList { semantic, records })
     }
 
-    fn parse_sub_template_multi_list(
-        &self,
-        input: &mut &[u8],
-        domain: DomainId,
-        depth: usize,
-    ) -> Result<SubTemplateMultiList> {
+    fn parse_sub_template_multi_list(&self, input: &mut &[u8]) -> Result<SubTemplateMultiList> {
         let semantic = parse_list_semantic(input)?;
         let groups = parse_all(input, |input| {
             let template_id = be_u16.parse_next(input)?;
@@ -321,7 +270,7 @@ impl Parser {
             let mut records = take(length.saturating_sub(LIST_GROUP_HEADER_SIZE))
                 .context(StrContext::Label("list group records"))
                 .parse_next(input)?;
-            self.parse_list_records(&mut records, domain, template_id, depth)
+            self.parse_list_records(&mut records, template_id)
         })?;
 
         Ok(SubTemplateMultiList { semantic, groups })
@@ -330,87 +279,22 @@ impl Parser {
     fn parse_list_records(
         &self,
         input: &mut &[u8],
-        domain: DomainId,
         template_id: TemplateId,
-        depth: usize,
     ) -> Result<ListRecords> {
         let template = self
-            .template(domain, template_id)
+            .parser
+            .template(self.domain, template_id)
             .filter(|resolved| resolved.is_decodable(min_record_length(&resolved.template)));
         Ok(match template {
             Some(template) => ListRecords::Decoded {
                 template: template.template.clone(),
-                records: parse_all(input, |input| {
-                    self.parse_record(input, domain, template, depth + 1)
-                })?,
+                records: parse_all(input, |input| self.parse_record(input, template))?,
             },
             None => ListRecords::Undecoded {
                 template_id,
                 data: std::mem::take(input).to_vec(),
             },
         })
-    }
-}
-
-fn is_type_template(template: &OptionsTemplate) -> bool {
-    let has_scope = |id| template.scope_fields.iter().any(|f| f.element_id() == id);
-    has_scope(ElementId::INFORMATION_ELEMENT_ID) && has_scope(ElementId::PRIVATE_ENTERPRISE_NUMBER)
-}
-
-fn type_record_element(template: &OptionsTemplate, record: &[Value]) -> Option<InformationElement> {
-    let (mut id, mut enterprise, mut data_type) = (None, None, None);
-    let (mut semantic, mut unit, mut name, mut description) = (None, None, None, None);
-    let (mut range_begin, mut range_end) = (None, None);
-
-    let fields = template.scope_fields.iter().chain(&template.option_fields);
-    for (field, value) in fields.zip(record) {
-        let number = value.as_u64();
-        match field.element_id() {
-            // The Enterprise bit is ignored; the enterprise is in
-            // privateEnterpriseNumber (RFC 5610 §3.8).
-            ElementId::INFORMATION_ELEMENT_ID => {
-                id = number
-                    .and_then(|n| u16::try_from(n).ok())
-                    .map(|n| n & !ENTERPRISE_BIT);
-            }
-            ElementId::PRIVATE_ENTERPRISE_NUMBER => {
-                enterprise = number.and_then(|n| u32::try_from(n).ok());
-            }
-            ElementId::INFORMATION_ELEMENT_DATA_TYPE => data_type = number.and_then(enum_value),
-            ElementId::INFORMATION_ELEMENT_SEMANTICS => semantic = number.and_then(enum_value),
-            ElementId::INFORMATION_ELEMENT_UNITS => unit = number.and_then(enum_value),
-            ElementId::INFORMATION_ELEMENT_RANGE_BEGIN => range_begin = number,
-            ElementId::INFORMATION_ELEMENT_RANGE_END => range_end = number,
-            ElementId::INFORMATION_ELEMENT_NAME => name = text(value),
-            ElementId::INFORMATION_ELEMENT_DESCRIPTION => description = text(value),
-            _ => {}
-        }
-    }
-
-    let enterprise = enterprise?;
-    let id = ElementId::new((enterprise != 0).then_some(enterprise), id?).ok()?;
-    Some(InformationElement {
-        id,
-        name: name.unwrap_or_else(|| Cow::Owned(id.to_string())),
-        data_type: data_type?,
-        semantic,
-        unit,
-        range: range_begin.zip(range_end).map(|(begin, end)| begin..=end),
-        description,
-    })
-}
-
-fn enum_value<T: TryFromPrimitive>(number: u64) -> Option<T>
-where
-    T::Primitive: TryFrom<u64>,
-{
-    T::try_from_primitive(T::Primitive::try_from(number).ok()?).ok()
-}
-
-fn text(value: &Value) -> Option<Cow<'static, str>> {
-    match value {
-        Value::String(text) => Some(Cow::Owned(text.clone())),
-        _ => None,
     }
 }
 
@@ -426,6 +310,7 @@ fn parse_all<'i, T>(
     while !input.is_empty() {
         let before = input.len();
         items.push(item(input)?);
+        // One of no octets would repeat forever.
         if input.len() == before {
             return Err(ContextError::new());
         }

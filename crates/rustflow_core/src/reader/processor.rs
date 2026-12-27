@@ -230,11 +230,7 @@ impl Exporter {
                 registry.clone(),
                 BoundedTimedMap::new(TEMPLATE_CAPACITY, ttl),
             ),
-            ipfix: ipfix::Parser::new(
-                registry.clone(),
-                BoundedTimedMap::new(TEMPLATE_CAPACITY, ttl),
-                BoundedTimedMap::new(OPTIONS_CAPACITY, ttl),
-            ),
+            ipfix: ipfix::Parser::new(registry.clone(), TEMPLATE_CAPACITY, OPTIONS_CAPACITY, ttl),
             options: ExporterOptions::new(OPTIONS_CAPACITY, ttl),
         }
     }

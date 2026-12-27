@@ -124,7 +124,6 @@ mod tests {
 
     use rustflow_core::information_element::{ElementId, Registry};
     use rustflow_core::ipfix::{self, DataSet, Header, Packet, Set, VERSION, encode_packet};
-    use rustflow_core::timed_map::BoundedTimedMap;
 
     use super::*;
     use crate::ipfix::template::create_templates;
@@ -167,12 +166,7 @@ mod tests {
             let mut encoded = Vec::new();
             encode_packet(&mut encoded, &message).unwrap();
 
-            let ttl = Duration::from_mins(10);
-            let mut parser = ipfix::Parser::new(
-                Registry::iana(),
-                BoundedTimedMap::new(16, ttl),
-                BoundedTimedMap::new(16, ttl),
-            );
+            let mut parser = ipfix::Parser::new(Registry::iana(), 16, 16, Duration::from_mins(10));
             let parsed = parser.parse(&encoded).unwrap();
             let set = parsed.sets[1].as_data().unwrap();
             assert_eq!(set.records.len(), 2);

@@ -1,4 +1,5 @@
 mod encoder;
+mod learned;
 mod parser;
 
 use std::sync::Arc;
@@ -6,7 +7,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 pub use self::encoder::{EncodeError, encode_packet};
-pub use self::parser::{LearnedElement, Parser};
+pub use self::parser::Parser;
 pub use crate::set::{DataSet, Set};
 pub use crate::template::{FieldSpecifier, OptionsTemplate, Template, TemplateRef};
 

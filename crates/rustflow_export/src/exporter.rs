@@ -244,7 +244,6 @@ mod tests {
     use clap::Parser;
     use rustflow_core::information_element::Registry;
     use rustflow_core::ipfix;
-    use rustflow_core::timed_map::BoundedTimedMap;
 
     use super::*;
     use crate::capture::Link;
@@ -264,12 +263,7 @@ mod tests {
     }
 
     fn parser() -> ipfix::Parser {
-        let ttl = Duration::from_mins(10);
-        ipfix::Parser::new(
-            Registry::iana(),
-            BoundedTimedMap::new(16, ttl),
-            BoundedTimedMap::new(16, ttl),
-        )
+        ipfix::Parser::new(Registry::iana(), 16, 16, Duration::from_mins(10))
     }
 
     /// The data records of a message, options records left out.
