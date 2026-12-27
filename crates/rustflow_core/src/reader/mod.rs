@@ -369,7 +369,3 @@ fn queue_flows<P: Processor>(
         error,
     })
 }
-
-fn nanoseconds(time: Timestamp) -> i64 {
-    i64::try_from(time.as_nanosecond()).unwrap_or(i64::MAX)
-}

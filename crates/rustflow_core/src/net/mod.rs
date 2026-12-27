@@ -1,3 +1,8 @@
+//! Parsers of the headers of a packet that may be cut short, as the header
+//! of a sampled packet is. Each takes its header off the front of the
+//! input, as much of it as is there, and gives `None` for a field past the
+//! cut: none of them fails.
+
 mod icmp;
 mod ip;
 mod link;
@@ -39,32 +44,23 @@ const IP_PROTOCOL_MPLS: u8 = 137;
 const UDP_PORT_VXLAN: u16 = 4789;
 const UDP_PORT_GENEVE: u16 = 6081;
 
+/// What a header says comes after it. The first variants are the headers
+/// this module has a parser for, of the same name; [`icmp`] is for both
+/// ICMP and ICMPv6.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Protocol {
-    /// An Ethernet frame; see [`ethernet`].
     Ethernet,
-    /// A VLAN tag; see [`vlan`].
     Vlan,
-    /// See [`ipv4`].
     Ipv4,
-    /// See [`ipv6`].
     Ipv6,
-    /// An MPLS label stack; see [`mpls`].
     Mpls,
-    /// See [`tcp`].
     Tcp,
-    /// See [`icmp`].
     Icmp,
-    /// See [`icmp`].
     Icmpv6,
-    /// See [`udp`].
     Udp,
-    /// See [`gre`].
     Gre,
-    /// See [`vxlan`].
     Vxlan,
-    /// See [`geneve`].
     Geneve,
     /// Something this module does not step over, by its EtherType.
     EtherType(u16),

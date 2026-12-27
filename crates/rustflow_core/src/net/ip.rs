@@ -28,7 +28,7 @@ pub struct Ipv4<'a> {
 
 impl Ipv4<'_> {
     pub fn tos(&self) -> Option<u8> {
-        octets_at(self.header, 1).map(u8::from_be_bytes)
+        self.header.get(1).copied()
     }
 
     pub fn identification(&self) -> Option<u16> {
@@ -41,11 +41,11 @@ impl Ipv4<'_> {
     }
 
     pub fn ttl(&self) -> Option<u8> {
-        octets_at(self.header, 8).map(u8::from_be_bytes)
+        self.header.get(8).copied()
     }
 
     pub fn next_level_protocol(&self) -> Option<u8> {
-        octets_at(self.header, 9).map(u8::from_be_bytes)
+        self.header.get(9).copied()
     }
 
     pub fn source(&self) -> Option<Ipv4Addr> {
@@ -80,7 +80,7 @@ impl Ipv6<'_> {
     }
 
     pub fn hop_limit(&self) -> Option<u8> {
-        octets_at(self.header, 7).map(u8::from_be_bytes)
+        self.header.get(7).copied()
     }
 
     pub fn source(&self) -> Option<Ipv6Addr> {

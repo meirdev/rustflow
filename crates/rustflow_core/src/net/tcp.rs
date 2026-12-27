@@ -19,7 +19,7 @@ impl Tcp<'_> {
     }
 
     pub fn flags(&self) -> Option<u8> {
-        octets_at(self.header, 13).map(u8::from_be_bytes)
+        self.header.get(13).copied()
     }
 }
 
