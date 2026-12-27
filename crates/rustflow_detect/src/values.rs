@@ -7,6 +7,7 @@ use std::ops::RangeInclusive;
 use anyhow::{Context, Result, bail, ensure};
 use ipnet::{IpNet, Ipv4Net};
 use jiff::SignedDuration;
+use rustflow_core::net::tcp_flag;
 use serde::{Deserialize, Serialize};
 
 use crate::matcher::TcpFlags;
@@ -213,18 +214,11 @@ pub(crate) fn tcp_flags(values: &Values) -> Result<TcpFlags> {
                 Some(name) => (true, name),
                 None => (false, word),
             };
-            let bit = match name.to_ascii_lowercase().as_str() {
-                "fin" => 0x01,
-                "syn" => 0x02,
-                "rst" => 0x04,
-                "psh" => 0x08,
-                "ack" => 0x10,
-                "urg" => 0x20,
-                "ece" => 0x40,
-                "cwr" => 0x80,
-                _ => bail!(
-                    "'{word}' is not a flag: fin, syn, rst, psh, ack, urg, ece or cwr, with ! for clear"
-                ),
+            let Some(bit) = tcp_flag(name) else {
+                bail!(
+                    "'{word}' is not a flag: fin, syn, rst, psh, ack, urg, ece, cwr or ns, with ! \
+                     for clear"
+                );
             };
             if clear {
                 flags.clear |= bit;

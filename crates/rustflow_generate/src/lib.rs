@@ -18,6 +18,7 @@ use rustflow_core::information_element::{ElementId, Registry};
 use rustflow_core::ipfix::{
     DataSet, FieldSpecifier, Header, OptionsTemplate, Packet, Set, Template, VERSION, encode_packet,
 };
+use rustflow_core::net::tcp_flag;
 use rustflow_core::value::Value;
 
 const FLOW_TEMPLATE_ID: u16 = 256;
@@ -46,19 +47,12 @@ fn parse_protocol(value: &str) -> Result<u8, String> {
 }
 
 fn parse_tcp_flag(value: &str) -> Result<u16, String> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "" => Ok(0),
-        "fin" => Ok(0x001),
-        "syn" => Ok(0x002),
-        "rst" => Ok(0x004),
-        "psh" => Ok(0x008),
-        "ack" => Ok(0x010),
-        "urg" => Ok(0x020),
-        "ece" => Ok(0x040),
-        "cwr" => Ok(0x080),
-        "ns" => Ok(0x100),
-        value => value
-            .parse::<u16>()
+    let value = value.trim();
+    match tcp_flag(value) {
+        Some(bit) => Ok(bit),
+        None if value.is_empty() => Ok(0),
+        None => value
+            .parse()
             .map_err(|_| format!("invalid TCP flag '{value}'")),
     }
 }

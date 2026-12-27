@@ -70,6 +70,7 @@ field left empty is an error.
 | `src_as`, `dst_as`     | An AS number                                                              |
 | `sampler_address`      | The exporter's address or prefix                                          |
 
+The flags are `fin`, `syn`, `rst`, `psh`, `ack`, `urg`, `ece`, `cwr` and `ns`, in either case.
 TCP flags in a flow record are those of all its packets together, so every flow of an
 ordinary connection has SYN set. A SYN flood is `syn !ack`: SYN without ACK. In YAML, a
 value starting with `!` has to be quoted: `tcp_flags: "!ack"`.

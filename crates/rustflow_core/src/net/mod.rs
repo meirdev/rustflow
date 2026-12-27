@@ -15,7 +15,7 @@ pub use self::icmp::{Icmp, icmp};
 pub use self::ip::{Ipv4, Ipv6, ipv4, ipv6};
 pub use self::link::{Ethernet, Vlan, ethernet, vlan};
 pub use self::sll::{Sll, Sll2, sll, sll2};
-pub use self::tcp::{Tcp, tcp};
+pub use self::tcp::{Tcp, tcp, tcp_flag};
 pub use self::tunnel::{Geneve, Gre, Mpls, Vxlan, geneve, gre, mpls, vxlan};
 pub use self::udp::{Udp, udp};
 

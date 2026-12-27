@@ -4,6 +4,26 @@ use super::{clipped, octets_at};
 
 const HEADER_LENGTH: usize = 20;
 
+const FLAGS: [(&str, u16); 9] = [
+    ("fin", 0x001),
+    ("syn", 0x002),
+    ("rst", 0x004),
+    ("psh", 0x008),
+    ("ack", 0x010),
+    ("urg", 0x020),
+    ("ece", 0x040),
+    ("cwr", 0x080),
+    ("ns", 0x100),
+];
+
+/// The bit in `tcpControlBits` of the TCP flag `name`, in either case.
+pub fn tcp_flag(name: &str) -> Option<u16> {
+    FLAGS
+        .iter()
+        .find(|(flag, _)| flag.eq_ignore_ascii_case(name))
+        .map(|&(_, bit)| bit)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Tcp<'a> {
     header: &'a [u8],
@@ -36,5 +56,19 @@ impl fmt::Debug for Tcp<'_> {
 pub fn tcp<'a>(input: &mut &'a [u8]) -> Tcp<'a> {
     Tcp {
         header: clipped(input, HEADER_LENGTH),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flags_are_named_in_either_case() {
+        assert_eq!(tcp_flag("syn"), Some(0x002));
+        assert_eq!(tcp_flag("ACK"), Some(0x010));
+        assert_eq!(tcp_flag("ns"), Some(0x100));
+        assert_eq!(tcp_flag("push"), None);
+        assert_eq!(tcp_flag(""), None);
     }
 }
