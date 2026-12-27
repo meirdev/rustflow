@@ -201,9 +201,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         name: Cow::Borrowed("ciscoExample"),
         data_type: DataType::Unsigned32,
         semantic: None,
-        unit: None,
-        range: None,
-        description: None,
     })?;
 
     let reader: NetflowReader =

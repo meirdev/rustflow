@@ -47,16 +47,13 @@ impl Registry {
 
     pub fn iana() -> Self {
         let mut registry = Self::empty();
-        for &(id, name, data_type, semantics) in iana::ELEMENTS {
+        for &(id, name, data_type, semantic) in iana::ELEMENTS {
             registry
                 .insert(InformationElement {
                     id: ElementId::iana(id),
                     name: Cow::Borrowed(name),
                     data_type,
-                    semantic: semantics,
-                    unit: None,
-                    range: None,
-                    description: None,
+                    semantic,
                 })
                 .expect("IANA elements have valid semantics");
         }
@@ -67,7 +64,15 @@ impl Registry {
         &mut self,
         element: InformationElement,
     ) -> Result<Option<InformationElement>, RegistryError> {
-        element.check()?;
+        if let Some(semantic) = element.semantic
+            && !element.data_type.supports_semantic(semantic)
+        {
+            return Err(RegistryError::UnsupportedSemantic {
+                id: element.id,
+                data_type: element.data_type,
+                semantic,
+            });
+        }
         Ok(Arc::make_mut(&mut self.elements).insert(element.id, element))
     }
 

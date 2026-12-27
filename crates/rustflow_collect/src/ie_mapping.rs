@@ -31,9 +31,6 @@ pub fn load(registry: &mut Registry, path: &Path) -> Result<usize> {
             name: Cow::Owned(row.name),
             data_type,
             semantic: None,
-            unit: None,
-            range: None,
-            description: None,
         })?;
         count += 1;
     }
