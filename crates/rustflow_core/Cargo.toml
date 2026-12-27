@@ -32,6 +32,10 @@ required-features = ["pcap"]
 [dev-dependencies]
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 
+[[test]]
+name = "sflow_v5_round_trip"
+required-features = ["pcap"]
+
 [[bench]]
 name = "process"
 harness = false

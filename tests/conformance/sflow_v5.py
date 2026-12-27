@@ -873,6 +873,39 @@ def cases() -> list[Case]:
         )
     )
 
+    out.append(
+        case(
+            "s5_flow_sample_expanded_internal_interface",
+            f"{SPEC}, interface and interface_expanded",
+            "Expanded flow samples to and from the device itself, whose "
+            "interface is 0x3FFFFFFF, as Host sFlow sends them. The "
+            "specification gives the value that meaning in the compact "
+            "form only; it is not an ifIndex here either.",
+            [
+                datagram(
+                    [
+                        flow_sample(
+                            number,
+                            (0, 3),
+                            1000,
+                            number * 1000,
+                            0,
+                            input,
+                            output,
+                            [sampled_header(1, len(header) + 4, 4, header)],
+                            expanded=True,
+                        )
+                        for number, input, output in [
+                            (1, (0, 0x3FFF_FFFF), (0, 3)),
+                            (2, (0, 3), (0, 0x3FFF_FFFF)),
+                        ]
+                    ]
+                )
+            ],
+            tshark={"sflow.flow_sample.sequence_number": ["1", "2"]},
+        )
+    )
+
     if_values = numbered(IF_COUNTERS, 100)
     out.append(
         case(
@@ -1603,7 +1636,42 @@ def cases() -> list[Case]:
         )
     )
 
+    def without_padding(pair: Pair) -> Pair:
+        """A sample or record that ends in 3 octets of padding, with a
+        length that leaves them out."""
+        length = int.from_bytes(pair.wire[4:8], "big")
+        return Pair(pair.wire[:4] + u32(length - 3) + pair.wire[8:], pair.text)
+
     header_45 = sampled_frame(bytes(3))
+    unpadded = without_padding(sampled_header(1, 49, 4, header_45))
+    last, last_text = datagram(
+        [simple_flow(4), without_padding(simple_flow(5, [unpadded]))],
+        sequence_number=3,
+    )
+    out.append(
+        case(
+            "s5_lengths_without_padding",
+            f"{SPEC} (robustness)",
+            "A sampled_header of 45 bytes, padded with 3, whose record's "
+            "length leaves the padding out; the same with the sample's "
+            "length leaving it out too; and that sample at the end of a "
+            "datagram cut before the padding. Nothing but padding is "
+            "missing, so each is read, as is what follows it.",
+            [
+                datagram([simple_flow(1, [unpadded, extended_switch(1, 0, 2, 0)])]),
+                datagram(
+                    [without_padding(simple_flow(2, [unpadded])), simple_flow(3)],
+                    sequence_number=2,
+                ),
+                (
+                    Datagram(last.payload[:-3], src=last.src, dst_port=last.dst_port),
+                    last_text,
+                ),
+            ],
+            clean=False,
+        )
+    )
+
     padded = sampled_header(1, 64, 4, header_45)
     padded = Pair(padded.wire[:-3] + b"\xff\xff\xff", padded.text)
     bad_router = unknown(0, 1002, u32(3) + u32(0) + u32(24) + u32(24))

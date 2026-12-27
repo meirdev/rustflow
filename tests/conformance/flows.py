@@ -564,14 +564,9 @@ def sflow_v5(base: dict, packet: dict) -> list[dict]:
     for sample in packet["samples"]:
         if sample["type"] not in ("flow", "expanded_flow"):
             continue
-        compact = sample["type"] == "flow"
 
         def interface(i: dict) -> int | None:
-            known = (
-                i["format"] == 0
-                and i["value"] != 0
-                and not (compact and i["value"] == INTERNAL)
-            )
+            known = i["format"] == 0 and i["value"] not in (0, INTERNAL)
             return i["value"] if known else None
 
         flow = base | {

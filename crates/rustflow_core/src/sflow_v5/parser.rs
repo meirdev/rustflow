@@ -57,11 +57,12 @@ fn parse_length(input: &mut &[u8]) -> Result<usize> {
 }
 
 /// Variable-length opaque data: its length, then its bytes, padded to a
-/// multiple of four.
+/// multiple of four. The padding may be missing at the end of the input, for
+/// an agent that leaves it out of the enclosing length.
 fn parse_opaque<'i>(input: &mut &'i [u8]) -> Result<&'i [u8]> {
     let length = parse_length(input)?;
     let bytes = take(length).parse_next(input)?;
-    take(xdr_padding(length)).parse_next(input)?;
+    take(xdr_padding(length).min(input.len())).parse_next(input)?;
 
     Ok(bytes)
 }
