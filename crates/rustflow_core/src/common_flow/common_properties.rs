@@ -1,6 +1,5 @@
 use std::time::{Duration, Instant};
 
-use super::sets::visit_elements;
 use crate::information_element::ElementId;
 use crate::template::FieldSpecifier;
 use crate::timed_map::BoundedTimedMap;
@@ -10,10 +9,15 @@ use crate::value::{Value, natural_length};
 /// expires soonest.
 const CAPACITY: usize = 4096;
 
-/// The most elements kept of a set of common properties, with those of the
-/// sets it names. Sets that name each other in a circle, which RFC 5473
-/// §7.2 forbids, would otherwise grow each time they are sent.
+/// The most elements kept of a set of common properties, and the most a
+/// record takes from one commonPropertiesId, with those of the sets that
+/// the set names in turn.
 const MAX_ELEMENTS: usize = 128;
+
+/// How many sets deep a set that names another is followed. Sets that name
+/// each other in a circle, which RFC 5473 §7.2 forbids, would otherwise
+/// never end.
+const MAX_DEPTH: usize = 8;
 
 /// The most octets kept of the values of a set, so that an exporter cannot
 /// fill the memory with large ones. A value that does not fit is left out,
@@ -55,20 +59,15 @@ impl CommonProperties {
         }
         let mut elements = Vec::new();
         let mut octets = 0;
-        visit_elements(
-            fields,
-            values,
-            Some(self.of_domain(domain, now)),
-            |id, value| {
-                if elements.len() < MAX_ELEMENTS
-                    && let Some(length) = natural_length(value)
-                    && octets + length <= MAX_OCTETS
-                {
-                    octets += length;
-                    elements.push((id, value.clone()));
-                }
-            },
-        );
+        for (field, value) in fields.iter().zip(values) {
+            if elements.len() < MAX_ELEMENTS
+                && let Some(length) = natural_length(value)
+                && octets + length <= MAX_OCTETS
+            {
+                octets += length;
+                elements.push((field.element_id(), value.clone()));
+            }
+        }
         self.sets.insert_at((domain, id), elements.into(), now);
     }
 
@@ -90,8 +89,35 @@ pub(super) struct DomainProperties<'a> {
 }
 
 impl<'a> DomainProperties<'a> {
-    /// The set that a commonPropertiesId names, if it is known.
-    pub(super) fn get(&self, id: &Value) -> Option<&'a Elements> {
+    /// Visits the elements of the set that a commonPropertiesId names and,
+    /// right after each ID among them, those of the set it names in turn.
+    /// A set is looked up when it is named, so that one defined again or
+    /// withdrawn changes the sets that name it too.
+    pub(super) fn visit(&self, id: &Value, mut visit: impl FnMut(ElementId, &'a Value)) {
+        let mut left = MAX_ELEMENTS;
+        self.visit_set(id, MAX_DEPTH, &mut left, &mut visit);
+    }
+
+    fn visit_set<F: FnMut(ElementId, &'a Value)>(
+        &self,
+        id: &Value,
+        depth: usize,
+        left: &mut usize,
+        visit: &mut F,
+    ) {
+        for (element, value) in self.get(id).into_iter().flatten() {
+            if *left == 0 {
+                return;
+            }
+            *left -= 1;
+            visit(*element, value);
+            if *element == ElementId::COMMON_PROPERTIES_ID && depth > 1 {
+                self.visit_set(value, depth - 1, left, visit);
+            }
+        }
+    }
+
+    fn get(&self, id: &Value) -> Option<&'a Elements> {
         self.properties
             .sets
             .get_at(&(self.domain, id.as_u64()?), self.now)
@@ -131,5 +157,53 @@ mod tests {
                 (port.element_id(), Value::Unsigned16(443))
             ]
         );
+    }
+
+    fn visited(properties: &CommonProperties, id: u64, now: Instant) -> Vec<Value> {
+        let mut values = Vec::new();
+        properties
+            .of_domain(1, now)
+            .visit(&Value::Unsigned64(id), |_, value| {
+                values.push(value.clone())
+            });
+        values
+    }
+
+    #[test]
+    fn sets_in_a_circle_end() {
+        let now = Instant::now();
+        let (set, port) = (field(137), field(11));
+        let (a, b) = (Value::Unsigned64(1), Value::Unsigned64(2));
+        let (in_a, in_b) = (Value::Unsigned16(80), Value::Unsigned16(443));
+        let mut properties = CommonProperties::new(Duration::from_secs(60));
+        properties.learn(1, &a, &[set, port], &[b.clone(), in_a.clone()], now);
+        properties.learn(1, &b, &[set, port], &[a.clone(), in_b.clone()], now);
+
+        let values = visited(&properties, 1, now);
+        assert_eq!(values.len(), 2 * MAX_DEPTH);
+        assert!(values.contains(&in_a) && values.contains(&in_b));
+    }
+
+    #[test]
+    fn a_record_takes_so_many_elements_from_one_id() {
+        let now = Instant::now();
+        let (set, port) = (field(137), field(11));
+        let many = MAX_OCTETS / 8;
+        let mut properties = CommonProperties::new(Duration::from_secs(60));
+        properties.learn(
+            1,
+            &Value::Unsigned64(1),
+            &vec![set; many],
+            &vec![Value::Unsigned64(2); many],
+            now,
+        );
+        properties.learn(
+            1,
+            &Value::Unsigned64(2),
+            &[port, port],
+            &[Value::Unsigned16(80), Value::Unsigned16(443)],
+            now,
+        );
+        assert_eq!(visited(&properties, 1, now).len(), MAX_ELEMENTS);
     }
 }

@@ -3726,6 +3726,52 @@ def rfc5473() -> list[Case]:
         )
     )
 
+    addresses = [(8, 4), (12, 4)]
+    out.append(
+        case(
+            "rfc5473_7_2_named_set_changes",
+            "RFC 5473 sections 5 and 7.2",
+            "A set that names another has what the other holds when a flow "
+            "arrives, and not when the set was defined. Set 2 is a "
+            "destination port and set 1, the addresses. Set 1 is then defined "
+            "again with other addresses: a flow that names set 2 has the new "
+            "ones. Set 1 is then withdrawn: a flow that names set 2 has the "
+            "port alone.",
+            [
+                message(
+                    [
+                        *define(
+                            256,
+                            addresses,
+                            [[U(1, 8), IP("192.0.2.1"), IP("198.51.100.1")]],
+                        ),
+                        *define(257, cascading, [[U(2, 8), U(1, 8), U(443, 2)]]),
+                        templates(template(258, named)),
+                        data(258, names(named), [[U(2, 8), U(100, 4)]]),
+                    ]
+                ),
+                message(
+                    [
+                        options_data(
+                            256,
+                            names([ID, *addresses]),
+                            [[U(1, 8), IP("203.0.113.9"), IP("203.0.113.10")]],
+                        ),
+                        data(258, names(named), [[U(2, 8), U(200, 4)]]),
+                    ],
+                    sequence_number=1,
+                ),
+                message(
+                    [
+                        *define(259, [], [[U(1, 8)]]),
+                        data(258, names(named), [[U(2, 8), U(300, 4)]]),
+                    ],
+                    sequence_number=2,
+                ),
+            ],
+        )
+    )
+
     ports = [(7, 2), (11, 2)]
     plain = [templates(template(257, named))]
 

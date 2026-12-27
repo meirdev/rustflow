@@ -188,6 +188,8 @@ def netflow_v5(base: dict, sender: str, packet: dict) -> list[dict]:
 
 COMMON_PROPERTIES_ID = 137
 COMMON_PROPERTIES_LIFETIME = 600
+# How many sets deep a set that names another is followed.
+COMMON_PROPERTIES_DEPTH = 8
 
 # Scope fields that cover part of a domain: v9 scope types by the name
 # they print as (an unknown one prints as its number, and may be any part),
@@ -331,20 +333,24 @@ class Exporter:
         if named:
             properties = {"commonPropertiesId": named} | properties
         if properties:
-            self.common[key] = now, self.expand(domain, properties, now)
+            self.common[key] = now, properties
         else:
             self.common.pop(key, None)
 
-    def expand(self, domain: int, record: dict, now: int) -> dict:
-        """The record with the common properties it names."""
+    def expand(
+        self, domain: int, record: dict, now: int, depth: int = COMMON_PROPERTIES_DEPTH
+    ) -> dict:
+        """The record with the common properties it names, and those that
+        they name in turn, as they are now."""
         out = {}
         for name, value in record.items():
             out[name] = value
-            if name == "commonPropertiesId":
+            if name == "commonPropertiesId" and depth:
                 for each in value if isinstance(value, list) else [value]:
                     sent, properties = self.common.get((domain, each), (now, {}))
                     if now - sent < COMMON_PROPERTIES_LIFETIME:
-                        out |= {k: v for k, v in properties.items() if k != name}
+                        named = self.expand(domain, properties, now, depth - 1)
+                        out |= {k: v for k, v in named.items() if k != name}
         return out
 
     def rate(self, domain: int, template: int, sampler: int | None) -> int | None:

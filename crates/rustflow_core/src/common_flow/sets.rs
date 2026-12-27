@@ -123,41 +123,33 @@ pub(super) struct Record<'a> {
 impl<'a> Record<'a> {
     /// Visits the record's elements in order, the common properties it names
     /// right after the ID that names them.
-    pub(super) fn visit_elements(&self, visit: impl FnMut(ElementId, &'a Value)) {
-        visit_elements(self.set.fields, self.values, self.set.common, visit);
+    pub(super) fn visit_elements(&self, mut visit: impl FnMut(ElementId, &'a Value)) {
+        for (field, value) in self.set.fields.iter().zip(self.values) {
+            let id = field.element_id();
+            visit(id, value);
+            if let Some(common) = self.set.common
+                && id == ElementId::COMMON_PROPERTIES_ID
+            {
+                common.visit(value, &mut visit);
+            }
+        }
     }
 
     /// The first value of an element among the common properties the record
     /// names.
     pub(super) fn common_property(&self, id: ElementId) -> Option<&'a Value> {
         let common = self.set.common?;
-        (self.set.fields.iter().zip(self.values))
-            .filter(|(field, _)| field.element_id() == ElementId::COMMON_PROPERTIES_ID)
-            .filter_map(|(_, set)| common.get(set))
-            .flatten()
-            .find(|(element, _)| *element == id)
-            .map(|(_, value)| value)
-    }
-}
-
-/// Visits each element of `fields` with its value and, right after a
-/// commonPropertiesId, the elements of the set it names in `common`.
-pub(super) fn visit_elements<'a>(
-    fields: &[FieldSpecifier],
-    values: &'a [Value],
-    common: Option<DomainProperties<'a>>,
-    mut visit: impl FnMut(ElementId, &'a Value),
-) {
-    for (field, value) in fields.iter().zip(values) {
-        let id = field.element_id();
-        visit(id, value);
-        if let Some(common) = common
-            && id == ElementId::COMMON_PROPERTIES_ID
-        {
-            for (id, value) in common.get(value).into_iter().flatten() {
-                visit(*id, value);
+        let mut found = None;
+        for (field, set) in self.set.fields.iter().zip(self.values) {
+            if field.element_id() == ElementId::COMMON_PROPERTIES_ID {
+                common.visit(set, |element, value| {
+                    if element == id {
+                        found.get_or_insert(value);
+                    }
+                });
             }
         }
+        found
     }
 }
 

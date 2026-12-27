@@ -205,6 +205,9 @@ exporter, and expire with `--template-timeout`. Set it to at least three times t
 which the exporter sends them again. A set keeps up to 128 elements and 1024 octets of values: a
 value that does not fit is left out, and so is a list.
 
+A set can name other sets. A flow that names it gets their properties as they are when the flow
+arrives, up to 128 elements in all and 8 sets deep.
+
 A flow that names properties RustFlow does not have is written without them and not held back
 until they arrive. An options record scoped to anything besides a single `commonPropertiesId` does
 not define common properties.
