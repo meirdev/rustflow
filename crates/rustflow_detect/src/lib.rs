@@ -6,10 +6,12 @@
 
 mod config;
 mod detector;
+mod event;
 mod matcher;
 mod notify;
 mod sampling;
 mod stats;
+mod track;
 
 use std::collections::BTreeMap;
 use std::io;
@@ -20,9 +22,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use anyhow::{Context, Result};
-use detector::{Detector, Hit, MAX_LAG};
-pub use detector::{Event, Rates};
+use detector::{Detector, Hit};
+pub use event::{AlertInfo, Event, Rates};
 use jiff::Timestamp;
+use log::info;
 use matcher::Matcher;
 pub use notify::AlertCommand;
 use notify::Notify;
@@ -37,6 +40,10 @@ const BATCH_HITS: usize = 4096;
 
 /// Batches waiting for the detection thread before probes block.
 const QUEUE_BATCHES: usize = 64;
+
+/// Seconds an input's clock may be behind the latest before the others
+/// stop waiting for it, and may go back before it counts as set back.
+const MAX_LAG: i64 = 2;
 
 /// Rates at or over which a rule's alert is raised; any one is enough.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -275,6 +282,7 @@ fn run(mut detector: Detector, notify: Notify, published: &Published, rx: Receiv
             }
         }
         for event in events.drain(..) {
+            info!("{event}");
             notify.send(&event);
         }
     }

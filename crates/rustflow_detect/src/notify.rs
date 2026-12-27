@@ -258,7 +258,7 @@ mod tests {
     use jiff::Timestamp;
 
     use super::*;
-    use crate::Threshold;
+    use crate::{AlertInfo, Threshold};
 
     #[test]
     fn parses_targets() {
@@ -321,16 +321,18 @@ mod tests {
         });
         for _ in 0..3 {
             notify.send(&Event::Cleared {
-                id: "dns@0".into(),
-                rule: "dns".into(),
-                labels: Default::default(),
-                r#match: Default::default(),
-                threshold: Threshold {
-                    bps: None,
-                    pps: None,
-                    fps: None,
+                alert: AlertInfo {
+                    id: "dns@0".into(),
+                    rule: "dns".into(),
+                    labels: Default::default(),
+                    r#match: Default::default(),
+                    threshold: Threshold {
+                        bps: None,
+                        pps: None,
+                        fps: None,
+                    },
+                    start: Timestamp::UNIX_EPOCH,
                 },
-                start: Timestamp::UNIX_EPOCH,
                 end: Timestamp::UNIX_EPOCH,
                 detected: Timestamp::UNIX_EPOCH,
                 peak: crate::Rates::default(),

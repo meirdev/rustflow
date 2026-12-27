@@ -1,22 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::ops::{AddAssign, SubAssign};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use jiff::Timestamp;
 use log::{Level, debug, info, log_enabled, warn};
-use serde::Serialize;
 
-use crate::config::MAX_SECONDS;
-use crate::{Rule, Threshold};
-
-/// Seconds an input's clock may be behind the latest before the others
-/// stop waiting for it, and may go back before it counts as set back.
-pub(crate) const MAX_LAG: i64 = 2;
-
-/// The most a second counts of each of bytes, packets and records, so that
-/// no sum of a rule's seconds overflows whatever the exporters report.
-const SECOND_MAX: u64 = u64::MAX / (MAX_SECONDS as u64 + MAX_LAG as u64);
+use crate::event::{Event, Rates};
+use crate::track::{Bucket, Track};
+use crate::{MAX_LAG, Rule};
 
 /// One flow record's traffic for a rule.
 #[derive(Clone, Copy, Debug)]
@@ -27,163 +17,6 @@ pub(crate) struct Hit {
     /// Scaled by the sampling rate.
     pub bytes: u64,
     pub packets: u64,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Bucket {
-    bytes: u64,
-    packets: u64,
-    records: u64,
-}
-
-impl Bucket {
-    /// As much of `more` as a second that holds `self` still counts.
-    fn room_for(self, more: Self) -> Self {
-        Self {
-            bytes: more.bytes.min(SECOND_MAX - self.bytes),
-            packets: more.packets.min(SECOND_MAX - self.packets),
-            records: more.records.min(SECOND_MAX - self.records),
-        }
-    }
-}
-
-impl AddAssign for Bucket {
-    fn add_assign(&mut self, other: Self) {
-        self.bytes += other.bytes;
-        self.packets += other.packets;
-        self.records += other.records;
-    }
-}
-
-impl SubAssign for Bucket {
-    fn sub_assign(&mut self, other: Self) {
-        self.bytes -= other.bytes;
-        self.packets -= other.packets;
-        self.records -= other.records;
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
-pub struct Rates {
-    pub bps: u64,
-    pub pps: u64,
-    pub fps: u64,
-}
-
-impl Rates {
-    fn over(window: Bucket, seconds: u32) -> Self {
-        let per_second = |n: u64| n / u64::from(seconds);
-        Self {
-            bps: per_second(window.bytes.saturating_mul(8)),
-            pps: per_second(window.packets),
-            fps: per_second(window.records),
-        }
-    }
-
-    fn max(self, other: Self) -> Self {
-        Self {
-            bps: self.bps.max(other.bps),
-            pps: self.pps.max(other.pps),
-            fps: self.fps.max(other.fps),
-        }
-    }
-}
-
-fn reached(limit: Option<u64>, rate: u64) -> bool {
-    limit.is_some_and(|limit| rate >= limit)
-}
-
-impl Threshold {
-    fn exceeded(&self, rates: Rates) -> BTreeSet<&'static str> {
-        [
-            ("bps", reached(self.bps, rates.bps)),
-            ("pps", reached(self.pps, rates.pps)),
-            ("fps", reached(self.fps, rates.fps)),
-        ]
-        .into_iter()
-        .filter_map(|(name, reached)| reached.then_some(name))
-        .collect()
-    }
-
-    fn crossed(&self, rates: Rates) -> bool {
-        reached(self.bps, rates.bps) || reached(self.pps, rates.pps) || reached(self.fps, rates.fps)
-    }
-}
-
-/// What a rule's alert tells its receivers. Times are when flows arrived,
-/// as in `time_received_ns`.
-#[derive(Debug, PartialEq, Serialize)]
-#[serde(tag = "event", rename_all = "snake_case")]
-pub enum Event {
-    /// The rule's rate has been at or over its threshold for `raise`
-    /// seconds.
-    Raised {
-        id: String,
-        rule: String,
-        /// The rule's labels.
-        labels: BTreeMap<String, String>,
-        /// The rule's `match`, as the rules file gives it.
-        r#match: serde_json::Map<String, serde_json::Value>,
-        threshold: Threshold,
-        /// Start of the first window over the threshold.
-        start: Timestamp,
-        /// The second the alert was raised at.
-        detected: Timestamp,
-        /// The highest rates of those `raise` seconds.
-        rates: Rates,
-        exceeded: BTreeSet<&'static str>,
-    },
-    /// A raised alert has reached a threshold it had not reached before.
-    Updated {
-        id: String,
-        rule: String,
-        labels: BTreeMap<String, String>,
-        r#match: serde_json::Map<String, serde_json::Value>,
-        threshold: Threshold,
-        start: Timestamp,
-        detected: Timestamp,
-        /// The rates of the window that reached it.
-        rates: Rates,
-        /// Every threshold reached since the alert started.
-        exceeded: BTreeSet<&'static str>,
-    },
-    /// The rate has stayed under the threshold for `clear` seconds.
-    Cleared {
-        id: String,
-        rule: String,
-        labels: BTreeMap<String, String>,
-        r#match: serde_json::Map<String, serde_json::Value>,
-        threshold: Threshold,
-        start: Timestamp,
-        /// End of the last window over the threshold.
-        end: Timestamp,
-        detected: Timestamp,
-        peak: Rates,
-        /// Every threshold reached while the alert was raised.
-        exceeded: BTreeSet<&'static str>,
-    },
-}
-
-#[derive(Debug)]
-struct Alert {
-    id: String,
-    start: i64,
-    last_over: i64,
-    peak: Rates,
-    /// Every threshold reached so far. Not to be told from `peak`: a
-    /// reload may have changed the rule's threshold since.
-    exceeded: BTreeSet<&'static str>,
-}
-
-#[derive(Debug)]
-enum State {
-    /// `run` seconds in a row over the threshold so far, at `peak` at
-    /// most.
-    Idle {
-        run: u32,
-        peak: Rates,
-    },
-    Active(Alert),
 }
 
 /// What the detector tells about itself, for [`crate::Stats`] to read from
@@ -219,199 +52,6 @@ pub(crate) struct RuleState {
     pub raised: u64,
 }
 
-/// A rule's traffic over its last `window` seconds, and its alert.
-struct Track {
-    /// What arrived in each second of the window, and of the `MAX_LAG`
-    /// seconds after `current`, where the inputs ahead of it are.
-    buckets: Box<[Bucket]>,
-    /// The sum of the window that ends with `current`.
-    window: Bucket,
-    /// The second to end next: every input has passed the ones before.
-    current: i64,
-    /// The rates of the last window judged.
-    judged: Rates,
-    state: State,
-}
-
-impl Track {
-    fn new(window: u32, now: i64) -> Self {
-        let seconds = window as usize + MAX_LAG as usize;
-        Self {
-            buckets: vec![Bucket::default(); seconds].into_boxed_slice(),
-            window: Bucket::default(),
-            current: now,
-            judged: Rates::default(),
-            state: State::Idle {
-                run: 0,
-                peak: Rates::default(),
-            },
-        }
-    }
-
-    /// The window's length, in seconds.
-    fn span(&self) -> i64 {
-        self.buckets.len() as i64 - MAX_LAG
-    }
-
-    fn index(&self, second: i64) -> usize {
-        second.rem_euclid(self.buckets.len() as i64) as usize
-    }
-
-    fn bucket(&mut self, second: i64) -> &mut Bucket {
-        &mut self.buckets[self.index(second)]
-    }
-
-    /// Counts a record in the second it arrived; false when that second
-    /// has left the window.
-    fn add(&mut self, second: i64, traffic: Bucket) -> bool {
-        let second = second.min(self.current + MAX_LAG);
-        if second <= self.current - self.span() {
-            return false;
-        }
-        let traffic = self.bucket(second).room_for(traffic);
-        *self.bucket(second) += traffic;
-        if second <= self.current {
-            self.window += traffic;
-        }
-        true
-    }
-
-    /// The same track with a window of `window` seconds, keeping the
-    /// seconds both windows hold.
-    fn resized(mut self: Box<Self>, window: u32) -> Box<Self> {
-        if self.span() == i64::from(window) {
-            return self;
-        }
-        let mut resized = Box::new(Self::new(window, self.current));
-        let kept = self.span().min(i64::from(window));
-        for second in self.current - kept + 1..=self.current + MAX_LAG {
-            let traffic = *self.bucket(second);
-            resized.add(second, traffic);
-        }
-        resized.judged = self.judged;
-        resized.state = self.state;
-        resized
-    }
-
-    fn is_quiet(&self) -> bool {
-        let waiting = |ahead| self.buckets[self.index(self.current + ahead)] != Bucket::default();
-        self.window == Bucket::default()
-            && matches!(self.state, State::Idle { run: 0, .. })
-            && !(1..=MAX_LAG).any(waiting)
-    }
-
-    /// Starts counting over at `now`, after the clock was set back. An
-    /// alert stays up, to clear by the new clock.
-    fn restart(&mut self, now: i64) {
-        self.buckets.fill(Bucket::default());
-        self.window = Bucket::default();
-        self.current = now;
-        self.judged = Rates::default();
-        match &mut self.state {
-            State::Idle { run, peak } => {
-                *run = 0;
-                *peak = Rates::default();
-            }
-            State::Active(alert) => {
-                alert.start = alert.start.min(now);
-                alert.last_over = now;
-            }
-        }
-    }
-
-    /// Ends the current second: judges the window that ends with it, then
-    /// slides the window on by a second.
-    fn close(&mut self, rule: &Rule, events: &mut Vec<Event>) {
-        let second = self.current;
-        let rates = Rates::over(self.window, rule.timing.window);
-        self.judged = rates;
-        let over = rule.threshold.crossed(rates);
-        match &mut self.state {
-            State::Idle { run, peak } if over => {
-                *run += 1;
-                *peak = peak.max(rates);
-                if *run >= rule.timing.raise {
-                    let first_over = second - i64::from(*run) + 1;
-                    let start = first_over - i64::from(rule.timing.window) + 1;
-                    let id = format!("{}@{}", rule.name, timestamp(start));
-                    let exceeded = rule.threshold.exceeded(*peak);
-                    events.push(Event::Raised {
-                        id: id.clone(),
-                        rule: rule.name.clone(),
-                        labels: rule.labels.clone(),
-                        r#match: rule.r#match.clone(),
-                        threshold: rule.threshold,
-                        start: timestamp(start),
-                        detected: timestamp(second),
-                        rates: *peak,
-                        exceeded: exceeded.clone(),
-                    });
-                    self.state = State::Active(Alert {
-                        id,
-                        start,
-                        last_over: second,
-                        peak: *peak,
-                        exceeded,
-                    });
-                }
-            }
-            State::Idle { run, peak } => {
-                *run = 0;
-                *peak = Rates::default();
-            }
-            State::Active(alert) if over => {
-                alert.last_over = second;
-                alert.peak = alert.peak.max(rates);
-                let before = alert.exceeded.len();
-                alert.exceeded.extend(rule.threshold.exceeded(rates));
-                if alert.exceeded.len() > before {
-                    events.push(Event::Updated {
-                        id: alert.id.clone(),
-                        rule: rule.name.clone(),
-                        labels: rule.labels.clone(),
-                        r#match: rule.r#match.clone(),
-                        threshold: rule.threshold,
-                        start: timestamp(alert.start),
-                        detected: timestamp(second),
-                        rates,
-                        exceeded: alert.exceeded.clone(),
-                    });
-                }
-            }
-            State::Active(alert) => {
-                if second - alert.last_over >= i64::from(rule.timing.clear) {
-                    events.push(Event::Cleared {
-                        id: alert.id.clone(),
-                        rule: rule.name.clone(),
-                        labels: rule.labels.clone(),
-                        r#match: rule.r#match.clone(),
-                        threshold: rule.threshold,
-                        start: timestamp(alert.start),
-                        end: timestamp(alert.last_over),
-                        detected: timestamp(second),
-                        peak: alert.peak,
-                        exceeded: alert.exceeded.clone(),
-                    });
-                    self.state = State::Idle {
-                        run: 0,
-                        peak: Rates::default(),
-                    };
-                }
-            }
-        }
-
-        self.current += 1;
-        let expired = std::mem::take(self.bucket(self.current - self.span()));
-        self.window -= expired;
-        let arrived = *self.bucket(self.current);
-        self.window += arrived;
-    }
-}
-
-fn timestamp(second: i64) -> Timestamp {
-    Timestamp::from_second(second).unwrap_or_default()
-}
-
 /// Counts each rule's traffic and raises and clears its alerts, by the
 /// time flows arrive rather than the wall clock.
 pub(crate) struct Detector {
@@ -430,6 +70,8 @@ pub(crate) struct Detector {
     /// The second to end next.
     now: i64,
     warned_late: bool,
+    /// Counted here and copied to `counters` on every tick, which spares
+    /// an atomic write per hit.
     matches: u64,
     counters: Arc<Counters>,
 }
@@ -473,14 +115,8 @@ impl Detector {
             .filter(|(_, (track, raised))| track.is_some() || **raised > 0)
             .map(|(rule, (track, &raised))| RuleState {
                 rule,
-                rates: track.as_ref().map_or_else(Rates::default, |t| t.judged),
-                alert: matches!(
-                    track.as_deref(),
-                    Some(Track {
-                        state: State::Active(_),
-                        ..
-                    })
-                ),
+                rates: track.as_ref().map_or_else(Rates::default, |t| t.judged()),
+                alert: track.as_ref().is_some_and(|t| t.is_alerting()),
                 raised,
             })
             .collect();
@@ -497,7 +133,6 @@ impl Detector {
     /// its name keeps its traffic and its alert; the alert of a rule that
     /// is gone is cleared.
     pub fn reload(&mut self, rules: Vec<Rule>, events: &mut Vec<Event>) -> u64 {
-        let first = events.len();
         let index: HashMap<&str, u32> = (0..)
             .zip(&rules)
             .map(|(i, rule)| (rule.name.as_str(), i))
@@ -509,36 +144,15 @@ impl Detector {
             .collect();
         let mut tracks: Vec<Option<Box<Track>>> = rules.iter().map(|_| None).collect();
         let mut raised = vec![0; rules.len()];
-        for (new, count) in previous.iter().zip(&self.raised) {
-            if let Some(new) = new {
-                raised[*new as usize] = *count;
-            }
-        }
-        for ((old, track), new) in self.rules.iter().zip(self.tracks.drain(..)).zip(&previous) {
-            let Some(track) = track else {
-                continue;
-            };
-            match new {
+        let before = (self.rules.iter().zip(self.tracks.drain(..))).zip(&self.raised);
+        for (((old, track), count), new) in before.zip(&previous) {
+            match *new {
                 Some(new) => {
-                    let window = rules[*new as usize].timing.window;
-                    tracks[*new as usize] = Some(track.resized(window));
+                    let new = new as usize;
+                    raised[new] = *count;
+                    tracks[new] = track.map(|track| track.resized(rules[new].timing.window));
                 }
-                None => {
-                    if let State::Active(alert) = track.state {
-                        events.push(Event::Cleared {
-                            id: alert.id,
-                            rule: old.name.clone(),
-                            labels: old.labels.clone(),
-                            r#match: old.r#match.clone(),
-                            threshold: old.threshold,
-                            start: timestamp(alert.start),
-                            end: timestamp(alert.last_over),
-                            detected: timestamp(track.current),
-                            peak: alert.peak,
-                            exceeded: alert.exceeded,
-                        });
-                    }
-                }
+                None => events.extend(track.and_then(|track| track.abandon(old))),
             }
         }
         let kept = previous.iter().flatten().count();
@@ -555,7 +169,6 @@ impl Detector {
         self.version += 1;
         self.counters.reloads.fetch_add(1, Ordering::Relaxed);
         self.publish();
-        log_events(&events[first..]);
         self.version
     }
 
@@ -613,7 +226,6 @@ impl Detector {
         if now <= self.now {
             return;
         }
-        let first = events.len();
         let tracked = self
             .rules
             .iter()
@@ -623,8 +235,7 @@ impl Detector {
             let Some(track) = slot else {
                 continue;
             };
-            let before = events.len();
-            while track.current < now {
+            while track.current() < now {
                 // Nothing more can happen until traffic arrives. A track
                 // goes a step after its window empties, so that the
                 // rates just judged are still there to publish.
@@ -632,16 +243,13 @@ impl Detector {
                     *slot = None;
                     break;
                 }
-                track.close(rule, events);
+                let event = track.close(rule);
+                *raised += u64::from(matches!(event, Some(Event::Raised { .. })));
+                events.extend(event);
             }
-            let alerts = events[before..].iter();
-            *raised += alerts
-                .filter(|event| matches!(event, Event::Raised { .. }))
-                .count() as u64;
         }
         self.now = now;
         self.publish();
-        log_events(&events[first..]);
     }
 
     /// Counts the matches a probe made of records without a sampling rate.
@@ -677,78 +285,44 @@ impl Detector {
             packets: hit.packets,
             records: 1,
         };
-        let counted = track.add(hit.second, traffic);
-        if counted && log_enabled!(Level::Debug) {
-            let rates = Rates::over(track.window, rule.timing.window);
+        if !track.add(hit.second, traffic) {
+            self.counters.late.fetch_add(1, Ordering::Relaxed);
+            if !self.warned_late {
+                self.warned_late = true;
+                warn!(
+                    "Flow records for rule {} arrive with receive times older than its window, and are not counted; inputs are out of step",
+                    rule.name
+                );
+            }
+        } else if log_enabled!(Level::Debug) {
             debug!(
-                "Rule {}: flow record of {} bytes, {} packets; over the last {}s: {} bps, {} pps, {} fps",
+                "Rule {}: flow record of {} bytes, {} packets; over the last {}s: {}",
                 rule.name,
                 hit.bytes,
                 hit.packets,
                 rule.timing.window,
-                rates.bps,
-                rates.pps,
-                rates.fps
+                track.rates()
             );
-        }
-        if !counted {
-            self.counters.late.fetch_add(1, Ordering::Relaxed);
-        }
-        if !counted && !self.warned_late {
-            self.warned_late = true;
-            warn!(
-                "Flow records for rule {} arrive with receive times older than its window, and are not counted; inputs are out of step",
-                rule.name
-            );
-        }
-    }
-}
-
-fn names(exceeded: &BTreeSet<&str>) -> String {
-    Vec::from_iter(exceeded.iter().copied()).join(", ")
-}
-
-fn log_events(events: &[Event]) {
-    for event in events {
-        match event {
-            Event::Raised {
-                id,
-                rates,
-                exceeded,
-                ..
-            } => info!(
-                "Alert {id} raised: {} bps, {} pps, {} fps; over {}",
-                rates.bps,
-                rates.pps,
-                rates.fps,
-                names(exceeded)
-            ),
-            Event::Updated {
-                id,
-                rates,
-                exceeded,
-                ..
-            } => info!(
-                "Alert {id} now over {}: {} bps, {} pps, {} fps",
-                names(exceeded),
-                rates.bps,
-                rates.pps,
-                rates.fps
-            ),
-            Event::Cleared { id, end, peak, .. } => info!(
-                "Alert {id} cleared, ended {end}: peak {} bps, {} pps, {} fps",
-                peak.bps, peak.pps, peak.fps
-            ),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use jiff::Timestamp;
+
     use super::*;
-    use crate::Timing;
+    use crate::event::names;
+    use crate::track::SECOND_MAX;
+    use crate::{Threshold, Timing};
 
     const T0: i64 = 1_800_000_000;
+
+    fn timestamp(second: i64) -> Timestamp {
+        Timestamp::from_second(second).unwrap()
+    }
 
     fn rule(pps: u64, window: u32) -> Rule {
         Rule {
@@ -766,23 +340,6 @@ mod tests {
                 clear: 60,
             },
         }
-    }
-
-    #[test]
-    fn a_whole_threshold_is_reached_exactly_when_the_rate_is() {
-        let threshold = Threshold {
-            bps: None,
-            pps: Some(1),
-            fps: None,
-        };
-        let window = |packets| Bucket {
-            bytes: 0,
-            packets,
-            records: 1,
-        };
-        // 0.9 and 1 packet a second over 10 seconds.
-        assert!(!threshold.crossed(Rates::over(window(9), 10)));
-        assert!(threshold.crossed(Rates::over(window(10), 10)));
     }
 
     /// Delivers `arrivals(second)` packets in one record each second, and
@@ -816,11 +373,11 @@ mod tests {
     fn raised(event: &Event) -> Option<(Timestamp, Timestamp, Rates)> {
         match event {
             Event::Raised {
-                start,
+                alert,
                 detected,
                 rates,
                 ..
-            } => Some((*start, *detected, *rates)),
+            } => Some((alert.start, *detected, *rates)),
             Event::Updated { .. } | Event::Cleared { .. } => None,
         }
     }
@@ -960,7 +517,7 @@ mod tests {
         let version = detector.reload(vec![named("c", 10), named("a", 20)], &mut events);
         assert_eq!(version, 1);
         assert!(
-            matches!(&events[..], [Event::Cleared { rule, .. }] if rule == "b"),
+            matches!(&events[..], [Event::Cleared { alert, .. }] if alert.rule == "b"),
             "{events:?}"
         );
 
@@ -979,10 +536,10 @@ mod tests {
         }
         assert!(detector.tracks[0].is_none());
         let a = detector.tracks[1].as_ref().unwrap();
-        assert!(matches!(a.state, State::Active(_)));
-        assert_eq!(a.span(), 20);
-        // The 10 seconds a's window held, and the hit after the reload.
-        assert_eq!(a.window.packets, 11 * 20_000);
+        assert!(a.is_alerting());
+        // The 10 seconds a's window held, and the hit after the reload, over
+        // the 20 seconds it is now.
+        assert_eq!(a.rates().pps, 11 * 20_000 / 20);
     }
 
     #[test]
@@ -1014,12 +571,12 @@ mod tests {
         }
         let [
             Event::Raised {
-                id,
+                alert,
                 exceeded: raised,
                 ..
             },
             Event::Updated {
-                id: updated,
+                alert: updated,
                 detected,
                 rates,
                 exceeded,
@@ -1033,7 +590,7 @@ mod tests {
             panic!("{events:?}");
         };
         assert_eq!(names(raised), "pps");
-        assert_eq!(updated, id);
+        assert_eq!(updated.id, alert.id);
         assert_eq!(*detected, timestamp(T0 + 5));
         assert_eq!((rates.bps, rates.pps), (16_000, 1000));
         assert_eq!(names(exceeded), "bps, pps");
@@ -1078,15 +635,13 @@ mod tests {
         let [
             Event::Raised { .. },
             Event::Updated {
-                threshold: updated,
-                exceeded,
-                ..
+                alert, exceeded, ..
             },
         ] = &events[..]
         else {
             panic!("{events:?}");
         };
-        assert_eq!(updated, &threshold);
+        assert_eq!(alert.threshold, threshold);
         assert_eq!(names(exceeded), "bps, pps");
     }
 
