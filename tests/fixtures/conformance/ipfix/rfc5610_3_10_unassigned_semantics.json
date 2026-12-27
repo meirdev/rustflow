@@ -95,6 +95,5 @@
       "sequence_num": 2,
       "observation_domain_id": 0
     }
-  ],
-  "deviation": "rustflow reads a semantics value it does not know as a record without semantics, which is valid for every type: element 61 is read as the address 192.0.2.5."
+  ]
 }

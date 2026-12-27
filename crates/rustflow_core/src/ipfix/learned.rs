@@ -108,7 +108,9 @@ fn parse_type_record(
                 enterprise = number.and_then(|n| u32::try_from(n).ok());
             }
             ElementId::INFORMATION_ELEMENT_DATA_TYPE => data_type = number.and_then(enum_value),
-            ElementId::INFORMATION_ELEMENT_SEMANTICS => semantic = number.and_then(enum_value),
+            ElementId::INFORMATION_ELEMENT_SEMANTICS => {
+                semantic = Some(Semantic::from(u8::try_from(number?).ok()?));
+            }
             _ => {}
         }
     }

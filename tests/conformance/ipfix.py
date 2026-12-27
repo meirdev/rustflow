@@ -5570,9 +5570,6 @@ def more_type_information() -> list[Case]:
                     sequence_number=2,
                 ),
             ],
-            deviation="rustflow reads a semantics value it does not know "
-            "as a record without semantics, which is valid for every "
-            "type: element 61 is read as the address 192.0.2.5.",
         )
     )
 
