@@ -4,10 +4,10 @@ use jiff::Timestamp;
 
 use super::CommonFlow;
 use super::sampling::SamplingParams;
+use super::sets::{Record, Records};
 use crate::information_element::ElementId;
 use crate::mac_address::MacAddress;
 use crate::net::{ETHER_TYPE_IPV4, ETHER_TYPE_IPV6};
-use crate::template::FieldSpecifier;
 use crate::value::Value;
 
 const NANOS_PER_MICRO: i64 = 1_000;
@@ -63,11 +63,9 @@ pub(super) struct Sampling<F> {
 
 impl<F: Fn(Option<u64>) -> Option<u32>> Sampling<F> {
     /// Asks `rate_of` once for the set, and for each record only when
-    /// `fields` may state the record's own.
-    pub(super) fn new(fields: &[FieldSpecifier], rate_of: F) -> Self {
-        let per_record = fields
-            .iter()
-            .any(|field| SamplingParams::reads(field.element_id()));
+    /// the records of `set` may state their own.
+    pub(super) fn new(set: Records, rate_of: F) -> Self {
+        let per_record = set.may_have(SamplingParams::reads);
         Self {
             common: rate_of(None),
             per_record: per_record.then_some(rate_of),
@@ -78,20 +76,15 @@ impl<F: Fn(Option<u64>) -> Option<u32>> Sampling<F> {
 pub(super) fn record_flow(
     flow: &mut CommonFlow,
     export: &ExportTime,
-    fields: &[FieldSpecifier],
-    record: &[Value],
+    record: Record,
     sampling: &Sampling<impl Fn(Option<u64>) -> Option<u32>>,
 ) {
-    for (field, value) in fields.iter().zip(record) {
-        set_field(flow, export, field.element_id(), value);
-    }
+    record.visit_elements(|id, value| set_field(flow, export, id, value));
     flow.sampling_rate = match &sampling.per_record {
         None => sampling.common,
         Some(rate_of) => {
             let mut params = SamplingParams::default();
-            for (field, value) in fields.iter().zip(record) {
-                params.observe(field.element_id(), value);
-            }
+            record.visit_elements(|id, value| params.observe(id, value));
             params.rate().or_else(|| match params.sampler() {
                 None => sampling.common,
                 sampler => rate_of(sampler),

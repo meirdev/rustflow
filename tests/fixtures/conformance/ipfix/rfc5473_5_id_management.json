@@ -1,0 +1,286 @@
+{
+  "reference": "RFC 5473 sections 5, 6 and 6.1",
+  "description": "How long a commonPropertiesId stands for what. A flow that names set 1 before it is defined is read without its ports. Defined after the flow but in the same message, the set counts for it. Defined again with other ports, the set is replaced. The same ID in another observation domain is another set. An options record with the ID and nothing else, figure 18, withdraws set 1 and leaves set 2.",
+  "datagrams": 5,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 48,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 257,
+                "fields": [
+                  { "information_element_id": 137, "field_length": 8 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [{ "commonPropertiesId": 1, "octetDeltaCount": 100 }]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 82,
+        "export_time": 1700000000,
+        "sequence_number": 1,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [{ "commonPropertiesId": 1, "octetDeltaCount": 100 }]
+          },
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "scope_fields": [
+                  { "information_element_id": 137, "field_length": 8 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 7, "field_length": 2 },
+                  { "information_element_id": 11, "field_length": 2 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 256,
+            "records": [
+              {
+                "commonPropertiesId": 1,
+                "sourceTransportPort": 1001,
+                "destinationTransportPort": 80
+              },
+              {
+                "commonPropertiesId": 2,
+                "sourceTransportPort": 1002,
+                "destinationTransportPort": 443
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 4,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_data",
+            "template_id": 256,
+            "records": [
+              {
+                "commonPropertiesId": 1,
+                "sourceTransportPort": 1003,
+                "destinationTransportPort": 8080
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              { "commonPropertiesId": 1, "octetDeltaCount": 100 },
+              { "commonPropertiesId": 2, "octetDeltaCount": 200 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 98,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 257,
+                "fields": [
+                  { "information_element_id": 137, "field_length": 8 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "scope_fields": [
+                  { "information_element_id": 137, "field_length": 8 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 7, "field_length": 2 },
+                  { "information_element_id": 11, "field_length": 2 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 256,
+            "records": [
+              {
+                "commonPropertiesId": 1,
+                "sourceTransportPort": 1004,
+                "destinationTransportPort": 53
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              { "commonPropertiesId": 1, "octetDeltaCount": 100 },
+              { "commonPropertiesId": 2, "octetDeltaCount": 200 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 70,
+        "export_time": 1700000000,
+        "sequence_number": 7,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 259,
+                "scope_fields": [
+                  { "information_element_id": 137, "field_length": 8 }
+                ],
+                "option_fields": []
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 259,
+            "records": [{ "commonPropertiesId": 1 }]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              { "commonPropertiesId": 1, "octetDeltaCount": 100 },
+              { "commonPropertiesId": 2, "octetDeltaCount": 200 }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "bytes": 100
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "observation_domain_id": 0,
+      "src_port": 1001,
+      "dst_port": 80,
+      "bytes": 100
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000002000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 4,
+      "observation_domain_id": 0,
+      "src_port": 1003,
+      "dst_port": 8080,
+      "bytes": 100
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000002000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 4,
+      "observation_domain_id": 0,
+      "src_port": 1002,
+      "dst_port": 443,
+      "bytes": 200
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000003000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 9,
+      "src_port": 1004,
+      "dst_port": 53,
+      "bytes": 100
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000003000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 9,
+      "bytes": 200
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000004000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 7,
+      "observation_domain_id": 0,
+      "bytes": 100
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000004000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 7,
+      "observation_domain_id": 0,
+      "src_port": 1002,
+      "dst_port": 443,
+      "bytes": 200
+    }
+  ]
+}

@@ -64,6 +64,10 @@ impl<K: Hash + Eq + Clone, V> BoundedTimedMap<K, V> {
         Some(&mut entry.value)
     }
 
+    pub fn remove(&mut self, key: &K) -> Option<V> {
+        self.map.remove(key).map(|entry| entry.value)
+    }
+
     fn purge_expired_at(&mut self, now: Instant) {
         self.map.retain(|_, entry| entry.expires_at > now);
     }

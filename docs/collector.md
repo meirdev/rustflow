@@ -192,6 +192,26 @@ On an `sflow` input, which has no templates, it keeps the sequence numbers of ea
 port apart, so that two agents behind one address are not taken for one whose datagrams go
 missing.
 
+## Common Properties
+
+An IPFIX exporter can send what many flows share, such as their addresses, once in an options
+record, and name it in each flow by a `commonPropertiesId`
+([RFC 5473](https://datatracker.ietf.org/doc/html/rfc5473)). With `--format common` RustFlow
+gives each flow the properties it names, as if its record held them, and `--extra-field` finds
+them too. `--format raw` shows both records as they were sent.
+
+Common properties are kept per exporter and observation domain, up to 4096 sets for each
+exporter, and expire with `--template-timeout`. Set it to at least three times the interval at
+which the exporter sends them again. A set keeps up to 128 elements and 1024 octets of values: a
+value that does not fit is left out, and so is a list.
+
+A set can name other sets. A flow that names it gets their properties as they are when the flow
+arrives, up to 128 elements in all and 8 sets deep.
+
+A flow that names properties RustFlow does not have is written without them and not held back
+until they arrive. An options record scoped to anything besides a single `commonPropertiesId` does
+not define common properties.
+
 ## Receive Buffer
 
 Datagrams queue in the socket receive buffer while the collector is busy, for

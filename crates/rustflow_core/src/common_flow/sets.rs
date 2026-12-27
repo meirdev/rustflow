@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use super::common_properties::DomainProperties;
 use super::options::{ExporterOptions, Extent};
 use crate::information_element::ElementId;
 use crate::netflow_v9::{ScopeField, ScopeType};
@@ -37,6 +38,7 @@ impl Scope for FieldSpecifier {
                 ElementId::INGRESS_INTERFACE
                     | ElementId::EGRESS_INTERFACE
                     | ElementId::LINE_CARD_ID
+                    | ElementId::COMMON_PROPERTIES_ID
             )
         };
         let is_exporter = |scope: &Self| {
@@ -86,17 +88,88 @@ impl Scope for ScopeField {
     }
 }
 
-/// Each data set's records with their template's ID and fields.
-pub(super) fn data_sets<S>(
-    sets: &[Set<S>],
-) -> impl Iterator<Item = (u16, &[FieldSpecifier], &[Vec<Value>])> {
-    sets.iter().filter_map(Set::as_data).map(|data_set| {
+/// The data records of one set.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Records<'a> {
+    pub(super) template_id: u16,
+    pub(super) fields: &'a [FieldSpecifier],
+    rows: &'a [Vec<Value>],
+    /// Only where the template has a commonPropertiesId, so that the other
+    /// records are not searched for one.
+    common: Option<DomainProperties<'a>>,
+}
+
+impl<'a> Records<'a> {
+    pub(super) fn iter(self) -> impl Iterator<Item = Record<'a>> {
+        self.rows.iter().map(move |values| Record {
+            set: self,
+            values: values.as_slice(),
+        })
+    }
+
+    /// Whether a record may have an element `is_one` holds for: the
+    /// template has one, or the records name common properties, which may.
+    pub(super) fn may_have(&self, is_one: impl Fn(ElementId) -> bool) -> bool {
+        self.common.is_some() || self.fields.iter().any(|field| is_one(field.element_id()))
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Record<'a> {
+    set: Records<'a>,
+    pub(super) values: &'a [Value],
+}
+
+impl<'a> Record<'a> {
+    /// Visits the record's elements in order, the common properties it names
+    /// right after the ID that names them.
+    pub(super) fn visit_elements(&self, mut visit: impl FnMut(ElementId, &'a Value)) {
+        for (field, value) in self.set.fields.iter().zip(self.values) {
+            let id = field.element_id();
+            visit(id, value);
+            if let Some(common) = self.set.common
+                && id == ElementId::COMMON_PROPERTIES_ID
+            {
+                common.visit(value, &mut visit);
+            }
+        }
+    }
+
+    /// The first value of an element among the common properties the record
+    /// names.
+    pub(super) fn common_property(&self, id: ElementId) -> Option<&'a Value> {
+        let common = self.set.common?;
+        let mut found = None;
+        for (field, set) in self.set.fields.iter().zip(self.values) {
+            if field.element_id() == ElementId::COMMON_PROPERTIES_ID {
+                common.visit(set, |element, value| {
+                    if element == id {
+                        found.get_or_insert(value);
+                    }
+                });
+            }
+        }
+        found
+    }
+}
+
+/// The records of each data set. Those of a template with a
+/// commonPropertiesId take the properties it names from `common`.
+pub(super) fn data_sets<'a, S>(
+    sets: &'a [Set<S>],
+    common: Option<DomainProperties<'a>>,
+) -> impl Iterator<Item = Records<'a>> {
+    sets.iter().filter_map(Set::as_data).map(move |data_set| {
         let template = &data_set.template;
-        (
-            template.template_id,
-            template.fields.as_slice(),
-            data_set.records.as_slice(),
-        )
+        Records {
+            template_id: template.template_id,
+            fields: &template.fields,
+            rows: &data_set.records,
+            common: common.filter(|_| {
+                (template.fields.iter())
+                    .any(|field| field.element_id() == ElementId::COMMON_PROPERTIES_ID)
+            }),
+        }
     })
 }
 
@@ -108,6 +181,19 @@ pub(super) fn learn_options<S: Scope>(
 ) {
     for data_set in sets.iter().filter_map(Set::as_options_data) {
         let template = &data_set.template;
+        // Properties scoped to several IDs at once (RFC 5473 figure 7) are
+        // not read.
+        if let [scope] = template.scope_fields.as_slice()
+            && scope.element_id() == Some(ElementId::COMMON_PROPERTIES_ID)
+        {
+            let fields = &template.option_fields;
+            for record in &data_set.records {
+                if let [id, values @ ..] = record.as_slice() {
+                    (options.common_properties).learn(domain, id, fields, values, now);
+                }
+            }
+            continue;
+        }
         let scope = template.scope_fields.iter().map(Scope::element_id);
         let option = template
             .option_fields

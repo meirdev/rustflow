@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use super::ReadError;
 use super::sequence::{Sequence, Sequences};
 use crate::common_flow::{
-    CommonFlow, ExporterOptions, ExtraFields, FlowType, add_extra, from_ipfix, from_netflow_v5,
+    CommonFlow, ExporterOptions, ExtraFields, FlowType, from_ipfix, from_netflow_v5,
     from_netflow_v9, from_sflow_v5,
 };
 use crate::information_element::Registry;
@@ -265,12 +265,24 @@ impl NetflowProcessor {
     }
 
     fn exporter(&mut self, from: SocketAddr, now: Instant) -> &mut Exporter {
+        self.exporter_and_extra_fields(from, now).0
+    }
+
+    /// The exporter at `from` with the extra fields, which a conversion
+    /// borrows together.
+    fn exporter_and_extra_fields(
+        &mut self,
+        from: SocketAddr,
+        now: Instant,
+    ) -> (&mut Exporter, &ExtraFields) {
         let key = exporter_key(from, self.per_port);
-        self.exporters
+        let exporter = self
+            .exporters
             .get_or_insert_with_at(key, now, || {
                 Exporter::new(&self.registry, self.template_ttl)
             })
-            .expect("the exporter map has room")
+            .expect("the exporter map has room");
+        (exporter, &self.extra_fields)
     }
 }
 
@@ -333,20 +345,19 @@ impl Processor for NetflowProcessor {
         flows: &mut Vec<CommonFlow>,
     ) {
         let address = from.ip();
-        let start = flows.len();
         match packet {
             NetflowPacket::V5(packet) => {
                 flows.extend(from_netflow_v5(packet, address, received_ns));
             }
             NetflowPacket::V9(packet) => {
-                let options = &mut self.exporter(from, now).options;
-                from_netflow_v9(packet, address, received_ns, options, now, flows);
-                add_extra(&mut flows[start..], &packet.flow_sets, &self.extra_fields);
+                let (exporter, extra) = self.exporter_and_extra_fields(from, now);
+                let options = &mut exporter.options;
+                from_netflow_v9(packet, address, received_ns, options, extra, now, flows);
             }
             NetflowPacket::Ipfix(packet) => {
-                let options = &mut self.exporter(from, now).options;
-                from_ipfix(packet, address, received_ns, options, now, flows);
-                add_extra(&mut flows[start..], &packet.sets, &self.extra_fields);
+                let (exporter, extra) = self.exporter_and_extra_fields(from, now);
+                let options = &mut exporter.options;
+                from_ipfix(packet, address, received_ns, options, extra, now, flows);
             }
         }
     }
