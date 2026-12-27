@@ -38,6 +38,10 @@ pub trait Capture {
     /// Waits up to about a second for a frame, so the caller keeps
     /// servicing its timers on an idle link.
     fn next_frame(&mut self) -> Option<Frame<'_>>;
+
+    /// The packets the kernel dropped since the last call, because they
+    /// arrived faster than they were read.
+    fn take_dropped(&mut self) -> u64;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

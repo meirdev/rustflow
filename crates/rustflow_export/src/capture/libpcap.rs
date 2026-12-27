@@ -26,6 +26,8 @@ enum LinkLayer {
 pub struct Libpcap {
     capture: pcap::Capture<Active>,
     link_layer: LinkLayer,
+    /// The dropped packets already reported, of libpcap's running count.
+    dropped: u32,
 }
 
 impl Libpcap {
@@ -75,6 +77,7 @@ impl Libpcap {
         Ok(Self {
             capture,
             link_layer,
+            dropped: 0,
         })
     }
 
@@ -127,6 +130,15 @@ impl Capture for Libpcap {
             length: packet.header.len.saturating_sub(skip as u32),
             time: capture_time(ts.tv_sec as i64, ts.tv_usec as u32 * 1000),
         })
+    }
+
+    fn take_dropped(&mut self) -> u64 {
+        let Ok(stats) = self.capture.stats() else {
+            return 0;
+        };
+        let dropped = stats.dropped.wrapping_sub(self.dropped);
+        self.dropped = stats.dropped;
+        u64::from(dropped)
     }
 }
 

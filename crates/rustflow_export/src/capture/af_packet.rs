@@ -377,6 +377,31 @@ impl Capture for AfPacket {
             return Some(Frame { data, length, time });
         }
     }
+
+    fn take_dropped(&mut self) -> u64 {
+        let mut stats = libc::tpacket_stats_v3 {
+            tp_packets: 0,
+            tp_drops: 0,
+            tp_freeze_q_cnt: 0,
+        };
+        let mut length = mem::size_of::<libc::tpacket_stats_v3>() as libc::socklen_t;
+        // SAFETY: the kernel writes at most `length` bytes, the size of
+        // `stats`. Reading the counters resets them.
+        let ret = unsafe {
+            libc::getsockopt(
+                self.socket.as_raw_fd(),
+                libc::SOL_PACKET,
+                libc::PACKET_STATISTICS,
+                ptr::from_mut(&mut stats).cast(),
+                &mut length,
+            )
+        };
+        if ret < 0 {
+            0
+        } else {
+            u64::from(stats.tp_drops)
+        }
+    }
 }
 
 /// A loopback device hands every packet to a packet socket twice, as sent

@@ -133,6 +133,9 @@ rustflow export \
 
 > The `pcap` backend is compiled in with the `pcap` cargo feature, which links against libpcap.
 
+When packets arrive faster than the exporter reads them, the kernel drops them. The exporter
+logs a warning with their number, at most every 10 seconds and once more when it stops.
+
 ## Filtering
 
 `--filter` takes a tcpdump expression and captures only the packets that

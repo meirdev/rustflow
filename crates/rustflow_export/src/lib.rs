@@ -13,9 +13,26 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 pub use args::ExportArgs;
+use capture::Capture;
 use exporter::Exporter;
 use log::{debug, error, info, warn};
 use meter::Meter;
+
+/// How often the packets the capture dropped are reported.
+const DROP_REPORT_INTERVAL: Duration = Duration::from_secs(10);
+
+/// Warns of the packets the capture dropped since the last report; `total`
+/// counts them since the start.
+fn report_drops(capture: &mut dyn Capture, total: &mut u64) {
+    let dropped = capture.take_dropped();
+    if dropped > 0 {
+        *total += dropped;
+        warn!(
+            "Dropped {dropped} packets that arrived faster than they were read, {total} since \
+             the start"
+        );
+    }
+}
 
 pub fn run(args: ExportArgs) -> Result<()> {
     info!("Configuration:");
@@ -68,6 +85,8 @@ pub fn run(args: ExportArgs) -> Result<()> {
 
     let mut last_check = Instant::now();
     let check_interval = Duration::from_secs(1);
+    let mut last_drop_report = Instant::now();
+    let mut dropped = 0;
 
     while running.load(Ordering::SeqCst) {
         // Returns within about a second, so the timers below run on an idle
@@ -96,6 +115,11 @@ pub fn run(args: ExportArgs) -> Result<()> {
                 debug!("Active flows in cache: {}", meter.active_flows());
             }
 
+            if last_drop_report.elapsed() >= DROP_REPORT_INTERVAL {
+                report_drops(capture.as_mut(), &mut dropped);
+                last_drop_report = Instant::now();
+            }
+
             last_check = Instant::now();
         }
     }
@@ -104,6 +128,8 @@ pub fn run(args: ExportArgs) -> Result<()> {
     if let Err(e) = exporter.send(meter.take_all()) {
         error!("Failed to export: {}", e);
     }
+
+    report_drops(capture.as_mut(), &mut dropped);
 
     info!("Shutdown complete");
     Ok(())
