@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 pub use args::ExportArgs;
 use exporter::Exporter;
-use log::{error, info, warn};
+use log::{debug, error, info, warn};
 use meter::Meter;
 
 pub fn run(args: ExportArgs) -> Result<()> {
@@ -93,7 +93,7 @@ pub fn run(args: ExportArgs) -> Result<()> {
             }
 
             if meter.active_flows() > 0 {
-                info!("Active flows in cache: {}", meter.active_flows());
+                debug!("Active flows in cache: {}", meter.active_flows());
             }
 
             last_check = Instant::now();

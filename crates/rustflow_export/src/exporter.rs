@@ -157,7 +157,7 @@ impl Exporter {
             return Ok(());
         }
 
-        info!("Exporting {} flows", flows.len());
+        debug!("Exporting {} flows", flows.len());
 
         // A set holds records of one template, so IPv4 and IPv6 flows are
         // sent apart rather than interleaved.
