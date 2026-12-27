@@ -61,7 +61,7 @@ pub struct ExportArgs {
     pub max_flows: usize,
 
     /// Template refresh rate in seconds
-    #[arg(long, default_value = "300")]
+    #[arg(long, default_value = "60")]
     pub template_refresh_rate: u64,
 
     /// Sampling packet interval
