@@ -1,0 +1,3 @@
+id,enterprise_number,name,data_type
+5,32473,acmeThing,unsigned32
+32000,,localThing,unsigned16

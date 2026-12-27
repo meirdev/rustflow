@@ -23,7 +23,8 @@ The model follows these rules:
   exporter: a System-scoped one in NetFlow v9, and in IPFIX one that names
   no domain, sent in domain 0. An IPFIX record is about the domain it names,
   whichever it is sent in. A record scoped to an interface or a line card
-  gives only a rate that names a sampler.
+  gives only a rate that names a sampler. A rate stated 600 seconds ago or
+  more is gone.
 - IPFIX common properties (RFC 5473): an options record scoped to a
   commonPropertiesId alone defines a set, replacing the one it had, or
   with nothing else in it withdraws it. A data record holds the elements
@@ -186,6 +187,7 @@ def netflow_v5(base: dict, sender: str, packet: dict) -> list[dict]:
 
 # NetFlow v9 and IPFIX.
 
+RATE_LIFETIME = 600
 COMMON_PROPERTIES_ID = 137
 COMMON_PROPERTIES_LIFETIME = 600
 # How many sets deep a set that names another is followed.
@@ -285,13 +287,15 @@ class Exporter:
     """What an exporter's options records stated."""
 
     def __init__(self):
+        # Each with the second it was stated at.
         self.rates: dict = {}
         self.init_ms: dict[int | str, int] = {}
         self.scopes: dict[tuple[int, int], list[dict]] = {}
+        self.options: dict[tuple[int, int], list[dict]] = {}
         # Each with the second it was received at.
         self.common: dict[tuple[int, int], tuple[int, dict]] = {}
 
-    def learn(self, domain: int, extent: str, record: dict) -> None:
+    def learn(self, domain: int, extent: str, record: dict, now: int) -> None:
         if extent != "partial":
             for name, value in elements(record):
                 if name == "systemInitTimeMilliseconds" and is_time(value):
@@ -304,7 +308,7 @@ class Exporter:
         if rate is None:
             return
         if extent == "system":
-            self.rates["system"] = rate
+            self.rates["system"] = now, rate
         if sampling.sampler is None:
             if extent != "partial":
                 key = (
@@ -312,26 +316,44 @@ class Exporter:
                     if sampling.template is None
                     else ("template", domain, sampling.template)
                 )
-                self.rates[key] = rate
+                self.rates[key] = now, rate
             return
-        self.rates["sampler", domain, sampling.sampler] = rate
-        self.rates["exporter sampler", sampling.sampler] = rate
-        known = self.rates.get(("any sampler", domain))
+        self.rates["sampler", domain, sampling.sampler] = now, rate
+        self.rates["exporter sampler", sampling.sampler] = now, rate
+        known = self.stated(("any sampler", domain), now)
         if known == CONFLICT:
             return
         self.rates["any sampler", domain] = (
-            CONFLICT if known not in (None, rate) else rate
+            now,
+            CONFLICT if known not in (None, rate) else rate,
         )
 
-    def define(self, domain: int, record: dict, now: int) -> None:
-        """A set of common properties, or its withdrawal."""
+    def stated(self, key, now: int):
+        sent, rate = self.rates.get(key, (now, None))
+        return rate if now - sent < RATE_LIFETIME else None
+
+    def define(self, domain: int, record: dict, now: int, options: list[dict]) -> None:
+        """A set of common properties, or its withdrawal. `options` is the
+        option fields of its template: the sets the definition names keep
+        their place among its other elements."""
         ids = record["commonPropertiesId"]
         # The scope, and the sets the definition itself names.
         scope, *named = ids if isinstance(ids, list) else [ids]
         key = domain, scope
-        properties = {k: v for k, v in record.items() if k != "commonPropertiesId"}
+        others = [(k, v) for k, v in record.items() if k != "commonPropertiesId"]
+        before = next(
+            (
+                place
+                for place, option in enumerate(options)
+                if "enterprise_number" not in option
+                and option["information_element_id"] == COMMON_PROPERTIES_ID
+            ),
+            0,
+        )
+        properties = dict(others[:before])
         if named:
-            properties = {"commonPropertiesId": named} | properties
+            properties["commonPropertiesId"] = named
+        properties |= dict(others[before:])
         if properties:
             self.common[key] = now, properties
         else:
@@ -353,7 +375,9 @@ class Exporter:
                         out |= {k: v for k, v in named.items() if k != name}
         return out
 
-    def rate(self, domain: int, template: int, sampler: int | None) -> int | None:
+    def rate(
+        self, domain: int, template: int, sampler: int | None, now: int
+    ) -> int | None:
         keys = []
         if sampler is not None:
             keys += [("sampler", domain, sampler), ("exporter sampler", sampler)]
@@ -364,7 +388,7 @@ class Exporter:
             "system",
         ]
         for key in keys:
-            rate = self.rates.get(key)
+            rate = self.stated(key, now)
             if rate not in (None, CONFLICT):
                 return rate
         return None
@@ -397,17 +421,21 @@ def templated(
                 exporter.scopes[domain, template["template_id"]] = template[
                     "scope_fields"
                 ]
+                exporter.options[domain, template["template_id"]] = template[
+                    "option_fields"
+                ]
         elif flow_set["type"] == "options_data":
             scopes = exporter.scopes.get((domain, flow_set["template_id"]), [])
             common = not v9 and [
                 (s.get("enterprise_number"), s["information_element_id"])
                 for s in scopes
             ] == [(None, COMMON_PROPERTIES_ID)]
+            options = exporter.options.get((domain, flow_set["template_id"]), [])
             for record in flow_set["records"]:
                 if common:
-                    exporter.define(domain, record, now)
+                    exporter.define(domain, record, now, options)
                 else:
-                    exporter.learn(*subject(v9, scopes, record, domain), record)
+                    exporter.learn(*subject(v9, scopes, record, domain), record, now)
 
     if v9:
         export_secs, uptime = packet["unix_secs"], packet["sys_uptime"]
@@ -605,7 +633,7 @@ def record_flow(
 
     sampling = Sampling(record)
     flow["sampling_rate"] = sampling.one_in() or exporter.rate(
-        domain, template, sampling.sampler
+        domain, template, sampling.sampler, flow["time_received_ns"] // NS
     )
     if flow.get("etype") is None:
         some = flow.get("src_addr") or flow.get("dst_addr")

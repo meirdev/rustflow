@@ -1,0 +1,176 @@
+{
+  "reference": "RFC 6313 section 5.6 and appendix B",
+  "description": "Figures 31 to 35, value for value: an alert of two participants, lists four deep. The alert's subTemplateList (91 octets, allOf) holds two records of template 270, each a basicList (41 octets, allOf) of two subTemplateLists: the attackers (19 octets, exactlyOneOf, in the first; 11 octets, undefined, in the second) and the targets (11 octets, undefined; 19 octets, allOf). The Data Set is 102 octets. The RFC gives signatureId and riskRating no number; they are sent as elements 1 and 2 of enterprise 32473, which makes the alert's Template Set 32 octets where figure 34 has 24, and they keep their octets, as applicationId, an octetArray, does.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 194,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 268,
+                "fields": [
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 95, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 269,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 95, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 270,
+                "fields": [
+                  { "information_element_id": 291, "field_length": 65535 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 271,
+                "fields": [
+                  {
+                    "information_element_id": 1,
+                    "field_length": 2,
+                    "enterprise_number": 32473
+                  },
+                  { "information_element_id": 4, "field_length": 1 },
+                  {
+                    "information_element_id": 2,
+                    "field_length": 1,
+                    "enterprise_number": 32473
+                  },
+                  { "information_element_id": 292, "field_length": 65535 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 271,
+            "records": [
+              {
+                "32473/1": "03eb",
+                "protocolIdentifier": 17,
+                "32473/2": "0a",
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 270,
+                  "records": [
+                    {
+                      "basicList": {
+                        "semantic": "allOf",
+                        "field": {
+                          "information_element_id": 292,
+                          "field_length": 65535
+                        },
+                        "values": [
+                          {
+                            "semantic": "exactlyOneOf",
+                            "template_id": 269,
+                            "records": [
+                              {
+                                "sourceIPv4Address": "192.0.2.3",
+                                "applicationId": "00000067"
+                              },
+                              {
+                                "sourceIPv4Address": "192.0.2.4",
+                                "applicationId": "00000068"
+                              }
+                            ]
+                          },
+                          {
+                            "semantic": "undefined",
+                            "template_id": 268,
+                            "records": [
+                              {
+                                "destinationIPv4Address": "192.0.2.103",
+                                "applicationId": "00000bb9"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "basicList": {
+                        "semantic": "allOf",
+                        "field": {
+                          "information_element_id": 292,
+                          "field_length": 65535
+                        },
+                        "values": [
+                          {
+                            "semantic": "undefined",
+                            "template_id": 269,
+                            "records": [
+                              {
+                                "sourceIPv4Address": "192.0.2.5",
+                                "applicationId": "00000069"
+                              }
+                            ]
+                          },
+                          {
+                            "semantic": "allOf",
+                            "template_id": 268,
+                            "records": [
+                              {
+                                "destinationIPv4Address": "192.0.2.104",
+                                "applicationId": "00000fa1"
+                              },
+                              {
+                                "destinationIPv4Address": "192.0.2.105",
+                                "applicationId": "00001389"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "proto": 17
+    }
+  ],
+  "tshark": {
+    "cflow.flowset_length": ["16", "16", "12", "32", "102"]
+  }
+}

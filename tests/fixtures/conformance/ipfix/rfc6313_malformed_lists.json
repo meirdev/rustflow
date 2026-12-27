@@ -1,0 +1,533 @@
+{
+  "reference": "RFC 6313 sections 4.5.1 to 4.5.3 and 12 (robustness)",
+  "description": "Lists an exporter must not send, each in a record with two well-formed lists: a basicList, a subTemplateList and a subTemplateMultiList of no octets, cut inside their header, or with content that does not end on an element, a record or a group. rustflow keeps the whole field as octets and reads the other fields of the record and the records after it. A subTemplateList naming Template ID 2, which no template can have, or a template whose records take no octets, is reported with its Template ID and octets. The last record holds three well-formed lists.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 531,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 301,
+                "fields": [{ "information_element_id": 7, "field_length": 2 }]
+              },
+              {
+                "template_id": 303,
+                "fields": [{ "information_element_id": 210, "field_length": 0 }]
+              },
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 10, "field_length": 4 },
+                  { "information_element_id": 291, "field_length": 65535 },
+                  { "information_element_id": 292, "field_length": 65535 },
+                  { "information_element_id": 293, "field_length": 65535 },
+                  { "information_element_id": 14, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "ingressInterface": 1,
+                "basicList": "",
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                },
+                "egressInterface": 101
+              },
+              {
+                "ingressInterface": 2,
+                "basicList": "03000700",
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                },
+                "egressInterface": 102
+              },
+              {
+                "ingressInterface": 3,
+                "basicList": "03800500040000",
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                },
+                "egressInterface": 103
+              },
+              {
+                "ingressInterface": 4,
+                "basicList": "0300070002005001",
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                },
+                "egressInterface": 104
+              },
+              {
+                "ingressInterface": 5,
+                "basicList": "030052ffff09616263",
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                },
+                "egressInterface": 105
+              },
+              {
+                "ingressInterface": 6,
+                "basicList": "03000700000050",
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                },
+                "egressInterface": 106
+              },
+              {
+                "ingressInterface": 7,
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 7, "field_length": 2 },
+                  "values": [80]
+                },
+                "subTemplateList": "",
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                },
+                "egressInterface": 107
+              },
+              {
+                "ingressInterface": 8,
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 7, "field_length": 2 },
+                  "values": [80]
+                },
+                "subTemplateList": "0301",
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                },
+                "egressInterface": 108
+              },
+              {
+                "ingressInterface": 9,
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 7, "field_length": 2 },
+                  "values": [80]
+                },
+                "subTemplateList": "03012d005001",
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                },
+                "egressInterface": 109
+              },
+              {
+                "ingressInterface": 10,
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 7, "field_length": 2 },
+                  "values": [80]
+                },
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "subTemplateMultiList": "",
+                "egressInterface": 110
+              },
+              {
+                "ingressInterface": 11,
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 7, "field_length": 2 },
+                  "values": [80]
+                },
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "subTemplateMultiList": "03012d00280050",
+                "egressInterface": 111
+              },
+              {
+                "ingressInterface": 12,
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 7, "field_length": 2 },
+                  "values": [80]
+                },
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "subTemplateMultiList": "03012d00060050012d00",
+                "egressInterface": 112
+              },
+              {
+                "ingressInterface": 13,
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 7, "field_length": 2 },
+                  "values": [80]
+                },
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "subTemplateMultiList": "03012d0007005001012d000601bb",
+                "egressInterface": 113
+              },
+              {
+                "ingressInterface": 14,
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 7, "field_length": 2 },
+                  "values": [80]
+                },
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 2,
+                  "data": "0050"
+                },
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                },
+                "egressInterface": 114
+              },
+              {
+                "ingressInterface": 15,
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 7, "field_length": 2 },
+                  "values": [80]
+                },
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 303,
+                  "data": ""
+                },
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                },
+                "egressInterface": 115
+              },
+              {
+                "ingressInterface": 16,
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 7, "field_length": 2 },
+                  "values": [80]
+                },
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                },
+                "egressInterface": 116
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 1,
+      "out_if": 101
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 2,
+      "out_if": 102
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 3,
+      "out_if": 103
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 4,
+      "out_if": 104
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 5,
+      "out_if": 105
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 6,
+      "out_if": 106
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 7,
+      "out_if": 107
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 8,
+      "out_if": 108
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 9,
+      "out_if": 109
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 10,
+      "out_if": 110
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 11,
+      "out_if": 111
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 12,
+      "out_if": 112
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 13,
+      "out_if": 113
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 14,
+      "out_if": 114
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 15,
+      "out_if": 115
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 16,
+      "out_if": 116
+    }
+  ],
+  "tshark": {
+    "cflow.inputint": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "10",
+      "11",
+      "12",
+      "13",
+      "14",
+      "15",
+      "16"
+    ],
+    "cflow.outputint": [
+      "101",
+      "102",
+      "103",
+      "104",
+      "105",
+      "106",
+      "107",
+      "108",
+      "109",
+      "110",
+      "111",
+      "112",
+      "113",
+      "114",
+      "115",
+      "116"
+    ]
+  },
+  "clean": false
+}

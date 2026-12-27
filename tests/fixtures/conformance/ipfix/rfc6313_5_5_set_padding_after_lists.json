@@ -1,0 +1,120 @@
+{
+  "reference": "RFC 6313 sections 4.5.1 to 4.5.3; RFC 7011 section 3.3.1",
+  "description": "Set padding after records of a template that holds only a list. Padding is shorter than any record the Set may hold, and a record of one variable-length list is never shorter than its length octet and the list's own header: six octets for a basicList, four for a subTemplateList, two for a subTemplateMultiList. So the two zero octets after the basicList and after the subTemplateList, and the one after the subTemplateMultiList, are padding: each Data Set holds one record.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 100,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 301,
+                "fields": [{ "information_element_id": 7, "field_length": 2 }]
+              },
+              {
+                "template_id": 302,
+                "fields": [{ "information_element_id": 4, "field_length": 1 }]
+              },
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 291, "field_length": 65535 }
+                ]
+              },
+              {
+                "template_id": 257,
+                "fields": [
+                  { "information_element_id": 292, "field_length": 65535 }
+                ]
+              },
+              {
+                "template_id": 258,
+                "fields": [
+                  { "information_element_id": 293, "field_length": 65535 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 8, "field_length": 4 },
+                  "values": ["192.0.2.1"]
+                }
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 80 }]
+                }
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 258,
+            "records": [
+              {
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 302,
+                      "records": [{ "protocolIdentifier": 6 }]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0
+    }
+  ],
+  "tshark": {
+    "cflow.flowset_length": ["44", "16", "12", "12"]
+  },
+  "deviation": "rustflow counts a variable-length field as one octet when it works out the shortest record of a template, so it reads each padding octet after such a record as one more record, holding an empty list, and writes a flow for it."
+}

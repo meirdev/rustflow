@@ -1,0 +1,303 @@
+{
+  "reference": "RFC 7011 sections 8.1 and 8.4",
+  "description": "Withdrawals in the shapes section 8.1 allows, each ignored over UDP (section 8.4). Two in one Template Set, padded with 4 zero octets: the padding is not a record. Withdrawals of template 999 and options template 998, which were never sent. Then, in one Template Set, an All Templates Withdrawal, a withdrawal of template 256 and a new definition of it, and in one Options Template Set a withdrawal of 258, an All Options Templates Withdrawal and a new options template 259. Data after each is read by the templates sent before, and by the new ones.",
+  "datagrams": 6,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 78,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              },
+              {
+                "template_id": 257,
+                "fields": [
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 258,
+                "scope_fields": [
+                  { "information_element_id": 141, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 41, "field_length": 4 }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 32,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": []
+              },
+              {
+                "template_id": 257,
+                "fields": []
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 56,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.1",
+                "destinationIPv4Address": "198.51.100.1",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 100
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "destinationIPv4Address": "198.51.100.3",
+                "sourceIPv4Address": "192.0.2.3",
+                "octetDeltaCount": 300,
+                "packetDeltaCount": 3
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 32,
+        "export_time": 1700000000,
+        "sequence_number": 2,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 999,
+                "fields": []
+              }
+            ]
+          },
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 998,
+                "scope_fields": [],
+                "option_fields": []
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 74,
+        "export_time": 1700000000,
+        "sequence_number": 2,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 2,
+                "fields": []
+              },
+              {
+                "template_id": 256,
+                "fields": []
+              },
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 8 },
+                  { "information_element_id": 1, "field_length": 8 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 258,
+                "scope_fields": [],
+                "option_fields": []
+              },
+              {
+                "template_id": 3,
+                "scope_fields": [],
+                "option_fields": []
+              },
+              {
+                "template_id": 259,
+                "scope_fields": [
+                  { "information_element_id": 141, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 41, "field_length": 4 }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 88,
+        "export_time": 1700000000,
+        "sequence_number": 2,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.2",
+                "destinationIPv4Address": "198.51.100.2",
+                "packetDeltaCount": 4294967298,
+                "octetDeltaCount": 1099511627976
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "destinationIPv4Address": "198.51.100.3",
+                "sourceIPv4Address": "192.0.2.3",
+                "octetDeltaCount": 300,
+                "packetDeltaCount": 3
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 258,
+            "records": [{ "lineCardId": 1, "exportedMessageTotalCount": 10 }]
+          },
+          {
+            "type": "options_data",
+            "template_id": 259,
+            "records": [{ "lineCardId": 2, "exportedMessageTotalCount": 20 }]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000002000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.1",
+      "dst_addr": "198.51.100.1",
+      "packets": 1,
+      "bytes": 100,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000002000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "dst_addr": "198.51.100.3",
+      "src_addr": "192.0.2.3",
+      "bytes": 300,
+      "packets": 3,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000005000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 2,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.2",
+      "dst_addr": "198.51.100.2",
+      "packets": 4294967298,
+      "bytes": 1099511627976,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000005000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 2,
+      "observation_domain_id": 0,
+      "dst_addr": "198.51.100.3",
+      "src_addr": "192.0.2.3",
+      "bytes": 300,
+      "packets": 3,
+      "etype": 2048
+    }
+  ],
+  "clean": false
+}

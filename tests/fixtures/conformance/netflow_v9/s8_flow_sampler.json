@@ -1,0 +1,235 @@
+{
+  "reference": "RFC 3954 sections 6.1 and 8",
+  "description": "FLOW_SAMPLER_ID, FLOW_SAMPLER_MODE (2, random) and FLOW_SAMPLER_RANDOM_INTERVAL in options records scoped to the System: source ID 1 announces sampler 1 at 1 in 100 and sampler 2 at 1 in 1000, source ID 2 its own sampler 1 at 1 in 500. A flow record names its sampler by FLOW_SAMPLER_ID and takes that sampler's rate, of its own source ID.",
+  "datagrams": 6,
+  "expected": [
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 2,
+        "sys_uptime": 3600000,
+        "unix_secs": 1700000000,
+        "sequence_number": 0,
+        "source_id": 1,
+        "flow_sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 48, "field_length": 1 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 300,
+                "scope_fields": [{ "field_type": "system", "length": 4 }],
+                "option_fields": [
+                  { "information_element_id": 48, "field_length": 1 },
+                  { "information_element_id": 49, "field_length": 1 },
+                  { "information_element_id": 50, "field_length": 4 }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 2,
+        "sys_uptime": 3600000,
+        "unix_secs": 1700000000,
+        "sequence_number": 1,
+        "source_id": 1,
+        "flow_sets": [
+          {
+            "type": "options_data",
+            "template_id": 300,
+            "records": [
+              {
+                "system": 0,
+                "samplerId": 1,
+                "samplerMode": 2,
+                "samplerRandomInterval": 100
+              },
+              {
+                "system": 0,
+                "samplerId": 2,
+                "samplerMode": 2,
+                "samplerRandomInterval": 1000
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 2,
+        "sys_uptime": 3600000,
+        "unix_secs": 1700000000,
+        "sequence_number": 0,
+        "source_id": 2,
+        "flow_sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 48, "field_length": 1 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 300,
+                "scope_fields": [{ "field_type": "system", "length": 4 }],
+                "option_fields": [
+                  { "information_element_id": 48, "field_length": 1 },
+                  { "information_element_id": 49, "field_length": 1 },
+                  { "information_element_id": 50, "field_length": 4 }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 1,
+        "sys_uptime": 3600000,
+        "unix_secs": 1700000000,
+        "sequence_number": 1,
+        "source_id": 2,
+        "flow_sets": [
+          {
+            "type": "options_data",
+            "template_id": 300,
+            "records": [
+              {
+                "system": 0,
+                "samplerId": 1,
+                "samplerMode": 2,
+                "samplerRandomInterval": 500
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 2,
+        "sys_uptime": 3600000,
+        "unix_secs": 1700000000,
+        "sequence_number": 2,
+        "source_id": 1,
+        "flow_sets": [
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.1",
+                "samplerId": 1,
+                "octetDeltaCount": 10
+              },
+              {
+                "sourceIPv4Address": "192.0.2.2",
+                "samplerId": 2,
+                "octetDeltaCount": 20
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 1,
+        "sys_uptime": 3600000,
+        "unix_secs": 1700000000,
+        "sequence_number": 2,
+        "source_id": 2,
+        "flow_sets": [
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.3",
+                "samplerId": 1,
+                "octetDeltaCount": 30
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "NETFLOW_V9",
+      "time_received_ns": 1700000004000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 2,
+      "observation_domain_id": 1,
+      "src_addr": "192.0.2.1",
+      "bytes": 10,
+      "sampling_rate": 100,
+      "etype": 2048
+    },
+    {
+      "flow_type": "NETFLOW_V9",
+      "time_received_ns": 1700000004000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 2,
+      "observation_domain_id": 1,
+      "src_addr": "192.0.2.2",
+      "bytes": 20,
+      "sampling_rate": 1000,
+      "etype": 2048
+    },
+    {
+      "flow_type": "NETFLOW_V9",
+      "time_received_ns": 1700000005000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 2,
+      "observation_domain_id": 2,
+      "src_addr": "192.0.2.3",
+      "bytes": 30,
+      "sampling_rate": 500,
+      "etype": 2048
+    }
+  ],
+  "tshark": {
+    "cflow.sampler_id": ["1", "2", "1", "1", "2", "1"],
+    "cflow.sampler_random_interval": ["100", "1000", "500"]
+  }
+}

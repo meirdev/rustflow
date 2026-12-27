@@ -1,7 +1,9 @@
 """NetFlow v9 cases, by section of RFC 3954."""
 
+import dataclasses
+
 from values import HEX, IP, MAC, STR, U, record
-from wire import Case, Datagram, Pair, case, u16, u32
+from wire import Case, Datagram, Pair, case, u16, u32, uint
 
 SYSTEM, INTERFACE, LINE_CARD, CACHE, TEMPLATE = 1, 2, 3, 4, 5
 # Scope field types (section 6.1) by the name they print as, in a template
@@ -34,29 +36,54 @@ NAMES = {
     16: "bgpSourceAsNumber",
     17: "bgpDestinationAsNumber",
     18: "bgpNextHopIPv4Address",
+    19: "postMCastPacketDeltaCount",
+    20: "postMCastOctetDeltaCount",
     21: "flowEndSysUpTime",
     22: "flowStartSysUpTime",
     23: "postOctetDeltaCount",
     24: "postPacketDeltaCount",
+    25: "minimumIpTotalLength",
+    26: "maximumIpTotalLength",
     27: "sourceIPv6Address",
     28: "destinationIPv6Address",
     29: "sourceIPv6PrefixLength",
     30: "destinationIPv6PrefixLength",
     31: "flowLabelIPv6",
     32: "icmpTypeCodeIPv4",
+    33: "igmpType",
     34: "samplingInterval",
     35: "samplingAlgorithm",
     36: "flowActiveTimeout",
     37: "flowIdleTimeout",
+    38: "engineType",
+    39: "engineId",
+    40: "exportedOctetTotalCount",
     41: "exportedMessageTotalCount",
     42: "exportedFlowRecordTotalCount",
+    43: "ipv4RouterSc",
+    44: "sourceIPv4Prefix",
+    45: "destinationIPv4Prefix",
+    46: "mplsTopLabelType",
+    47: "mplsTopLabelIPv4Address",
+    48: "samplerId",
+    49: "samplerMode",
+    50: "samplerRandomInterval",
+    51: "classId",
+    52: "minimumTTL",
+    53: "maximumTTL",
+    54: "fragmentIdentification",
+    55: "postIpClassOfService",
     56: "sourceMacAddress",
     57: "postDestinationMacAddress",
     58: "vlanId",
+    59: "postVlanId",
     60: "ipVersion",
     61: "flowDirection",
     62: "ipNextHopIPv6Address",
+    63: "bgpNextHopIPv6Address",
+    64: "ipv6ExtensionHeaders",
     70: "mplsTopLabelStackSection",
+    **{70 + i: f"mplsLabelStackSection{i + 1}" for i in range(1, 10)},
     80: "destinationMacAddress",
     81: "postSourceMacAddress",
     82: "interfaceName",
@@ -190,6 +217,17 @@ def packet(
         },
     }
     return Datagram(wire, src=src), text
+
+
+def after(seconds: int, packet: tuple[Datagram, dict]) -> tuple[Datagram, dict]:
+    """The packet, received `seconds` after the one before it."""
+    datagram, text = packet
+    return dataclasses.replace(datagram, after=seconds), text
+
+
+def discarded(packet: tuple[Datagram, dict]) -> tuple[Datagram, None]:
+    """A packet the collector must discard."""
+    return packet[0], None
 
 
 V4 = [(8, 4), (12, 4), (2, 4), (1, 4)]
@@ -391,6 +429,590 @@ def more_cases() -> list[Case]:
                     ],
                     sequence_number=1,
                 ),
+            ],
+            clean=False,
+        )
+    )
+
+    return out
+
+
+def more_field_types() -> list[Case]:
+    out = []
+
+    rest = [
+        (19, 4),
+        (20, 4),
+        (33, 1),
+        (38, 1),
+        (39, 1),
+        (40, 4),
+        (46, 1),
+        (47, 4),
+        (48, 1),
+        (49, 1),
+        (50, 4),
+        (55, 1),
+        (59, 2),
+        (63, 16),
+        (64, 4),
+        *[(t, 3) for t in range(71, 80)],
+    ]
+    # Labels 101 to 109, the last with the bottom-of-stack bit.
+    labels = [HEX(uint(label << 4 | (label == 109), 3)) for label in range(101, 110)]
+    rest_row = [
+        U(7, 4),
+        U(700, 4),
+        U(0x11, 1),
+        U(1, 1),
+        U(2, 1),
+        U(123456, 4),
+        U(5, 1),
+        IP("192.0.2.77"),
+        U(3, 1),
+        U(2, 1),
+        U(512, 4),
+        U(0x28, 1),
+        U(200, 2),
+        IP("2001:db8::99"),
+        U(0x140, 4),
+        *labels,
+    ]
+    out.append(
+        case(
+            "s8_rest_of_the_field_types",
+            "RFC 3954 section 8",
+            "The field types of section 8 that no other case sends, each at "
+            "the length the RFC gives it (4 where the length is N): "
+            "MUL_DST_PKTS and MUL_DST_BYTES, MUL_IGMP_TYPE, ENGINE_TYPE and "
+            "ENGINE_ID, TOTAL_BYTES_EXP, MPLS_TOP_LABEL_TYPE and "
+            "MPLS_TOP_LABEL_IP_ADDR, FLOW_SAMPLER_ID, FLOW_SAMPLER_MODE and "
+            "FLOW_SAMPLER_RANDOM_INTERVAL in a data record (the interval is "
+            "the record's own sampling rate), DST_TOS, DST_VLAN, "
+            "BGP_IPV6_NEXT_HOP, IPV6_OPTION_HEADERS and MPLS_LABEL_2 to "
+            "MPLS_LABEL_10, which keep their three octets.",
+            [
+                packet(1, [templates(template(256, rest))]),
+                packet(
+                    1,
+                    [data(256, [name(t) for t, _ in rest], [rest_row])],
+                    sequence_number=1,
+                ),
+            ],
+            tshark={
+                "cflow.mulpackets": ["7"],
+                "cflow.muloctets": ["700"],
+                "cflow.igmp_type": ["17"],
+                "cflow.engine_type": ["1"],
+                "cflow.engine_id": ["2"],
+                "cflow.octetsexp": ["123456"],
+                "cflow.toplabeltype": ["5"],
+                "cflow.toplabeladdr": ["192.0.2.77"],
+                "cflow.sampler_id": ["3"],
+                "cflow.sampler_mode": ["2"],
+                "cflow.sampler_random_interval": ["512"],
+                "cflow.post_tos": ["0x28"],
+                "cflow.post_vlanid": ["200"],
+                "cflow.bgpnexthopv6": ["2001:db8::99"],
+            },
+        )
+    )
+
+    # A one-octet pair is sent twice: two octets of padding after one
+    # would be a record themselves.
+    counters = {256 + i: n for i, n in enumerate((1, 3, 5, 6, 7))}
+    out.append(
+        case(
+            "s8_counter_widths",
+            "RFC 3954 section 8",
+            '"All counters and counter-like objects are unsigned integers '
+            'of size N * 8 bits": IN_BYTES and IN_PKTS of 1, 3, 5, 6 and 7 '
+            "octets, the widths no other case sends. IN_BYTES is two less "
+            "than the width holds and IN_PKTS has its top bit set, so "
+            "neither may be read as signed or cut short.",
+            [
+                packet(
+                    5,
+                    [
+                        templates(
+                            *(
+                                template(t, [(1, n), (2, n)])
+                                for t, n in counters.items()
+                            )
+                        )
+                    ],
+                ),
+                packet(
+                    6,
+                    [
+                        data(
+                            t,
+                            [name(1), name(2)],
+                            [[U(2 ** (8 * n) - 2, n), U(2 ** (8 * n - 1) + 1, n)]]
+                            * (2 if n == 1 else 1),
+                            padding=b"\0" * (-2 * n % 4 if n > 1 else 0),
+                        )
+                        for t, n in counters.items()
+                    ],
+                    sequence_number=1,
+                ),
+            ],
+        )
+    )
+
+    sampled = [(8, 4), (48, 1), (1, 4)]
+    sampled_names = [name(t) for t, _ in sampled]
+    sampler = [
+        templates(template(256, sampled)),
+        options_templates(
+            options_template(300, [(SYSTEM, 4)], [(48, 1), (49, 1), (50, 4)]),
+            padding=b"\0\0",
+        ),
+    ]
+    sampler_names = [scope_name(SYSTEM), name(48), name(49), name(50)]
+    out.append(
+        case(
+            "s8_flow_sampler",
+            "RFC 3954 sections 6.1 and 8",
+            "FLOW_SAMPLER_ID, FLOW_SAMPLER_MODE (2, random) and "
+            "FLOW_SAMPLER_RANDOM_INTERVAL in options records scoped to the "
+            "System: source ID 1 announces sampler 1 at 1 in 100 and "
+            "sampler 2 at 1 in 1000, source ID 2 its own sampler 1 at 1 in "
+            "500. A flow record names its sampler by FLOW_SAMPLER_ID and "
+            "takes that sampler's rate, of its own source ID.",
+            [
+                packet(2, sampler, source_id=1),
+                packet(
+                    2,
+                    [
+                        options_data(
+                            300,
+                            sampler_names,
+                            [
+                                [U(0, 4), U(1, 1), U(2, 1), U(100, 4)],
+                                [U(0, 4), U(2, 1), U(2, 1), U(1000, 4)],
+                            ],
+                        )
+                    ],
+                    sequence_number=1,
+                    source_id=1,
+                ),
+                packet(2, sampler, source_id=2),
+                packet(
+                    1,
+                    [
+                        options_data(
+                            300,
+                            sampler_names,
+                            [[U(0, 4), U(1, 1), U(2, 1), U(500, 4)]],
+                            padding=b"\0\0",
+                        )
+                    ],
+                    sequence_number=1,
+                    source_id=2,
+                ),
+                packet(
+                    2,
+                    [
+                        data(
+                            256,
+                            sampled_names,
+                            [
+                                [IP("192.0.2.1"), U(1, 1), U(10, 4)],
+                                [IP("192.0.2.2"), U(2, 1), U(20, 4)],
+                            ],
+                            padding=b"\0\0",
+                        )
+                    ],
+                    sequence_number=2,
+                    source_id=1,
+                ),
+                packet(
+                    1,
+                    [
+                        data(
+                            256,
+                            sampled_names,
+                            [[IP("192.0.2.3"), U(1, 1), U(30, 4)]],
+                            padding=b"\0\0\0",
+                        )
+                    ],
+                    sequence_number=2,
+                    source_id=2,
+                ),
+            ],
+            tshark={
+                "cflow.sampler_id": ["1", "2", "1", "1", "2", "1"],
+                "cflow.sampler_random_interval": ["100", "1000", "500"],
+            },
+        )
+    )
+
+    reserved = [
+        (8, 4),
+        (25, 2),
+        (26, 2),
+        (43, 4),
+        (44, 4),
+        (45, 4),
+        (51, 1),
+        (52, 1),
+        (53, 1),
+        (54, 4),
+        (65, 4),
+        (69, 2),
+        (1, 4),
+    ]
+    out.append(
+        case(
+            "s8_reserved_field_types",
+            "RFC 3954 section 8 (robustness)",
+            'Section 8 reserves 25, 26, 43 to 45, 51 to 54 and 65 to 69 "for '
+            'proprietary field types" and gives them no meaning. IANA has '
+            "since registered Cisco's use of all but 65 to 69, and rustflow "
+            "reads them as those elements: the lowest TTL (52) and the "
+            "fragment ID (54) reach the flow. 65 and 69 keep their octets "
+            "under their number.",
+            [
+                packet(1, [templates(template(256, reserved))]),
+                packet(
+                    1,
+                    [
+                        data(
+                            256,
+                            [name(t) for t, _ in reserved],
+                            [
+                                [
+                                    IP("192.0.2.1"),
+                                    U(40, 2),
+                                    U(1500, 2),
+                                    IP("203.0.113.1"),
+                                    IP("192.0.2.0"),
+                                    IP("198.51.100.0"),
+                                    U(3, 1),
+                                    U(57, 1),
+                                    U(64, 1),
+                                    U(0xBEEF, 4),
+                                    HEX("01020304"),
+                                    HEX("0506"),
+                                    U(100, 4),
+                                ]
+                            ],
+                            padding=b"\0",
+                        )
+                    ],
+                    sequence_number=1,
+                ),
+            ],
+            tshark={
+                "cflow.length_min": ["40"],
+                "cflow.length_max": ["1500"],
+                "cflow.ttl_min": ["57"],
+                "cflow.ttl_max": ["64"],
+            },
+        )
+    )
+
+    return out
+
+
+def collector_side() -> list[Case]:
+    out = []
+
+    # Section 9: the life of a template.
+    row = v4_row("192.0.2.1", "198.51.100.1", 1, 100)
+    row_wire = record(V4_NAMES, row).wire
+    flows = data(256, V4_NAMES, [row])
+    sampled = options_template(257, [(SYSTEM, 4)], [(34, 4)])
+    both = [templates(template(256, V4)), options_templates(sampled, padding=b"\0\0")]
+    rate = options_data(257, [scope_name(SYSTEM), name(34)], [[U(1, 4), U(100, 4)]])
+    out.append(
+        case(
+            "s9_template_lifetime",
+            "RFC 3954 section 9",
+            '"Templates not refreshed from the Exporter within the timeout '
+            "are expired at the Collector. The Collector MUST NOT attempt "
+            "to decode the Flow or Options Data Records with an expired "
+            "Template.\" The timeout is the collector's, and rustflow's is "
+            "600 seconds by default (`--template-timeout`). Data and "
+            "options data 599 seconds after their templates are decoded; a "
+            "minute later both are left undecoded; the templates sent again "
+            "and the data after them are read.",
+            [
+                packet(2, both),
+                after(599, packet(2, [flows, rate], sequence_number=1)),
+                after(
+                    61,
+                    packet(
+                        2,
+                        [
+                            undecoded(256, row_wire),
+                            undecoded(257, U(1, 4).wire + U(100, 4).wire),
+                        ],
+                        sequence_number=2,
+                    ),
+                ),
+                packet(2, both, sequence_number=3),
+                packet(2, [flows, rate], sequence_number=4),
+            ],
+        )
+    )
+
+    out.append(
+        case(
+            "s9_template_refresh_restarts_lifetime",
+            "RFC 3954 sections 7 and 9",
+            "A template lives for the timeout after it was last received "
+            "(600 seconds in rustflow by default), and only the template "
+            "itself refreshes it. Templates 256 and 257 are sent together "
+            "and 256 again 400 seconds later. Both decode data at 599 "
+            "seconds. At 601 seconds 256 still does, and 257 does not, "
+            "although data of it arrived two seconds before. 256 decodes "
+            "data 599 seconds after its refresh and not 601 seconds after "
+            "it.",
+            [
+                packet(2, [templates(template(256, V4), template(257, V4))]),
+                after(
+                    400, packet(1, [templates(template(256, V4))], sequence_number=1)
+                ),
+                after(
+                    199,
+                    packet(2, [flows, data(257, V4_NAMES, [row])], sequence_number=2),
+                ),
+                after(
+                    2, packet(2, [flows, undecoded(257, row_wire)], sequence_number=3)
+                ),
+                after(398, packet(1, [flows], sequence_number=4)),
+                after(2, packet(1, [undecoded(256, row_wire)], sequence_number=5)),
+            ],
+        )
+    )
+
+    # Section 6.1: scopes.
+    both_scopes = options_template(257, [(SYSTEM, 4), (INTERFACE, 4)], [(34, 4)])
+    out.append(
+        case(
+            "s6_1_scopes_that_must_all_match",
+            "RFC 3954 section 6.1",
+            '"The Scope can be limited further by listing multiple scopes '
+            'that all must match at the same time." A sampling rate scoped '
+            "to the System and an Interface is that interface's, not the "
+            "source ID's: the flow after it, which names no interface, has "
+            "no sampling rate.",
+            [
+                packet(
+                    2,
+                    [
+                        templates(template(256, V4)),
+                        options_templates(both_scopes, padding=b"\0\0"),
+                    ],
+                ),
+                packet(
+                    2,
+                    [
+                        options_data(
+                            257,
+                            [scope_name(SYSTEM), scope_name(INTERFACE), name(34)],
+                            [[U(1, 4), U(7, 4), U(100, 4)]],
+                        ),
+                        flows,
+                    ],
+                    sequence_number=1,
+                ),
+            ],
+        )
+    )
+
+    out.append(
+        case(
+            "s6_1_options_template_without_scope",
+            "RFC 3954 section 6.1 (robustness)",
+            "The format of section 6.1 gives every options template at "
+            "least one scope field. One with an Option Scope Length of 0 is "
+            "read as it stands: its records have no scope, so what they "
+            "state is about the whole source ID, and the flow after the "
+            "record takes its sampling rate.",
+            [
+                packet(
+                    2,
+                    [
+                        templates(template(256, V4)),
+                        options_templates(
+                            options_template(257, [], [(34, 4)]), padding=b"\0\0"
+                        ),
+                    ],
+                ),
+                packet(
+                    2,
+                    [options_data(257, [name(34)], [[U(250, 4)]]), flows],
+                    sequence_number=1,
+                ),
+            ],
+            clean=False,
+        )
+    )
+
+    # Robustness: RFC 3954 does not say what to do with these.
+    second = v4_row("192.0.2.2", "198.51.100.2", 2, 200)
+    out.append(
+        case(
+            "s5_2_reserved_template_ids",
+            "RFC 3954 sections 5.2 and 6.1 (robustness)",
+            '"Template IDs 0-255 are reserved", and the ID of an options '
+            'template "is greater than 255". RFC 3954 does not say what a '
+            "collector does with a record that has such an ID; rustflow "
+            "discards the whole packet: one holding template 255 between a "
+            "good Template FlowSet and data, and one holding options "
+            "template 100 before data. The packet after them is read.",
+            [
+                packet(1, [templates(template(256, V4))]),
+                discarded(
+                    packet(
+                        3,
+                        [
+                            templates(template(256, V4)),
+                            templates(template(255, [(4, 1)])),
+                            flows,
+                        ],
+                        sequence_number=1,
+                    )
+                ),
+                discarded(
+                    packet(
+                        2,
+                        [
+                            options_templates(
+                                options_template(100, [(SYSTEM, 4)], [(34, 4)]),
+                                padding=b"\0\0",
+                            ),
+                            flows,
+                        ],
+                        sequence_number=2,
+                    )
+                ),
+                packet(1, [data(256, V4_NAMES, [second])], sequence_number=3),
+            ],
+            clean=False,
+        )
+    )
+
+    ports = [(4, 1), (7, 2), (5, 1)]
+    new, _ = packet(2, [templates(template(300, ports))])
+    overrun = u16(256) + u16(4 + 64) + bytes(16)
+    out.append(
+        case(
+            "templates_before_a_broken_flowset",
+            "RFC 3954 sections 5.2 and 5.3 (robustness)",
+            "A packet whose second FlowSet runs past the end of the "
+            "datagram is discarded and not printed (`truncated_flowset`). "
+            "RFC 3954 has no rule that the templates read before the broken "
+            "FlowSet go with it, as RFC 7011 section 9.1 has, and rustflow "
+            "keeps them: template 300, first sent in the broken packet, "
+            "decodes the data of the next one.",
+            [
+                (Datagram(new.payload + overrun), None),
+                packet(
+                    1,
+                    [
+                        data(
+                            300,
+                            [name(t) for t, _ in ports],
+                            [[U(6, 1), U(443, 2), U(0, 1)]],
+                        )
+                    ],
+                    sequence_number=1,
+                ),
+            ],
+            clean=False,
+        )
+    )
+
+    five = [(8, 4), (4, 1)]
+    out.append(
+        case(
+            "s5_3_padding_that_is_not_zero",
+            "RFC 3954 sections 5.3 and 6.1 (robustness)",
+            '"Padding SHOULD be using zeros." A collector has no use for '
+            "the padding octets, so an Options Template FlowSet padded with "
+            "`01 02` and a Data FlowSet padded with `aa bb cc` are read as "
+            "if the padding were zeros.",
+            [
+                packet(
+                    2,
+                    [
+                        templates(template(256, five)),
+                        options_templates(sampled, padding=b"\x01\x02"),
+                    ],
+                ),
+                packet(
+                    2,
+                    [
+                        rate,
+                        data(
+                            256,
+                            [name(t) for t, _ in five],
+                            [[IP("192.0.2.1"), U(6, 1)]],
+                            padding=b"\xaa\xbb\xcc",
+                        ),
+                    ],
+                    sequence_number=1,
+                ),
+            ],
+        )
+    )
+
+    out.append(
+        case(
+            "s4_packets_without_records",
+            "RFC 3954 sections 4 and 5.1 (robustness)",
+            'An Export Packet is a header "followed by one or more '
+            'FlowSets", each of one or more records. RFC 3954 does not say '
+            "what a collector does with less: a packet of the header alone "
+            "is a packet without FlowSets, and a Template FlowSet and an "
+            "Options Template FlowSet of Length 4 hold no template. The "
+            "packet after them is read.",
+            [
+                packet(0, []),
+                packet(0, [templates()], sequence_number=1),
+                packet(0, [options_templates()], sequence_number=2),
+                packet(2, [templates(template(256, V4)), flows], sequence_number=3),
+            ],
+            clean=False,
+        )
+    )
+
+    good, good_text = packet(2, [templates(template(256, V4)), flows])
+    out.append(
+        case(
+            "s5_1_other_versions",
+            "RFC 3954 section 5.1 (robustness)",
+            '"The value of this field is 9 for the current version." The '
+            "same packet with a Version of 8, and with the 9 in the wrong "
+            "octet (0x0900), is not NetFlow version 9, nor a version "
+            "rustflow reads: both are discarded, and the packet after them "
+            "is read.",
+            [
+                (Datagram(u16(8) + good.payload[2:]), None),
+                (Datagram(u16(0x0900) + good.payload[2:]), None),
+                (good, good_text),
+            ],
+            clean=False,
+        )
+    )
+
+    out.append(
+        case(
+            "s7_data_before_its_template_in_one_packet",
+            "RFC 3954 section 7 (robustness)",
+            'Section 7 lets an exporter send a template "in the same '
+            'Export Packet" as the data it describes, and does not say '
+            "that it must come first. rustflow reads a packet in order, so "
+            "a Data FlowSet placed before the Template FlowSet of its "
+            "template is left undecoded; the data of the next packet is "
+            "decoded.",
+            [
+                packet(2, [undecoded(256, row_wire), templates(template(256, V4))]),
+                packet(1, [data(256, V4_NAMES, [second])], sequence_number=1),
             ],
             clean=False,
         )
@@ -1100,12 +1722,14 @@ def cases() -> list[Case]:
     out.append(
         case(
             "s9_data_before_template",
-            "RFC 3954 section 9",
+            "RFC 3954 section 9 (robustness)",
             "Data and options data arrive before their templates, which the "
             "collector must not assume to be in the same packet. A packet is "
             "printed as it was read, so the first two keep their FlowSets "
             "undecoded, as sent; once the templates arrive, data of the same "
-            "templates is decoded.",
+            "templates is decoded. Section 9 has a collector that can store "
+            "the early records and decode them later (SHOULD); rustflow does "
+            "not store them, and their flows are not written.",
             [
                 packet(1, [undecoded(256, row)]),
                 packet(1, [undecoded(257, options_row)], sequence_number=1),
@@ -1332,4 +1956,4 @@ def cases() -> list[Case]:
         )
     )
 
-    return out + more_cases()
+    return out + more_cases() + more_field_types() + collector_side()

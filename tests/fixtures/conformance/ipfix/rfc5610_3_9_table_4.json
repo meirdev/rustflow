@@ -1,0 +1,158 @@
+{
+  "reference": "RFC 5610 sections 3.2 to 3.7, 3.9 and 4",
+  "description": "A type options template with every element of table 4: data type, semantics, units, the range and its end, name and description. Its records are printed with all of them, and the data type is what counts: element 31 is an unsigned32 count of packets from 0 to 1000. So are element 32, whose name holds a null character, which must not be and leaves the rest of the record as it is, and element 33, whose name is 300 octets long. A second template has the data type and nothing else, which is allowed: element 34 is read by it too.",
+  "datagrams": 2,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 557,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "scope_fields": [
+                  { "information_element_id": 303, "field_length": 2 },
+                  { "information_element_id": 346, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 339, "field_length": 1 },
+                  { "information_element_id": 344, "field_length": 1 },
+                  { "information_element_id": 345, "field_length": 2 },
+                  { "information_element_id": 342, "field_length": 8 },
+                  { "information_element_id": 343, "field_length": 8 },
+                  { "information_element_id": 341, "field_length": 65535 },
+                  { "information_element_id": 340, "field_length": 65535 }
+                ]
+              },
+              {
+                "template_id": 258,
+                "scope_fields": [
+                  { "information_element_id": 303, "field_length": 2 },
+                  { "information_element_id": 346, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 339, "field_length": 1 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 256,
+            "records": [
+              {
+                "informationElementId": 31,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 3,
+                "informationElementSemantics": 1,
+                "informationElementUnits": 3,
+                "informationElementRangeBegin": 0,
+                "informationElementRangeEnd": 1000,
+                "informationElementName": "examplePackets",
+                "informationElementDescription": "A count of packets."
+              },
+              {
+                "informationElementId": 32,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 3,
+                "informationElementSemantics": 1,
+                "informationElementUnits": 3,
+                "informationElementRangeBegin": 0,
+                "informationElementRangeEnd": 1000,
+                "informationElementName": "ab\u0000cd",
+                "informationElementDescription": "A count of packets."
+              },
+              {
+                "informationElementId": 33,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 3,
+                "informationElementSemantics": 1,
+                "informationElementUnits": 3,
+                "informationElementRangeBegin": 0,
+                "informationElementRangeEnd": 1000,
+                "informationElementName": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+                "informationElementDescription": "A count of packets."
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 258,
+            "records": [
+              {
+                "informationElementId": 34,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 3
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 76,
+        "export_time": 1700000000,
+        "sequence_number": 4,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 257,
+                "fields": [
+                  {
+                    "information_element_id": 31,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 32,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 33,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 34,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              { "32473/31": 7, "32473/32": 8, "32473/33": 9, "32473/34": 10 }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 4,
+      "observation_domain_id": 0
+    }
+  ]
+}

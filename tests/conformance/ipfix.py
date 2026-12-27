@@ -54,7 +54,9 @@ NAMES = {
     85: "octetTotalCount",
     86: "packetTotalCount",
     90: "mplsVpnRouteDistinguisher",
+    95: "applicationId",
     130: "exporterIPv4Address",
+    131: "exporterIPv6Address",
     137: "commonPropertiesId",
     139: "icmpTypeCodeIPv6",
     141: "lineCardId",
@@ -88,18 +90,29 @@ NAMES = {
     291: "basicList",
     292: "subTemplateList",
     293: "subTemplateMultiList",
+    301: "selectionSequenceId",
+    302: "selectorId",
     303: "informationElementId",
+    304: "selectorAlgorithm",
     305: "samplingPacketInterval",
     306: "samplingPacketSpace",
     311: "samplingProbability",
     322: "observationTimeSeconds",
     323: "observationTimeMilliseconds",
+    324: "observationTimeMicroseconds",
     326: "digestHashValue",
     339: "informationElementDataType",
+    340: "informationElementDescription",
     341: "informationElementName",
+    342: "informationElementRangeBegin",
+    343: "informationElementRangeEnd",
     344: "informationElementSemantics",
+    345: "informationElementUnits",
     346: "privateEnterpriseNumber",
     434: "mibObjectValueInteger",
+    443: "mibObjectValueTable",
+    483: "bgpCommunity",
+    484: "bgpSourceCommunityList",
 }
 
 # A field specifier is (element ID, length) or, for an enterprise-specific
@@ -910,6 +923,146 @@ def section_3() -> list[Case]:
         )
     )
 
+    flow = templates(template(256, V4))
+
+    def a_row(i: int) -> list[Pair]:
+        return v4_row(f"192.0.2.{i}", f"198.51.100.{i}", i, i * 100)
+
+    def a_flow(i: int) -> Pair:
+        return data(256, names(V4), [a_row(i)])
+
+    first, first_text = message([flow, a_flow(1)])
+    second, second_text = message([a_flow(2)], sequence_number=1)
+    third, _ = message([a_flow(3)], sequence_number=2)
+    out.append(
+        case(
+            "s3_1_octets_after_the_message",
+            "RFC 7011 section 3.1 (robustness)",
+            "Length is the length of the message, and the RFC does not say "
+            "what a UDP datagram may hold after it. The message is read by "
+            "its Length and the rest of the datagram is left alone: four "
+            "octets that are no message, and in the second datagram a "
+            "whole second message, whose record is not read.",
+            [
+                (
+                    dataclasses.replace(
+                        first, payload=first.payload + bytes.fromhex("deadbeef")
+                    ),
+                    first_text,
+                ),
+                (
+                    dataclasses.replace(second, payload=second.payload + third.payload),
+                    second_text,
+                ),
+            ],
+            tshark={"cflow.len": ["60", "36"]},
+        )
+    )
+
+    enterprise_0 = [(8, 4, 0), (12, 4)]
+    out.append(
+        case(
+            "s3_2_enterprise_number_0",
+            "RFC 7011 section 3.2 (robustness)",
+            "The enterprise bit with Enterprise Number 0, a number IANA "
+            "reserves and the RFC does not exclude. The bit says the "
+            "element is enterprise-specific, so element 8 of enterprise 0 "
+            "is not IANA's sourceIPv4Address: its value keeps its octets, "
+            "and the field after it is read at the right offset.",
+            [
+                message(
+                    [
+                        templates(template(256, enterprise_0)),
+                        data(
+                            256,
+                            names(enterprise_0),
+                            [[HEX("c000020a"), IP("192.0.2.20")]],
+                        ),
+                    ]
+                )
+            ],
+        )
+    )
+
+    no_octets = [(10, 4), (82, 0), (14, 4)]
+    out.append(
+        case(
+            "s3_2_field_length_zero",
+            "RFC 7011 sections 3.2 and 6.2",
+            "A string may be sent in any length, and a Field Length of 0 "
+            "is one: interfaceName takes no octets of the record and is "
+            "the empty string, and the field after it starts where the "
+            "field before it ends.",
+            [
+                message(
+                    [
+                        templates(template(256, no_octets)),
+                        data(
+                            256,
+                            names(no_octets),
+                            [
+                                [U(1, 4), STR(""), U(2, 4)],
+                                [U(3, 4), STR(""), U(4, 4)],
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={"cflow.inputint": ["1", "3"], "cflow.outputint": ["2", "4"]},
+        )
+    )
+
+    out.append(
+        case(
+            "s3_3_empty_template_sets",
+            "RFC 7011 sections 2 and 3.3 (robustness)",
+            "A Template Set and an Options Template Set are one or more "
+            "records, and the RFC does not say what one of Length 4, with "
+            "no record, is. It defines nothing and loses nothing: each is "
+            "reported with no template, and the Sets after them are read.",
+            [message([templates(), options_templates(), flow, a_flow(1)])],
+            tshark={"cflow.srcaddr": ["192.0.2.1"]},
+        )
+    )
+
+    reserved_ids = [
+        templates(template(255, V4)),
+        templates(template(1, V4)),
+        templates(template(2, V4)),
+        templates(template(3, [])),
+        options_templates(options_template(255, [(149, 4)], [(34, 4)])),
+        options_templates(options_withdrawal(2)),
+    ]
+    out.append(
+        case(
+            "s3_4_1_reserved_template_ids",
+            "RFC 7011 sections 3.3.2 and 3.4.1 (robustness)",
+            "Template IDs 0 to 255 are reserved for Set IDs, and the RFC "
+            "does not say what a collector does with a template record "
+            "that has one. Such a record cannot be told from a mistake in "
+            "the lengths before it, so its message is discarded whole: "
+            "one with Template ID 255, 1 or 2 and fields, one with the "
+            "Options Template Set's withdrawal ID 3 in a Template Set, an "
+            "options template record with ID 255, and the Template Set's "
+            "withdrawal ID 2 in an Options Template Set. Each message also "
+            "holds template 256 and a record of it; neither is kept, so "
+            "the Data Set of the next message has no template. A message "
+            "with template 256 alone is then read.",
+            [
+                *[
+                    (message([flow, bad, a_flow(1)], sequence_number=i)[0], None)
+                    for i, bad in enumerate(reserved_ids)
+                ],
+                message(
+                    [undecoded(256, b"".join(value.wire for value in a_row(2)))],
+                    sequence_number=6,
+                ),
+                message([flow, a_flow(3)], sequence_number=7),
+            ],
+            clean=False,
+        )
+    )
+
     return out
 
 
@@ -925,6 +1078,7 @@ def section_4_and_5() -> list[Case]:
     )
     flow_keys = options_template(259, [(145, 2)], [(173, 8)])
     delta = [(8, 4), (158, 4), (159, 4), (150, 4), (151, 4)]
+    only_delta = delta[:3]
     return [
         case(
             "s4_reporting_options_templates",
@@ -1071,6 +1225,34 @@ def section_4_and_5() -> list[Case]:
                 ),
             ],
             tshark={"cflow.srcaddr": ["192.0.2.1", "192.0.2.2", "192.0.2.3"]},
+        ),
+        case(
+            "s5_1_delta_microseconds_only",
+            "RFC 7011 section 5.1",
+            "Flow times given only as flowStartDeltaMicroseconds and "
+            "flowEndDeltaMicroseconds, negative offsets from the Export "
+            "Time of their message, here 1700000000. A flow that started "
+            "5 seconds and ended 1 microsecond before it, and one that "
+            "started 4294967295 microseconds before it, the most the "
+            "elements hold, and ended at it: the flow's times are the "
+            "Export Time less the offsets.",
+            [
+                message(
+                    [
+                        templates(template(256, only_delta)),
+                        data(
+                            256,
+                            names(only_delta),
+                            [
+                                [IP("192.0.2.1"), U(5_000_000, 4), U(1, 4)],
+                                [IP("192.0.2.2"), U(2**32 - 1, 4), U(0, 4)],
+                            ],
+                        ),
+                    ],
+                    export_time=1_700_000_000,
+                )
+            ],
+            tshark={"cflow.srcaddr": ["192.0.2.1", "192.0.2.2"]},
         ),
     ]
 
@@ -1376,6 +1558,49 @@ def section_6() -> list[Case]:
                 "cflow.packets": [str(2**16 - 1), "1", str(0x0102)],
                 "cflow.inputint": ["255", "1", "128"],
                 "cflow.outputint": ["65535", "1", str(0x8001)],
+            },
+        )
+    )
+
+    described = [(10, 4), (83, VARIABLE), (14, 4)]
+    ill_formed = [
+        b"\xed\xa0\x80",
+        b"\xf4\x90\x80\x80",
+        b"\xf8\x88\x80\x80\x80",
+        b"a\xffb",
+        b"\xc1\xbf",
+    ]
+    out.append(
+        case(
+            "s6_1_6_more_ill_formed_utf8",
+            "RFC 7011 section 6.1.6",
+            "More octets that are not UTF-8: a surrogate (U+D800) encoded "
+            "in three octets, a code point past U+10FFFF, the five-octet "
+            "form that UTF-8 no longer has, an octet 0xFF between two "
+            "letters, and an overlong encoding of U+007F. Each is reported "
+            "as its octets. The last record's string is well formed and is "
+            "text: the highest code point, U+10FFFF, and U+0000.",
+            [
+                message(
+                    [
+                        templates(template(256, described)),
+                        data(
+                            256,
+                            names(described),
+                            [
+                                *[
+                                    [U(i, 4), short(HEX(octets)), U(10 + i, 4)]
+                                    for i, octets in enumerate(ill_formed, 1)
+                                ],
+                                [U(6, 4), short(STR("\U0010ffff\0 end")), U(16, 4)],
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={
+                "cflow.inputint": ["1", "2", "3", "4", "5", "6"],
+                "cflow.outputint": ["11", "12", "13", "14", "15", "16"],
             },
         )
     )
@@ -1765,6 +1990,172 @@ def section_8() -> list[Case]:
         )
     )
 
+    wide_row = [IP("192.0.2.2"), IP("198.51.100.2"), U(2**32 + 2, 8), U(2**40 + 200, 8)]
+    swapped_row = [IP("198.51.100.3"), IP("192.0.2.3"), U(300, 4), U(3, 4)]
+    out.append(
+        case(
+            "s8_1_withdrawals_in_one_set",
+            "RFC 7011 sections 8.1 and 8.4",
+            "Withdrawals in the shapes section 8.1 allows, each ignored "
+            "over UDP (section 8.4). Two in one Template Set, padded with "
+            "4 zero octets: the padding is not a record. Withdrawals of "
+            "template 999 and options template 998, which were never "
+            "sent. Then, in one Template Set, an All Templates Withdrawal, "
+            "a withdrawal of template 256 and a new definition of it, and "
+            "in one Options Template Set a withdrawal of 258, an All "
+            "Options Templates Withdrawal and a new options template 259. "
+            "Data after each is read by the templates sent before, and by "
+            "the new ones.",
+            [
+                message(
+                    [
+                        templates(template(256, V4), template(257, swapped)),
+                        options_templates(options_template(258, scope, options)),
+                    ]
+                ),
+                message(
+                    [templates(template(256, []), template(257, []), padding=b"\0" * 4)]
+                ),
+                message(
+                    [
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.1", "198.51.100.1", 1, 100)],
+                        ),
+                        data(257, names(swapped), [swapped_row]),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(999, [])),
+                        options_templates(options_withdrawal(998)),
+                    ],
+                    sequence_number=2,
+                ),
+                message(
+                    [
+                        templates(
+                            template(2, []), template(256, []), template(256, wide)
+                        ),
+                        options_templates(
+                            options_withdrawal(258),
+                            options_withdrawal(3),
+                            options_template(259, scope, options),
+                        ),
+                    ],
+                    sequence_number=2,
+                ),
+                message(
+                    [
+                        data(256, names(wide), [wide_row]),
+                        data(257, names(swapped), [swapped_row]),
+                        options_data(258, option_keys, [[U(1, 4), U(10, 4)]]),
+                        options_data(259, option_keys, [[U(2, 4), U(20, 4)]]),
+                    ],
+                    sequence_number=2,
+                ),
+            ],
+            # Wireshark expects a scope field count in an options template
+            # withdrawal, which has none (figure V), and calls it malformed.
+            clean=False,
+        )
+    )
+
+    out.append(
+        case(
+            "s8_1_actions_in_message_order",
+            "RFC 7011 sections 8.1 and 8.2",
+            "Templates take effect in the order they appear in a message. "
+            "One message defines template 256, sends a Data Set of it, "
+            "defines it anew and sends a Data Set of that: each Data Set "
+            "is read by the definition before it. In another domain a "
+            "Data Set comes before its template in the message, which an "
+            "exporter must not send (section 8.2): it stays undecoded, "
+            "and the Data Set after the template is read.",
+            [
+                message(
+                    [
+                        templates(template(256, V4)),
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.1", "198.51.100.1", 1, 100)],
+                        ),
+                        templates(template(256, wide)),
+                        data(256, names(wide), [wide_row]),
+                    ]
+                ),
+                message(
+                    [
+                        undecoded(300, row),
+                        templates(template(300, V4)),
+                        data(
+                            300,
+                            names(V4),
+                            [v4_row("192.0.2.4", "198.51.100.4", 4, 400)],
+                        ),
+                    ],
+                    domain=9,
+                ),
+            ],
+            # Wireshark keeps the first definition of a template it has
+            # seen, so it cannot vouch for the counters after the change,
+            # and it has no template yet for the early Data Set.
+            tshark={"cflow.srcaddr": ["192.0.2.1", "192.0.2.2", "192.0.2.4"]},
+            clean=False,
+        )
+    )
+
+    out.append(
+        case(
+            "s8_4_template_refresh_extends_lifetime",
+            "RFC 7011 section 8.4",
+            "A template the exporter sends again within its lifetime "
+            "lives on from then; rustflow's lifetime is 600 seconds by "
+            "default. Template 256 is sent, and again 400 seconds later: "
+            "data 800 seconds after the first is decoded. A new "
+            "definition 500 seconds after the refresh replaces it and "
+            "starts a lifetime of its own: data 500 seconds later is "
+            "read by it, and data 200 seconds after that, 700 after the "
+            "template, is left undecoded.",
+            [
+                message([templates(template(256, V4))]),
+                after(400, message([templates(template(256, V4))])),
+                after(
+                    400,
+                    message(
+                        [
+                            data(
+                                256,
+                                names(V4),
+                                [v4_row("192.0.2.1", "198.51.100.1", 1, 100)],
+                            )
+                        ]
+                    ),
+                ),
+                after(
+                    100, message([templates(template(256, wide))], sequence_number=1)
+                ),
+                after(
+                    500,
+                    message([data(256, names(wide), [wide_row])], sequence_number=1),
+                ),
+                after(
+                    200,
+                    message(
+                        [undecoded(256, record(names(wide), wide_row).wire)],
+                        sequence_number=2,
+                    ),
+                ),
+            ],
+            # Wireshark keeps the first definition of a template it has
+            # seen and never lets one expire, so it reads the last Data
+            # Set too and cannot vouch for the counters after the change.
+            tshark={"cflow.srcaddr": ["192.0.2.1", "192.0.2.2", "192.0.2.2"]},
+        )
+    )
+
     return out
 
 
@@ -1855,10 +2246,10 @@ def section_9() -> list[Case]:
         )
     )
 
-    def broken(tail: bytes) -> tuple[Datagram, None]:
-        """A message of a valid Template Set and Data Set followed by
-        `tail`, with a Length that covers it all."""
-        body = templates(template(256, V4)).wire
+    def broken(tail: bytes, head: bytes = b"") -> tuple[Datagram, None]:
+        """A message of a valid Template Set and Data Set after `head` and
+        followed by `tail`, with a Length that covers it all."""
+        body = head + templates(template(256, V4)).wire
         body += data(256, names(V4), [v4_row("192.0.2.1", "198.51.100.1", 1, 100)]).wire
         body += tail
         return raw(
@@ -1919,6 +2310,158 @@ def section_9() -> list[Case]:
             deviation="rustflow keeps both messages, reporting the Data Set as "
             "undecoded octets, where RFC 7011 section 9.1 "
             "has the collector discard a message with such a length.",
+        )
+    )
+
+    out.append(
+        case(
+            "s9_1_octets_after_the_last_set",
+            "RFC 7011 sections 3.1 and 9.1 (robustness)",
+            "Messages whose Length covers 1, 2 and 3 octets after the "
+            "last Set, too few for a Set header. The RFC does not name "
+            "this among the malformed messages; rustflow discards the "
+            "message, its valid Template Set and Data Set included, so "
+            "the Data Set of the next message finds no template. The "
+            "well-formed message after it is read.",
+            [
+                broken(b"\0"),
+                broken(b"\0\0"),
+                broken(b"\0\0\0"),
+                message([undecoded(256, row)]),
+                (good, good_text),
+            ],
+            clean=False,
+        )
+    )
+
+    out.append(
+        case(
+            "s9_1_withdrawal_of_a_reserved_template_id",
+            "RFC 7011 sections 3.4.1, 8.1 and 9.1 (robustness)",
+            "Template records of no fields whose Template ID is one that "
+            "no template may have: the All Options Templates ID (3) in a "
+            "Template Set, the All Templates ID (2) in an Options "
+            "Template Set, and ID 100 in each. The RFC does not say what "
+            "a collector makes of them; rustflow discards the message, "
+            "the valid Template Set and Data Set after the record "
+            "included, so the Data Set of the next message finds no "
+            "template. The well-formed message after it is read.",
+            [
+                broken(b"", a_set(2, template(3, []).wire)),
+                broken(b"", a_set(3, options_withdrawal(2).wire)),
+                broken(b"", a_set(2, template(100, []).wire)),
+                broken(b"", a_set(3, options_withdrawal(100).wire)),
+                message([undecoded(256, row)]),
+                (good, good_text),
+            ],
+            clean=False,
+        )
+    )
+
+    first, first_text = message([templates(template(256, V4))])
+    second, _ = message(
+        [data(256, names(V4), [v4_row("192.0.2.1", "198.51.100.1", 1, 100)])]
+    )
+    out.append(
+        case(
+            "s9_1_two_messages_in_one_datagram",
+            "RFC 7011 sections 3.1 and 10.3 (robustness)",
+            "A datagram holding two messages one after the other: a "
+            "Template Set, then a Data Set of it. The RFC does not say "
+            "whether a datagram may hold more than one message; rustflow "
+            "reads the first by its Length and leaves the rest of the "
+            "datagram unread, so the flow of the second message is not "
+            "reported. The template of the first is kept: the next "
+            "datagram's data is decoded.",
+            [
+                (
+                    dataclasses.replace(first, payload=first.payload + second.payload),
+                    first_text,
+                ),
+                message(
+                    [
+                        data(
+                            256,
+                            names(V4),
+                            [v4_row("192.0.2.2", "198.51.100.2", 2, 200)],
+                        )
+                    ],
+                    sequence_number=1,
+                ),
+            ],
+            # Wireshark reads one message of the datagram too.
+            tshark={"cflow.srcaddr": ["192.0.2.2"]},
+        )
+    )
+
+    rate_scope, rate = [(149, 4)], [(34, 4)]
+    flow = data(256, names(V4), [v4_row("192.0.2.1", "198.51.100.1", 1, 100)])
+    out.append(
+        case(
+            "s9_3_state_of_an_idle_session",
+            "RFC 7011 section 9.3 (robustness)",
+            "A collector may discard what it holds of a UDP session that "
+            "has been idle for a time it can configure; rustflow keeps "
+            "what an exporter's options records stated for 600 seconds "
+            "by default (`--template-timeout`), like its templates. An "
+            "exporter states a sampling rate of 100 for its domain, and "
+            "its flow has that rate. After 601 seconds of silence it "
+            "sends its template again, not the rate, with a flow: the "
+            "flow has no sampling rate.",
+            [
+                message(
+                    [
+                        templates(template(256, V4)),
+                        options_templates(options_template(257, rate_scope, rate)),
+                    ],
+                    domain=1,
+                ),
+                message(
+                    [
+                        options_data(
+                            257, names(rate_scope + rate), [[U(1, 4), U(100, 4)]]
+                        )
+                    ],
+                    domain=1,
+                ),
+                message([flow], sequence_number=1, domain=1),
+                after(
+                    601,
+                    message(
+                        [templates(template(256, V4)), flow],
+                        sequence_number=2,
+                        domain=1,
+                    ),
+                ),
+            ],
+            tshark={"cflow.sampling_interval": ["100"]},
+        )
+    )
+
+    return out
+
+
+def section_10() -> list[Case]:
+    out = []
+
+    octets = [(1, VARIABLE, PEN)]
+    largest = 65535 - 8
+    value = bytes(i % 251 for i in range(largest - 16 - 4 - 3))
+    out.append(
+        case(
+            "s10_largest_message",
+            "RFC 7011 section 10",
+            "A collector must handle messages of up to 65535 octets. The "
+            "largest a UDP datagram can carry is 65527, over IPv6: a "
+            "message of that Length holding one record, a "
+            "variable-length value of 65504 octets, is read whole.",
+            [
+                message([templates(template(256, octets))], src="2001:db8::1"),
+                message(
+                    [data(256, names(octets), [[long(HEX(value))]])],
+                    src="2001:db8::1",
+                ),
+            ],
         )
     )
 
@@ -2495,6 +3038,76 @@ def encodings() -> list[Case]:
         )
     )
 
+    # informationElementDataType and informationElementSemantics values,
+    # from IANA's registries of those names.
+    SIGNED16, SIGNED64, QUANTITY = 6, 8, 1
+    type_scope = [(303, 2), (346, 4)]
+    type_options = [(339, 1), (344, 1)]
+    signed64 = [(10 + octets, octets, PEN) for octets in range(1, 9)]
+    signed16 = [(21, 1, PEN), (22, 2, PEN)]
+    signed = signed64 + signed16
+    out.append(
+        case(
+            "s6_2_reduced_size_signed",
+            "RFC 7011 section 6.2; RFC 5610 section 3",
+            "Reduced-size encoding of signed64 and signed16, the two "
+            "integer types IANA has no element of: an exporter describes "
+            "its own in type records, a signed64 for each length from 1 "
+            "to 8 octets and a signed16 in 1 and in 2. Three records: the "
+            "lowest value each length holds, -1 and the highest. Only "
+            "leading octets of the sign are dropped, so each value is "
+            "read with its sign.",
+            [
+                message(
+                    [
+                        options_templates(
+                            options_template(256, type_scope, type_options),
+                            padding=b"\0\0",
+                        ),
+                        options_data(
+                            256,
+                            names(type_scope + type_options),
+                            [
+                                [
+                                    U(element, 2),
+                                    U(PEN, 4),
+                                    U(data_type, 1),
+                                    U(QUANTITY, 1),
+                                ]
+                                for specs, data_type in (
+                                    (signed64, SIGNED64),
+                                    (signed16, SIGNED16),
+                                )
+                                for element, _, _ in specs
+                            ],
+                        ),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(257, signed)),
+                        data(
+                            257,
+                            names(signed),
+                            [
+                                [
+                                    S(-(2 ** (8 * octets - 1)), octets)
+                                    for _, octets, _ in signed
+                                ],
+                                [S(-1, octets) for _, octets, _ in signed],
+                                [
+                                    S(2 ** (8 * octets - 1) - 1, octets)
+                                    for _, octets, _ in signed
+                                ],
+                            ],
+                        ),
+                    ],
+                    sequence_number=len(signed),
+                ),
+            ],
+        )
+    )
+
     flag = [(276, 1), (10, 4)]
     out.append(
         case(
@@ -2631,6 +3244,279 @@ def encodings() -> list[Case]:
                 )
             ],
             tshark={"cflow.srcaddr": ["192.0.2.1"]},
+        )
+    )
+
+    enterprise_zero = [(0, 4, PEN), (8, 4)]
+    out.append(
+        case(
+            "rfc7012_4_reserved_enterprise_element_zero",
+            "RFC 7012 section 4; RFC 7011 section 9",
+            "Identifier 0 is reserved among enterprise-specific elements "
+            "too: element 0 of enterprise 32473 has no definition, so its "
+            "value is reported as octets under its enterprise and number, "
+            "and the element after it is read.",
+            [
+                message(
+                    [
+                        templates(template(256, enterprise_zero)),
+                        data(
+                            256,
+                            names(enterprise_zero),
+                            [[HEX("05060708"), IP("192.0.2.1")]],
+                        ),
+                    ]
+                )
+            ],
+            tshark={"cflow.srcaddr": ["192.0.2.1"]},
+        )
+    )
+
+    described = [(10, 4), (83, VARIABLE)]
+    out.append(
+        case(
+            "rfc7012_3_1_14_string_characters",
+            "RFC 7012 section 3.1.14; RFC 7011 section 6.1.6",
+            "A string holds valid characters of the Unicode character "
+            "set. A surrogate (U+D800, sent as ed a0 80) and a number "
+            "past the last code point (U+110000, sent as f4 90 80 80) "
+            "are not characters: such a value is reported as its octets. "
+            "The record between them holds their nearest neighbours that "
+            "are characters, U+D7FB and U+10FFFD, and is read as text.",
+            [
+                message(
+                    [
+                        templates(template(256, described)),
+                        data(
+                            256,
+                            names(described),
+                            [
+                                [U(1, 4), short(HEX(b"\xed\xa0\x80"))],
+                                [U(2, 4), short(STR("\ud7fb\U0010fffd"))],
+                                [U(3, 4), short(HEX(b"\xf4\x90\x80\x80"))],
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={"cflow.inputint": ["1", "2", "3"]},
+        )
+    )
+
+    def v6(fields: str, text: str) -> Pair:
+        """An IPv6 address as its eight fields in full, and its text."""
+        return Pair(bytes.fromhex(fields.replace(":", "")), text)
+
+    source = [(27, 16), (10, 4)]
+    shortened = [
+        v6("2001:0db8:0000:0001:0001:0001:0001:0001", "2001:db8:0:1:1:1:1:1"),
+        v6("2001:0000:0000:0001:0000:0000:0000:0001", "2001:0:0:1::1"),
+        v6("2001:0db8:0000:0000:0001:0000:0000:0001", "2001:db8::1:0:0:1"),
+        v6(
+            "2001:0DB8:ABCD:EF01:2345:6789:ABCD:EF01",
+            "2001:db8:abcd:ef01:2345:6789:abcd:ef01",
+        ),
+        v6("0000:0000:0000:0000:0000:0000:0000:0000", "::"),
+        v6("0000:0000:0000:0000:0000:0000:0000:0001", "::1"),
+        v6("0001:0000:0000:0000:0000:0000:0000:0000", "1::"),
+        v6("0000:0000:0000:0000:0000:0000:0000:1000", "::1000"),
+        v6("0000:0001:0000:0001:0000:0001:0000:0001", "0:1:0:1:0:1:0:1"),
+        v6("fe80:0000:0000:0000:0000:0000:0a00:0001", "fe80::a00:1"),
+    ]
+    out.append(
+        case(
+            "rfc7373_4_10_ipv6_address_text",
+            "RFC 7373 section 4.10; RFC 5952 section 4",
+            "An IPv6 address is written as RFC 5952 section 4 has it: no "
+            'leading zeros in a field, "::" for the longest run of zero '
+            "fields and for the first of two runs of one length, never "
+            "for a single zero field, and lower-case digits. Ten "
+            "addresses, among them the unspecified address, a run at "
+            "either end and one with no two zero fields together.",
+            [
+                message(
+                    [
+                        templates(template(256, source)),
+                        data(
+                            256,
+                            names(source),
+                            [
+                                [address, U(i, 4)]
+                                for i, address in enumerate(shortened, 1)
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={
+                "cflow.srcaddrv6": [address.text for address in shortened],
+                "cflow.inputint": [str(i) for i in range(1, 11)],
+            },
+        )
+    )
+
+    embedded = [
+        v6("0000:0000:0000:0000:0000:ffff:c000:0201", "::ffff:192.0.2.1"),
+        v6("0000:0000:0000:0000:0000:0000:c000:0201", "::c000:201"),
+        v6("0064:ff9b:0000:0000:0000:0000:c000:0221", "64:ff9b::c000:221"),
+    ]
+    out.append(
+        case(
+            "rfc7373_4_10_ipv4_in_ipv6_address",
+            "RFC 7373 section 4.10; RFC 5952 section 5 (robustness)",
+            "The last 32 bits of an IPv6 address may be written as an "
+            "IPv4 address, which RFC 5952 recommends where a well-known "
+            "prefix shows that they are one and RFC 7373 leaves open. "
+            "rustflow writes them so for an IPv4-mapped address "
+            "(::ffff:0:0/96) only: an IPv4-compatible address and one of "
+            "the 64:ff9b::/96 prefix are in hexadecimal throughout.",
+            [
+                message(
+                    [
+                        templates(template(256, source)),
+                        data(
+                            256,
+                            names(source),
+                            [
+                                [address, U(i, 4)]
+                                for i, address in enumerate(embedded, 1)
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={"cflow.inputint": ["1", "2", "3"]},
+        )
+    )
+
+    named = [(82, VARIABLE), (10, 4)]
+    strings = [
+        'quote " backslash \\ slash /',
+        "tab\there",
+        "line\nfeed and\rreturn",
+        "nul\0inside",
+        "\x01\x1f\x7f",
+        "\u2028\U0001f600",
+        'comma, "quotes" and\na line feed',
+        "",
+    ]
+    out.append(
+        case(
+            "rfc7373_4_7_string_escaping",
+            "RFC 7373 section 4.7",
+            "A string holding characters the enclosing context reserves "
+            "must be escaped by that context's rules: for JSON a quote, "
+            "a backslash and the control characters, NUL among them. "
+            "Each string must read back from the output as it was sent; "
+            "DEL, a line separator and a character outside the basic "
+            "plane need no escape, and the empty string is itself.",
+            [
+                message(
+                    [
+                        templates(template(256, named)),
+                        data(
+                            256,
+                            names(named),
+                            [
+                                [short(STR(string)), U(i, 4)]
+                                for i, string in enumerate(strings, 1)
+                            ],
+                            padding=b"\0\0",
+                        ),
+                    ]
+                )
+            ],
+            tshark={"cflow.inputint": [str(i) for i in range(1, 9)]},
+        )
+    )
+
+    FLOAT32 = 9
+    QUANTITY = 1
+    type_scope = [(303, 2), (346, 4)]
+    type_options = [(339, 1), (344, 1)]
+    measured = [(5, 4, PEN)]
+    doubled = [(311, 8)]
+    out.append(
+        case(
+            "rfc7373_4_4_float32_and_signed_nan",
+            "RFC 7373 section 4.4; RFC 7011 section 6.1.3",
+            'The special strings "NaN", "+inf" and "-inf" in a float32 '
+            "element, which an RFC 5610 type record describes since the "
+            'IANA registry has none. Every not-a-number is "NaN", '
+            "whatever its sign bit and payload: ff c0 00 01 as float32 "
+            "and ff f8 00 00 00 00 00 01 as float64.",
+            [
+                message(
+                    [
+                        options_templates(
+                            options_template(256, type_scope, type_options),
+                            padding=b"\0\0",
+                        ),
+                        options_data(
+                            256,
+                            names(type_scope + type_options),
+                            [[U(5, 2), U(PEN, 4), U(FLOAT32, 1), U(QUANTITY, 1)]],
+                        ),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(257, measured), template(258, doubled)),
+                        data(
+                            257,
+                            names(measured),
+                            [
+                                [Pair(bytes.fromhex("7fc00000"), "NaN")],
+                                [Pair(bytes.fromhex("ffc00001"), "NaN")],
+                                [Pair(bytes.fromhex("7f800000"), "+inf")],
+                                [Pair(bytes.fromhex("ff800000"), "-inf")],
+                            ],
+                        ),
+                        data(
+                            258,
+                            names(doubled),
+                            [[Pair(bytes.fromhex("fff8000000000001"), "NaN")]],
+                        ),
+                    ],
+                    sequence_number=1,
+                ),
+            ],
+        )
+    )
+
+    precise = [(154, 8), (156, 8), (10, 4)]
+    out.append(
+        case(
+            "rfc7373_4_8_last_fraction_before_1970",
+            "RFC 7373 section 4.8; RFC 7011 sections 6.1.9 and 6.1.10",
+            "The second before 1970 with every bit of the NTP fraction "
+            "set, as dateTimeMicroseconds and as dateTimeNanoseconds: "
+            "the last microsecond and the last nanosecond of 1969, with "
+            "six and nine fraction digits. The fraction is cut to the "
+            "digits its type has and never carried into the next second.",
+            [
+                message(
+                    [
+                        templates(template(256, precise)),
+                        data(
+                            256,
+                            names(precise),
+                            [
+                                [
+                                    ntp(-1, 0xFFFF_FFFF, "1969-12-31T23:59:59.999999"),
+                                    ntp(
+                                        -1,
+                                        0xFFFF_FFFF,
+                                        "1969-12-31T23:59:59.999999999",
+                                    ),
+                                    U(1, 4),
+                                ]
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={"cflow.inputint": ["1"]},
         )
     )
 
@@ -2909,6 +3795,1172 @@ def more_structured_data() -> list[Case]:
     return out
 
 
+def basic_list(semantic: int, spec: Spec, values: list[Pair]) -> Pair:
+    """RFC 6313 section 4.5.1: the semantic, the field specifier and the
+    values, without the length a variable-length field puts before them."""
+    wire = u8(semantic) + spec_wire(spec) + b"".join(v.wire for v in values)
+    return Pair(wire, listed(semantic, spec, [v.text for v in values]))
+
+
+def sub_template_list(semantic: int, template_id: int, records: list[Pair]) -> Pair:
+    """RFC 6313 section 4.5.2: the semantic, the Template ID and the
+    records."""
+    wire = u8(semantic) + u16(template_id) + b"".join(r.wire for r in records)
+    return Pair(wire, sub_listed(semantic, template_id, [r.text for r in records]))
+
+
+def records_of(template_id: int, records: list[Pair]) -> Pair:
+    """RFC 6313 section 4.5.3: a group of a subTemplateMultiList, whose
+    length counts its own four octets."""
+    rows = b"".join(r.wire for r in records)
+    wire = u16(template_id) + u16(4 + len(rows)) + rows
+    return Pair(wire, group(template_id, [r.text for r in records]))
+
+
+def sub_template_multi_list(semantic: int, groups: list[Pair]) -> Pair:
+    wire = u8(semantic) + b"".join(g.wire for g in groups)
+    return Pair(wire, multi_listed(semantic, [g.text for g in groups]))
+
+
+def structured_data_examples() -> list[Case]:
+    """RFC 6313 section 9 and appendix B: the RFC's own examples. Every
+    Set has the length its figure gives."""
+    out = []
+    exactly_one_of, all_of, undefined = 1, 3, 0xFF
+
+    multicast = [(10, 4), (8, 4), (12, 4), (291, VARIABLE)]
+    head = [U(9, 4), IP("192.0.2.201"), IP("233.252.0.1")]
+    egress = lambda semantic: long(
+        basic_list(semantic, (14, 4), [U(1, 4), U(4, 4), U(8, 4)])
+    )
+    interface_names = long(
+        basic_list(
+            all_of,
+            (82, VARIABLE),
+            [short(STR(text)) for text in ("FE0/0", "FE10/10", "FE2/2")],
+        )
+    )
+    flow_with = lambda egress_list: data(256, names(multicast), [[*head, egress_list]])
+    out.append(
+        case(
+            "rfc6313_9_1_9_2_examples",
+            "RFC 6313 sections 9.1 and 9.2",
+            "Figures 11 to 14, value for value: the template of a multicast "
+            "flow (a Template Set of 24 octets), then the flow three times. "
+            "Its basicList holds the egress interfaces 1, 4 and 8 with the "
+            "semantic allOf (figure 12, a Data Set of 36 octets), their "
+            "names as variable-length strings (figure 13, 44 octets), and "
+            "the interfaces again with the semantic exactlyOneOf (figure "
+            "14). Each list has the three-octet length the figures draw.",
+            [
+                message(
+                    [templates(template(256, multicast)), flow_with(egress(all_of))]
+                ),
+                message([flow_with(interface_names)], sequence_number=1),
+                message([flow_with(egress(exactly_one_of))], sequence_number=2),
+            ],
+            tshark={
+                "cflow.flowset_length": ["24", "36", "44", "36"],
+                "cflow.inputint": ["9", "9", "9"],
+            },
+        )
+    )
+
+    delay = [(324, 8), (326, 4)]
+    one_way = [(8, 4), (12, 4), (7, 2), (11, 2), (4, 1), (292, VARIABLE)]
+    digests = [0x91230613, 0x91230650, 0x91230725, 0x91230844, 0x91230978]
+    metrics = [
+        record(
+            names(delay),
+            [
+                ntp(1_700_000_000 + n, 0x8000_0000, f"2023-11-14T22:13:2{n}.500000"),
+                U(digest, 4),
+            ],
+        )
+        for n, digest in enumerate(digests)
+    ]
+    out.append(
+        case(
+            "rfc6313_9_3_example",
+            "RFC 6313 section 9.3",
+            "Figures 15 to 17, value for value: the template of the one-way "
+            "delay metrics (a Template Set of 16 octets), the template of "
+            "the flow that lists them (32 octets) and the Data Set of 83 "
+            "octets, whose subTemplateList of 63 octets holds five records "
+            "of observationTimeMicroseconds and digestHashValue. The RFC "
+            "names the times Time1 to Time5 without giving them; here they "
+            "are half a second past each of five consecutive seconds.",
+            [
+                message(
+                    [
+                        templates(template(257, delay)),
+                        templates(template(258, one_way)),
+                        data(
+                            258,
+                            names(one_way),
+                            [
+                                [
+                                    IP("192.0.2.1"),
+                                    IP("192.0.2.105"),
+                                    U(1025, 2),
+                                    U(80, 2),
+                                    U(6, 1),
+                                    long(sub_template_list(all_of, 257, metrics)),
+                                ]
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={
+                "cflow.flowset_length": ["16", "32", "83"],
+                "cflow.srcport": ["1025"],
+                "cflow.dstport": ["80"],
+            },
+        )
+    )
+
+    filtering = [(302, 4), (304, 1)]
+    sampling = [(302, 4), (304, 1), (305, 1), (306, 1)]
+    flow6 = [
+        (27, 16),
+        (28, 16),
+        (7, 2),
+        (11, 2),
+        (4, 1),
+        (85, 4),
+        (86, 4),
+        (293, VARIABLE),
+    ]
+    attributes = sub_template_multi_list(
+        all_of,
+        [
+            records_of(259, [record(names(filtering), [U(100, 4), U(5, 1)])]),
+            records_of(
+                260,
+                [record(names(sampling), [U(15, 4), U(1, 1), U(1, 1), U(99, 1)])],
+            ),
+        ],
+    )
+    out.append(
+        case(
+            "rfc6313_9_4_example",
+            "RFC 6313 section 9.4",
+            "Figures 18 to 21, value for value: the templates of the "
+            "filtering attributes (a Template Set of 16 octets), of the "
+            "sampling attributes (24 octets; selectorAlgorithm, "
+            "samplingPacketInterval and samplingPacketSpace in one octet "
+            "each) and of the IPv6 flow (40 octets), and the Data Set of 73 "
+            "octets. Its subTemplateMultiList of 21 octets holds a group of "
+            "template 259, 9 octets, and one of template 260, 11 octets.",
+            [
+                message(
+                    [
+                        templates(template(259, filtering)),
+                        templates(template(260, sampling)),
+                        templates(template(261, flow6)),
+                        data(
+                            261,
+                            names(flow6),
+                            [
+                                [
+                                    IP("2001:db8::1"),
+                                    IP("2001:db8::2"),
+                                    U(1025, 2),
+                                    U(80, 2),
+                                    U(6, 1),
+                                    U(108000, 4),
+                                    U(120, 4),
+                                    long(attributes),
+                                ]
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={
+                "cflow.flowset_length": ["16", "24", "40", "73"],
+                "cflow.srcport": ["1025"],
+                "cflow.dstport": ["80"],
+            },
+        )
+    )
+
+    sequence, report = [(301, 4)], [(293, VARIABLE), (302, 4), (302, 4)]
+    by_interface = [(8, 4), (10, 4)]
+    by_line_card = [(8, 4), (141, 4)]
+    by_both = [(8, 4), (141, 4), (10, 4)]
+    observation_points = sub_template_multi_list(
+        all_of,
+        [
+            records_of(263, [record(names(by_interface), [IP("192.0.2.11"), U(1, 4)])]),
+            records_of(
+                264,
+                [
+                    record(names(by_line_card), [IP("192.0.2.12"), U(0xA, 4)]),
+                    record(names(by_line_card), [IP("192.0.2.13"), U(0xB, 4)]),
+                ],
+            ),
+            records_of(
+                265,
+                [record(names(by_both), [IP("192.0.2.14"), U(0xC, 4), U(2, 4)])],
+            ),
+        ],
+    )
+    out.append(
+        case(
+            "rfc6313_9_5_example",
+            "RFC 6313 sections 5.3 and 9.5",
+            "Figures 23 to 27, value for value: the options template of a "
+            "Selection Sequence Report (an Options Template Set of 26 "
+            "octets, scope selectionSequenceId), the templates of the three "
+            "kinds of observation point (16, 16 and 20 octets) and the "
+            "options record, a Data Set of 68 octets. Its "
+            "subTemplateMultiList of 49 octets has a group of template 263 "
+            "(12 octets), one of two records of template 264 (20 octets) "
+            "and one of template 265 (16 octets); the two selectorId after "
+            "it are 5 and 10. The figures give the routers' addresses in "
+            "element 8, which they label exporterIPv4Address; 8 is "
+            "sourceIPv4Address, sent here as drawn. Line cards A, B and C "
+            "are sent as 10, 11 and 12.",
+            [
+                message(
+                    [
+                        options_templates(options_template(262, sequence, report)),
+                        templates(template(263, by_interface)),
+                        templates(template(264, by_line_card)),
+                        templates(template(265, by_both)),
+                        options_data(
+                            262,
+                            names(sequence + report),
+                            [[U(7, 4), long(observation_points), U(5, 4), U(10, 4)]],
+                        ),
+                    ]
+                )
+            ],
+            tshark={"cflow.flowset_length": ["26", "16", "16", "20", "68"]},
+        )
+    )
+
+    target, attacker = [(12, 4), (95, 4)], [(8, 4), (95, 4)]
+    participant = [(291, VARIABLE)]
+    alert = [(1, 2, PEN), (4, 1), (2, 1, PEN), (292, VARIABLE)]
+    attackers = [
+        record(names(attacker), [IP(address), HEX(u32(application))])
+        for address, application in (
+            ("192.0.2.3", 103),
+            ("192.0.2.4", 104),
+            ("192.0.2.5", 105),
+        )
+    ]
+    targets = [
+        record(names(target), [IP(address), HEX(u32(application))])
+        for address, application in (
+            ("192.0.2.103", 3001),
+            ("192.0.2.104", 4001),
+            ("192.0.2.105", 5001),
+        )
+    ]
+
+    def a_participant(attacking: Pair, attacked: Pair) -> Pair:
+        both = basic_list(all_of, (292, VARIABLE), [long(attacking), long(attacked)])
+        return record(names(participant), [long(both)])
+
+    participants = sub_template_list(
+        all_of,
+        270,
+        [
+            a_participant(
+                sub_template_list(exactly_one_of, 269, attackers[:2]),
+                sub_template_list(undefined, 268, targets[:1]),
+            ),
+            a_participant(
+                sub_template_list(undefined, 269, attackers[2:]),
+                sub_template_list(all_of, 268, targets[1:]),
+            ),
+        ],
+    )
+    out.append(
+        case(
+            "rfc6313_appendix_b_example",
+            "RFC 6313 section 5.6 and appendix B",
+            "Figures 31 to 35, value for value: an alert of two "
+            "participants, lists four deep. The alert's subTemplateList (91 "
+            "octets, allOf) holds two records of template 270, each a "
+            "basicList (41 octets, allOf) of two subTemplateLists: the "
+            "attackers (19 octets, exactlyOneOf, in the first; 11 octets, "
+            "undefined, in the second) and the targets (11 octets, "
+            "undefined; 19 octets, allOf). The Data Set is 102 octets. The "
+            "RFC gives signatureId and riskRating no number; they are sent "
+            "as elements 1 and 2 of enterprise 32473, which makes the "
+            "alert's Template Set 32 octets where figure 34 has 24, and "
+            "they keep their octets, as applicationId, an octetArray, does.",
+            [
+                message(
+                    [
+                        templates(template(268, target)),
+                        templates(template(269, attacker)),
+                        templates(template(270, participant)),
+                        templates(template(271, alert)),
+                        data(
+                            271,
+                            names(alert),
+                            [
+                                [
+                                    HEX(u16(1003)),
+                                    U(17, 1),
+                                    HEX(u8(10)),
+                                    long(participants),
+                                ]
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={"cflow.flowset_length": ["16", "16", "12", "32", "102"]},
+        )
+    )
+
+    return out
+
+
+def structured_data_rules() -> list[Case]:
+    """RFC 6313 sections 4 to 10: semantics, lengths, what a list may hold,
+    and which template reads a list."""
+    out = []
+    all_of, ordered = 3, 4
+    LIST, DEFAULT = 6, 0
+
+    port_only = [(7, 2)]
+    port = lambda number: record(names(port_only), [U(number, 2)])
+
+    def unread(semantic: int, template_id: int, records: list[Pair]) -> Pair:
+        """A subTemplateList of a template the collector may not use."""
+        rows = b"".join(r.wire for r in records)
+        wire = u8(semantic) + u16(template_id) + rows
+        return Pair(wire, sub_listed(semantic, template_id, data=rows))
+
+    of_each_kind = [(10, 4), (291, VARIABLE), (292, VARIABLE), (293, VARIABLE)]
+    out.append(
+        case(
+            "rfc6313_4_4_semantics",
+            "RFC 6313 sections 4.4 and 11.4",
+            "The semantics noneOf (0), exactlyOneOf (1), oneOrMoreOf (2), "
+            "allOf (3) and ordered (4), each as the semantic of a "
+            "basicList, of a subTemplateList and of a subTemplateMultiList. "
+            "Each list is reported under the name of its semantic.",
+            [
+                message(
+                    [
+                        templates(
+                            template(301, port_only), template(256, of_each_kind)
+                        ),
+                        data(
+                            256,
+                            names(of_each_kind),
+                            [
+                                [
+                                    U(semantic, 4),
+                                    short(basic_list(semantic, (7, 2), [U(80, 2)])),
+                                    short(
+                                        sub_template_list(semantic, 301, [port(443)])
+                                    ),
+                                    short(
+                                        sub_template_multi_list(
+                                            semantic, [records_of(301, [port(8080)])]
+                                        )
+                                    ),
+                                ]
+                                for semantic in (0, 1, 2, 3, 4)
+                            ],
+                            padding=b"\0\0",
+                        ),
+                    ]
+                )
+            ],
+            tshark={"cflow.inputint": ["0", "1", "2", "3", "4"]},
+        )
+    )
+
+    pair = [(8, 4), (7, 2)]
+    fixed = [(10, 4), (292, 7), (293, 17), (14, 4)]
+    with_list = [(10, 4), (291, VARIABLE), (14, 4)]
+    out.append(
+        case(
+            "rfc6313_5_1_list_lengths",
+            "RFC 6313 sections 4.5 and 5.1",
+            "A subTemplateList and a subTemplateMultiList in fields whose "
+            "length the template gives (7 and 17 octets), and a basicList "
+            "of 150 ports, 305 octets, which a variable-length field has to "
+            "carry after the three-octet length. Each list is read whole "
+            "and the field after it is read.",
+            [
+                message(
+                    [
+                        templates(
+                            template(301, port_only),
+                            template(300, pair),
+                            template(256, fixed),
+                            template(257, with_list),
+                        ),
+                        data(
+                            256,
+                            names(fixed),
+                            [
+                                [
+                                    U(1, 4),
+                                    sub_template_list(
+                                        all_of, 301, [port(80), port(443)]
+                                    ),
+                                    sub_template_multi_list(
+                                        all_of,
+                                        [
+                                            records_of(301, [port(80)]),
+                                            records_of(
+                                                300,
+                                                [
+                                                    record(
+                                                        names(pair),
+                                                        [IP("192.0.2.1"), U(9, 2)],
+                                                    )
+                                                ],
+                                            ),
+                                        ],
+                                    ),
+                                    U(11, 4),
+                                ]
+                            ],
+                        ),
+                        data(
+                            257,
+                            names(with_list),
+                            [
+                                [
+                                    U(2, 4),
+                                    long(
+                                        basic_list(
+                                            all_of,
+                                            (7, 2),
+                                            [U(number, 2) for number in range(150)],
+                                        )
+                                    ),
+                                    U(12, 4),
+                                ]
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={"cflow.inputint": ["1", "2"], "cflow.outputint": ["11", "12"]},
+        )
+    )
+
+    named = [(82, VARIABLE), (10, 4)]
+    padded = [(7, 2), (210, 2)]
+    enterprise = [(5, 4, PEN), (7, 2)]
+    holding = [(10, 4), (291, VARIABLE), (292, VARIABLE), (293, VARIABLE), (14, 4)]
+    eth0 = record(names(named), [short(STR("eth0")), U(1, 4)])
+    eth10 = record(names(named), [long(STR("eth10")), U(2, 4)])
+    padded_port = lambda number: record(names(padded), [U(number, 2), HEX("0000")])
+    of_enterprise = record(names(enterprise), [HEX("00000009"), U(80, 2)])
+    out.append(
+        case(
+            "rfc6313_4_5_what_lists_hold",
+            "RFC 6313 sections 4.5.1, 4.5.2, 4.5.3, 5.5 and 10.2; RFC 7011 section 6.2",
+            "What the elements and records of a list may be: a basicList "
+            "of ingressInterface in two octets, the reduced-size encoding; "
+            "records of a sub template with a variable-length field, under "
+            "the one- and the three-octet length; records of a sub "
+            "template that ends in paddingOctets, which are reported like "
+            "any field; and records of a sub template with an "
+            "enterprise-specific element, which keeps its octets. Each sub "
+            "template is used once by a subTemplateList and once by a "
+            "subTemplateMultiList.",
+            [
+                message(
+                    [
+                        templates(
+                            template(302, named),
+                            template(310, padded),
+                            template(303, enterprise),
+                            template(256, holding),
+                        ),
+                        data(
+                            256,
+                            names(holding),
+                            [
+                                [
+                                    U(1, 4),
+                                    short(
+                                        basic_list(all_of, (10, 2), [U(1, 2), U(2, 2)])
+                                    ),
+                                    short(
+                                        sub_template_list(all_of, 302, [eth0, eth10])
+                                    ),
+                                    short(
+                                        sub_template_multi_list(
+                                            all_of, [records_of(303, [of_enterprise])]
+                                        )
+                                    ),
+                                    U(11, 4),
+                                ],
+                                [
+                                    U(2, 4),
+                                    short(basic_list(all_of, (10, 2), [])),
+                                    short(
+                                        sub_template_list(
+                                            all_of,
+                                            310,
+                                            [padded_port(80), padded_port(443)],
+                                        )
+                                    ),
+                                    short(
+                                        sub_template_multi_list(
+                                            all_of, [records_of(302, [eth0])]
+                                        )
+                                    ),
+                                    U(12, 4),
+                                ],
+                                [
+                                    U(3, 4),
+                                    short(basic_list(all_of, (10, 2), [U(3, 2)])),
+                                    short(
+                                        sub_template_list(all_of, 303, [of_enterprise])
+                                    ),
+                                    short(
+                                        sub_template_multi_list(
+                                            all_of,
+                                            [records_of(310, [padded_port(8080)])],
+                                        )
+                                    ),
+                                    U(13, 4),
+                                ],
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            # Wireshark reads the records of a subTemplateList, so the two
+            # interface records and the ports of the lists show too.
+            tshark={
+                "cflow.inputint": ["1", "1", "2", "2", "3"],
+                "cflow.outputint": ["11", "12", "13"],
+                "cflow.srcport": ["80", "443", "80"],
+            },
+        )
+    )
+
+    itself = [(10, 4), (292, VARIABLE), (14, 4)]
+    inner = record(
+        names(itself), [U(2, 4), short(sub_template_list(all_of, 256, [])), U(12, 4)]
+    )
+    out.append(
+        case(
+            "rfc6313_5_2_template_listing_itself",
+            "RFC 6313 section 5.2",
+            "A subTemplateList whose template is the one that holds it: "
+            "the record of template 256 lists one record of template 256, "
+            "whose own list is empty. Both are read.",
+            [
+                message(
+                    [
+                        templates(template(256, itself)),
+                        data(
+                            256,
+                            names(itself),
+                            [
+                                [
+                                    U(1, 4),
+                                    short(sub_template_list(all_of, 256, [inner])),
+                                    U(11, 4),
+                                ]
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={"cflow.inputint": ["1", "2"], "cflow.outputint": ["12", "11"]},
+        )
+    )
+
+    outer = [(10, 4), (292, VARIABLE)]
+    listing = lambda number, ports: data(256, names(outer), [[U(number, 4), ports]])
+    two_ports = [port(80), port(443)]
+    out.append(
+        case(
+            "rfc6313_6_sub_template_scope",
+            "RFC 6313 section 6",
+            "A Template ID is local to its Transport Session and "
+            "Observation Domain, for a list as for a Set. Template 301 is "
+            "defined in Observation Domain 1 and by another exporter in "
+            "Observation Domain 2; a subTemplateList naming 301 then comes "
+            "from the first exporter in domain 2, where no template 301 "
+            "exists, and is reported with its Template ID and octets. Once "
+            "template 301 is defined there, the same list is read.",
+            [
+                message([templates(template(301, port_only))], domain=1),
+                message(
+                    [templates(template(301, port_only))], domain=2, src="192.0.2.9"
+                ),
+                message(
+                    [
+                        templates(template(256, outer)),
+                        listing(1, short(unread(all_of, 301, two_ports))),
+                    ],
+                    domain=2,
+                ),
+                message(
+                    [
+                        templates(template(301, port_only)),
+                        listing(2, short(sub_template_list(all_of, 301, two_ports))),
+                    ],
+                    sequence_number=1,
+                    domain=2,
+                ),
+            ],
+            tshark={"cflow.inputint": ["1", "2"]},
+            # Wireshark calls the list of a template it lacks malformed.
+            clean=False,
+        )
+    )
+
+    message_scope, message_count = [(149, 4)], [(41, 4)]
+    domain_scope = [(149, 2)]
+    out.append(
+        case(
+            "rfc6313_6_options_template_as_sub_template",
+            "RFC 6313 section 6",
+            "The Set that carries a template does not change whose "
+            "Template ID it is: templates and options templates share one "
+            "space of IDs. A subTemplateList naming options template 400 "
+            "is read by it, the scope field and the option field side by "
+            "side. Template 301 is then replaced by an options template "
+            "301, and a list naming 301 is read by the options template.",
+            [
+                message(
+                    [
+                        options_templates(
+                            options_template(400, message_scope, message_count)
+                        ),
+                        templates(template(301, port_only), template(256, outer)),
+                        listing(
+                            1,
+                            short(
+                                sub_template_list(
+                                    all_of,
+                                    400,
+                                    [
+                                        record(
+                                            names(message_scope + message_count),
+                                            [U(5, 4), U(77, 4)],
+                                        )
+                                    ],
+                                )
+                            ),
+                        ),
+                        listing(2, short(sub_template_list(all_of, 301, [port(80)]))),
+                    ]
+                ),
+                message(
+                    [
+                        options_templates(options_template(301, domain_scope, [])),
+                        listing(
+                            3,
+                            short(
+                                sub_template_list(
+                                    all_of,
+                                    301,
+                                    [record(names(domain_scope), [U(80, 2)])],
+                                )
+                            ),
+                        ),
+                    ],
+                    sequence_number=2,
+                ),
+            ],
+            tshark={"cflow.inputint": ["1", "2", "3"]},
+        )
+    )
+
+    by_destination = [(11, 2)]
+    destinations = [
+        record(names(by_destination), [U(80, 2)]),
+        record(names(by_destination), [U(443, 2)]),
+    ]
+    out.append(
+        case(
+            "rfc6313_6_sub_template_lifetime",
+            "RFC 6313 section 6; RFC 7011 sections 8.1 and 8.4",
+            "A sub template changes and ends as any template does. "
+            "Template 301 is sent again with another element, and a list "
+            "of it is read by the new definition. A withdrawal of 301 "
+            "follows, which a collector ignores over UDP, so the list is "
+            "still read. Template 256, which holds the list, is then sent "
+            "again alone; 611 seconds after template 301 was last sent "
+            "(rustflow's template lifetime is 600 seconds by default) the "
+            "record of 256 is read, and its list is reported with its "
+            "Template ID and octets.",
+            [
+                message(
+                    [
+                        templates(template(301, port_only), template(256, outer)),
+                        listing(1, short(sub_template_list(all_of, 301, two_ports))),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(301, by_destination)),
+                        listing(2, short(sub_template_list(all_of, 301, destinations))),
+                    ],
+                    sequence_number=1,
+                ),
+                message(
+                    [
+                        templates(template(301, [])),
+                        listing(3, short(sub_template_list(all_of, 301, destinations))),
+                    ],
+                    sequence_number=2,
+                ),
+                after(
+                    590, message([templates(template(256, outer))], sequence_number=3)
+                ),
+                after(
+                    20,
+                    message(
+                        [listing(4, short(unread(all_of, 301, destinations)))],
+                        sequence_number=3,
+                    ),
+                ),
+            ],
+            tshark={"cflow.inputint": ["1", "2", "3", "4"]},
+        )
+    )
+
+    community = lambda number: U((65000 << 16) + number, 4)
+    other_lists = [(10, 4), (484, VARIABLE), (443, VARIABLE)]
+    out.append(
+        case(
+            "rfc6313_8_other_list_elements",
+            "RFC 6313 section 8",
+            "Elements of the list types other than basicList, "
+            "subTemplateList and subTemplateMultiList themselves: "
+            "bgpSourceCommunityList (484), which IANA registers as a "
+            "basicList, holding two bgpCommunity (65000:100 and 65000:200), "
+            "and mibObjectValueTable (443), a subTemplateList. Each is "
+            "reported as a list of its type under its own name.",
+            [
+                message(
+                    [
+                        templates(template(301, port_only), template(256, other_lists)),
+                        data(
+                            256,
+                            names(other_lists),
+                            [
+                                [
+                                    U(1, 4),
+                                    short(
+                                        basic_list(
+                                            ordered,
+                                            (483, 4),
+                                            [community(100), community(200)],
+                                        )
+                                    ),
+                                    short(sub_template_list(all_of, 301, [port(80)])),
+                                ]
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={"cflow.inputint": ["1"]},
+        )
+    )
+
+    type_scope, type_options = [(303, 2), (346, 4)], [(339, 1), (344, 1)]
+    BASIC_LIST, SUB_TEMPLATE_LIST, SUB_TEMPLATE_MULTI_LIST = 20, 21, 22
+    described = [(9, VARIABLE, PEN), (10, VARIABLE, PEN), (11, VARIABLE, PEN)]
+    out.append(
+        case(
+            "rfc6313_4_2_1_list_semantic_in_type_records",
+            "RFC 6313 sections 4.1, 4.2.1 and 8; RFC 5610 section 3",
+            "Enterprise-specific elements of the list types, described by "
+            "type records: elements 9, 10 and 11 of enterprise 32473 as a "
+            "basicList and a subTemplateList with the semantics list (6), "
+            "and as a subTemplateMultiList with the default semantics (0). "
+            "Their values are then read as lists of those types.",
+            [
+                message(
+                    [
+                        options_templates(
+                            options_template(257, type_scope, type_options),
+                            padding=b"\0\0",
+                        ),
+                        options_data(
+                            257,
+                            names(type_scope + type_options),
+                            [
+                                [U(9, 2), U(PEN, 4), U(BASIC_LIST, 1), U(LIST, 1)],
+                                [
+                                    U(10, 2),
+                                    U(PEN, 4),
+                                    U(SUB_TEMPLATE_LIST, 1),
+                                    U(LIST, 1),
+                                ],
+                                [
+                                    U(11, 2),
+                                    U(PEN, 4),
+                                    U(SUB_TEMPLATE_MULTI_LIST, 1),
+                                    U(DEFAULT, 1),
+                                ],
+                            ],
+                        ),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(301, port_only), template(256, described)),
+                        data(
+                            256,
+                            names(described),
+                            [
+                                [
+                                    short(basic_list(all_of, (7, 2), [U(80, 2)])),
+                                    short(sub_template_list(all_of, 301, [port(443)])),
+                                    short(
+                                        sub_template_multi_list(
+                                            all_of, [records_of(301, [port(8080)])]
+                                        )
+                                    ),
+                                ]
+                            ],
+                            padding=b"\0\0",
+                        ),
+                    ],
+                    sequence_number=3,
+                ),
+            ],
+        )
+    )
+
+    repeated = [
+        (291, VARIABLE),
+        (292, VARIABLE),
+        (293, VARIABLE),
+        (291, VARIABLE),
+        (292, VARIABLE),
+        (293, VARIABLE),
+    ]
+    out.append(
+        case(
+            "rfc6313_10_2_repeated_lists",
+            "RFC 6313 section 10.2; RFC 5471 section 3.3.3",
+            "Two basicLists, two subTemplateLists and two "
+            "subTemplateMultiLists in one template. Each element is "
+            "reported with its two lists, in the order of the template.",
+            [
+                message(
+                    [
+                        templates(template(301, port_only), template(256, repeated)),
+                        data(
+                            256,
+                            names(repeated),
+                            [
+                                [
+                                    short(basic_list(all_of, (7, 2), [U(80, 2)])),
+                                    short(sub_template_list(all_of, 301, [port(81)])),
+                                    short(
+                                        sub_template_multi_list(
+                                            all_of, [records_of(301, [port(82)])]
+                                        )
+                                    ),
+                                    short(
+                                        basic_list(
+                                            ordered, (7, 2), [U(443, 2), U(8080, 2)]
+                                        )
+                                    ),
+                                    short(
+                                        sub_template_list(
+                                            ordered, 301, [port(83), port(84)]
+                                        )
+                                    ),
+                                    short(
+                                        sub_template_multi_list(
+                                            ordered,
+                                            [
+                                                records_of(301, [port(85)]),
+                                                records_of(301, [port(86)]),
+                                            ],
+                                        )
+                                    ),
+                                ]
+                            ],
+                        ),
+                    ]
+                )
+            ],
+        )
+    )
+
+    only_basic, only_sub, only_multi = (
+        [(291, VARIABLE)],
+        [(292, VARIABLE)],
+        [(293, VARIABLE)],
+    )
+    protocol = [(4, 1)]
+    out.append(
+        case(
+            "rfc6313_5_5_set_padding_after_lists",
+            "RFC 6313 sections 4.5.1 to 4.5.3; RFC 7011 section 3.3.1",
+            "Set padding after records of a template that holds only a "
+            "list. Padding is shorter than any record the Set may hold, "
+            "and a record of one variable-length list is never shorter "
+            "than its length octet and the list's own header: six octets "
+            "for a basicList, four for a subTemplateList, two for a "
+            "subTemplateMultiList. So the two zero octets after the "
+            "basicList and after the subTemplateList, and the one after "
+            "the subTemplateMultiList, are padding: each Data Set holds one "
+            "record.",
+            [
+                message(
+                    [
+                        templates(
+                            template(301, port_only),
+                            template(302, protocol),
+                            template(256, only_basic),
+                            template(257, only_sub),
+                            template(258, only_multi),
+                        ),
+                        data(
+                            256,
+                            names(only_basic),
+                            [[short(basic_list(all_of, (8, 4), [IP("192.0.2.1")]))]],
+                            padding=b"\0\0",
+                        ),
+                        data(
+                            257,
+                            names(only_sub),
+                            [[short(sub_template_list(all_of, 301, [port(80)]))]],
+                            padding=b"\0\0",
+                        ),
+                        data(
+                            258,
+                            names(only_multi),
+                            [
+                                [
+                                    short(
+                                        sub_template_multi_list(
+                                            all_of,
+                                            [
+                                                records_of(
+                                                    302,
+                                                    [
+                                                        record(
+                                                            names(protocol), [U(6, 1)]
+                                                        )
+                                                    ],
+                                                )
+                                            ],
+                                        )
+                                    )
+                                ]
+                            ],
+                            padding=b"\0",
+                        ),
+                    ]
+                )
+            ],
+            tshark={"cflow.flowset_length": ["44", "16", "12", "12"]},
+            deviation="rustflow counts a variable-length field as one octet "
+            "when it works out the shortest record of a template, so it "
+            "reads each padding octet after such a record as one more "
+            "record, holding an empty list, and writes a flow for it.",
+        )
+    )
+
+    return out
+
+
+def malformed_structured_data() -> list[Case]:
+    """RFC 6313 says what an exporter sends, not what a collector does
+    with a list that breaks it. These cases state rustflow's behaviour."""
+    out = []
+    all_of = 3
+
+    port_only = [(7, 2)]
+    port = lambda number: record(names(port_only), [U(number, 2)])
+    kept = lambda octets: short(HEX(octets))
+    ports = short(basic_list(all_of, (7, 2), [U(80, 2)]))
+    records = short(sub_template_list(all_of, 301, [port(443)]))
+    groups = short(sub_template_multi_list(all_of, [records_of(301, [port(8080)])]))
+
+    def not_decoded(template_id: int, rows: bytes) -> Pair:
+        wire = u8(all_of) + u16(template_id) + rows
+        return short(Pair(wire, sub_listed(all_of, template_id, data=rows)))
+
+    lists = [
+        # basicList: no octets at all; cut inside the Element Length; cut
+        # inside the enterprise number; three octets of two-octet elements;
+        # a variable-length element longer than the list; elements of no
+        # octets with content after the header.
+        [kept(""), records, groups],
+        [kept("03000700"), records, groups],
+        [kept("03800500040000"), records, groups],
+        [kept("0300070002005001"), records, groups],
+        [kept("030052ffff09616263"), records, groups],
+        [kept("03000700000050"), records, groups],
+        # subTemplateList: no octets at all; cut inside the Template ID;
+        # three octets of two-octet records.
+        [ports, kept(""), groups],
+        [ports, kept("0301"), groups],
+        [ports, kept("03012d005001"), groups],
+        # subTemplateMultiList: no octets at all; a group longer than the
+        # list; three octets after the last group; a group of three
+        # octets of two-octet records, before a well-formed group.
+        [ports, records, kept("")],
+        [ports, records, kept("03012d00280050")],
+        [ports, records, kept("03012d00060050012d00")],
+        [ports, records, kept("03012d0007005001012d000601bb")],
+        # A Template ID no template can have, and a template whose records
+        # take no octets: not malformed, but not decoded.
+        [ports, not_decoded(2, u16(80)), groups],
+        [ports, not_decoded(303, b""), groups],
+        [ports, records, groups],
+    ]
+    holding = [(10, 4), (291, VARIABLE), (292, VARIABLE), (293, VARIABLE), (14, 4)]
+    count = len(lists)
+    out.append(
+        case(
+            "rfc6313_malformed_lists",
+            "RFC 6313 sections 4.5.1 to 4.5.3 and 12 (robustness)",
+            "Lists an exporter must not send, each in a record with two "
+            "well-formed lists: a basicList, a subTemplateList and a "
+            "subTemplateMultiList of no octets, cut inside their header, "
+            "or with content that does not end on an element, a record or "
+            "a group. rustflow keeps the whole field as octets and reads "
+            "the other fields of the record and the records after it. A "
+            "subTemplateList naming Template ID 2, which no template can "
+            "have, or a template whose records take no octets, is reported "
+            "with its Template ID and octets. The last record holds three "
+            "well-formed lists.",
+            [
+                message(
+                    [
+                        templates(
+                            template(301, port_only),
+                            template(303, [(210, 0)]),
+                            template(256, holding),
+                        ),
+                        data(
+                            256,
+                            names(holding),
+                            [
+                                [U(number, 4), *fields, U(100 + number, 4)]
+                                for number, fields in enumerate(lists, start=1)
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={
+                "cflow.inputint": [str(n) for n in range(1, count + 1)],
+                "cflow.outputint": [str(n) for n in range(101, count + 101)],
+            },
+            clean=False,
+        )
+    )
+
+    with_groups = [(10, 4), (293, VARIABLE), (14, 4)]
+    one_port = records_of(301, [port(80)])
+
+    def after_a_group_of(length: int) -> bytes:
+        return u8(all_of) + u16(301) + u16(length) + one_port.wire
+
+    read = multi_listed(all_of, [group(301, []), one_port.text])
+    out.append(
+        case(
+            "rfc6313_4_5_3_data_records_length",
+            "RFC 6313 section 4.5.3 and erratum 3232 (robustness)",
+            "The Data Records Length of a group without records. The RFC "
+            "as published sets it to zero; erratum 3232 corrects that to "
+            "four, the length of the group's own header, and calls a "
+            "length under four invalid. rustflow reads a length of zero as "
+            "a group without records, like a length of four, and goes on "
+            "to the next group, so that an exporter built from the "
+            "published text is read; a list with a length of one, two or "
+            "three is kept as octets.",
+            [
+                message(
+                    [
+                        templates(template(301, port_only), template(256, with_groups)),
+                        data(
+                            256,
+                            names(with_groups),
+                            [
+                                [
+                                    U(1, 4),
+                                    short(Pair(after_a_group_of(0), read)),
+                                    U(11, 4),
+                                ],
+                                [U(2, 4), kept(after_a_group_of(1)), U(12, 4)],
+                                [U(3, 4), kept(after_a_group_of(2)), U(13, 4)],
+                                [U(4, 4), kept(after_a_group_of(3)), U(14, 4)],
+                                [
+                                    U(5, 4),
+                                    short(Pair(after_a_group_of(4), read)),
+                                    U(15, 4),
+                                ],
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={
+                "cflow.inputint": ["1", "2", "3", "4", "5"],
+                "cflow.outputint": ["11", "12", "13", "14", "15"],
+            },
+        )
+    )
+
+    def nested(levels: int, innermost: Pair) -> Pair:
+        """`innermost` inside `levels` basicLists, one in the other."""
+        value = innermost
+        for _ in range(levels):
+            value = basic_list(all_of, (291, VARIABLE), [long(value)])
+        return value
+
+    innermost = basic_list(all_of, (7, 2), [U(80, 2)])
+    deep = [(10, 4), (291, VARIABLE)]
+    out.append(
+        case(
+            "rfc6313_5_2_nesting_limit",
+            "RFC 6313 sections 5.2 and 12 (robustness)",
+            "The RFC sets no limit on lists inside lists; rustflow reads "
+            "them eight deep. A basicList of a port inside seven "
+            "basicLists is read to the port. With one more list around "
+            "it, the eight outer lists are read and the ninth, innermost "
+            "one is kept as octets.",
+            [
+                message(
+                    [
+                        templates(template(256, deep)),
+                        data(
+                            256,
+                            names(deep),
+                            [
+                                [U(1, 4), long(nested(7, innermost))],
+                                [U(2, 4), long(nested(8, HEX(innermost.wire)))],
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={"cflow.inputint": ["1", "2"]},
+        )
+    )
+
+    return out
+
+
 def more_type_information() -> list[Case]:
     """RFC 5610: what a type record may and may not change."""
     UNSIGNED32, STRING, IPV4 = 3, 13, 18
@@ -3144,6 +5196,469 @@ def more_type_information() -> list[Case]:
                         data(257, names(late), [[U(2, 4)]]),
                     ]
                 )
+            ],
+        )
+    )
+
+    figure_1 = [
+        (150, 4),
+        (8, 4),
+        (12, 4),
+        (7, 2),
+        (11, 2),
+        (85, 4),
+        (14, 1, PEN),
+        (15, 1, PEN),
+        (4, 1),
+    ]
+    figure_2_scope = [(346, 4), (303, 2)]
+    figure_2 = [(339, 1), (344, 1), (341, VARIABLE)]
+    out.append(
+        case(
+            "rfc5610_appendix_a_example",
+            "RFC 5610 appendix A",
+            "The appendix's example, with 32473 as the enterprise. The "
+            "template of figure 1, 52 octets, has the enterprise-specific "
+            "elements 14 and 15, of one octet each. The type options "
+            "template of figure 2, 30 octets with the field count of "
+            "erratum 4731, has privateEnterpriseNumber before "
+            "informationElementId in its scope. The two type records of "
+            "figure 3, 50 octets, say that both elements are an unsigned8 "
+            "with the semantics flags, and have the Enterprise bit set in "
+            "informationElementId. A flow record follows: its two flag "
+            "elements are read as numbers and do not keep their octets.",
+            [
+                message(
+                    [
+                        templates(template(256, figure_1)),
+                        options_templates(
+                            options_template(257, figure_2_scope, figure_2)
+                        ),
+                        options_data(
+                            257,
+                            names(figure_2_scope + figure_2),
+                            [
+                                [
+                                    U(PEN, 4),
+                                    U(0x8000 | element, 2),
+                                    U(UNSIGNED8, 1),
+                                    U(FLAGS, 1),
+                                    short(STR(label)),
+                                ]
+                                for element, label in [
+                                    (14, "initialTCPFlags"),
+                                    (15, "unionTCPFlags"),
+                                ]
+                            ],
+                        ),
+                        data(
+                            256,
+                            names(figure_1),
+                            [
+                                [
+                                    Pair(u32(1_700_000_000), "2023-11-14T22:13:20"),
+                                    IP("192.0.2.1"),
+                                    IP("198.51.100.1"),
+                                    U(49152, 2),
+                                    U(443, 2),
+                                    U(1500, 4),
+                                    U(0x02, 1),
+                                    U(0x1B, 1),
+                                    U(6, 1),
+                                ]
+                            ],
+                        ),
+                    ]
+                )
+            ],
+            tshark={"cflow.flowset_length": ["52", "30", "50", "27"]},
+        )
+    )
+
+    # One element for each value of table 1, numbered 100 and the value.
+    table_1 = [
+        HEX("010203"),
+        U(255, 1),
+        U(65535, 2),
+        U(2**32 - 1, 4),
+        U(2**64 - 1, 8),
+        S(-1, 1),
+        S(-2, 2),
+        S(-3, 4),
+        S(-4, 8),
+        F32(1.5),
+        F64(-0.5),
+        Pair(b"\x01", True),
+        MAC("02:00:00:00:00:ab"),
+        STR("hello"),
+        Pair(u32(1_700_000_000), "2023-11-14T22:13:20"),
+        Pair((1_700_000_000_123).to_bytes(8, "big"), "2023-11-14T22:13:20.123"),
+        ntp(1_700_000_000, 0x8000_0000, "2023-11-14T22:13:20.500000"),
+        ntp(1_700_000_000, 0x4000_0000, "2023-11-14T22:13:20.250000000"),
+        IP("192.0.2.1"),
+        IP("2001:db8::1"),
+    ]
+    typed = [(100 + t, len(value.wire), PEN) for t, value in enumerate(table_1)]
+    out.append(
+        case(
+            "rfc5610_3_1_data_types",
+            "RFC 5610 sections 3.1 and 3.10",
+            "A type record for each of the twenty data types of table 1, "
+            "octetArray (0) to ipv6Address (19), all with the semantics "
+            "default, which is valid for every type. A record with one "
+            "element of each follows: each value is read by the type its "
+            "record gave.",
+            [
+                message(
+                    [
+                        type_template,
+                        options_data(
+                            256,
+                            keys,
+                            [
+                                described(100 + t, PEN, t, DEFAULT)
+                                for t in range(len(table_1))
+                            ],
+                        ),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(257, typed)),
+                        data(257, names(typed), [table_1]),
+                    ],
+                    sequence_number=20,
+                ),
+            ],
+        )
+    )
+
+    table_4 = [
+        (339, 1),
+        (344, 1),
+        (345, 2),
+        (342, 8),
+        (343, 8),
+        (341, VARIABLE),
+        (340, VARIABLE),
+    ]
+    PACKETS = 3
+    without_semantics = [(339, 1)]
+    counted = [(31, 4, PEN), (32, 4, PEN), (33, 4, PEN), (34, 4, PEN)]
+    out.append(
+        case(
+            "rfc5610_3_9_table_4",
+            "RFC 5610 sections 3.2 to 3.7, 3.9 and 4",
+            "A type options template with every element of table 4: data "
+            "type, semantics, units, the range and its end, name and "
+            "description. Its records are printed with all of them, and "
+            "the data type is what counts: element 31 is an unsigned32 "
+            "count of packets from 0 to 1000. So are element 32, whose "
+            "name holds a null character, which must not be and leaves "
+            "the rest of the record as it is, and element 33, whose name "
+            "is 300 octets long. A second template has the data type and "
+            "nothing else, which is allowed: element 34 is read by it too.",
+            [
+                message(
+                    [
+                        options_templates(
+                            options_template(256, scope, table_4),
+                            options_template(258, scope, without_semantics),
+                        ),
+                        options_data(
+                            256,
+                            names(scope + table_4),
+                            [
+                                [
+                                    *described(element, PEN, UNSIGNED32, QUANTITY),
+                                    U(PACKETS, 2),
+                                    U(0, 8),
+                                    U(1000, 8),
+                                    label,
+                                    short(STR("A count of packets.")),
+                                ]
+                                for element, label in [
+                                    (31, short(STR("examplePackets"))),
+                                    (32, short(STR("ab\0cd"))),
+                                    (33, long(STR("n" * 300))),
+                                ]
+                            ],
+                        ),
+                        options_data(
+                            258,
+                            names(scope + without_semantics),
+                            [[U(34, 2), U(PEN, 4), U(UNSIGNED32, 1)]],
+                        ),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(257, counted)),
+                        data(
+                            257,
+                            names(counted),
+                            [[U(7, 4), U(8, 4), U(9, 4), U(10, 4)]],
+                        ),
+                    ],
+                    sequence_number=4,
+                ),
+            ],
+        )
+    )
+
+    session = [(1, 4, PEN)]
+    out.append(
+        case(
+            "rfc5610_3_9_transport_session",
+            "RFC 5610 section 3.9",
+            "A type record counts for the transport session it is sent in. "
+            "The exporter at 192.0.2.1 describes element 1 of enterprise "
+            "32473 as an unsigned32. The exporter at 192.0.2.99 then sends "
+            "the element, which keeps its octets, and the first exporter "
+            "sends it, which is read as a number.",
+            [
+                message(
+                    [
+                        type_template,
+                        options_data(
+                            256, keys, [described(1, PEN, UNSIGNED32, QUANTITY)]
+                        ),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(257, session)),
+                        data(257, names(session), [[HEX("00000007")]]),
+                    ],
+                    src="192.0.2.99",
+                ),
+                message(
+                    [
+                        templates(template(257, session)),
+                        data(257, names(session), [[U(7, 4)]]),
+                    ],
+                    sequence_number=1,
+                ),
+            ],
+        )
+    )
+
+    in_domains = [(1, 4, PEN), (2, 4, PEN)]
+    out.append(
+        case(
+            "rfc5610_3_9_observation_domain",
+            "RFC 5610 section 3.9",
+            "A type record counts for the observation domain it is sent "
+            "in. Domain 1 describes elements 1 and 2 of enterprise 32473 "
+            "as unsigned32. Domain 2 describes element 2 as a string and "
+            "does not describe element 1. A record of domain 2 keeps the "
+            "octets of element 1 and has element 2 as a string; a record "
+            "of domain 1 has both as numbers.",
+            [
+                message(
+                    [
+                        type_template,
+                        options_data(
+                            256,
+                            keys,
+                            [
+                                described(1, PEN, UNSIGNED32, QUANTITY),
+                                described(2, PEN, UNSIGNED32, QUANTITY),
+                            ],
+                        ),
+                    ],
+                    domain=1,
+                ),
+                message(
+                    [
+                        type_template,
+                        options_data(256, keys, [described(2, PEN, STRING, DEFAULT)]),
+                    ],
+                    domain=2,
+                ),
+                message(
+                    [
+                        templates(template(257, in_domains)),
+                        data(257, names(in_domains), [[HEX("00000007"), STR("abcd")]]),
+                    ],
+                    sequence_number=1,
+                    domain=2,
+                ),
+                message(
+                    [
+                        templates(template(257, in_domains)),
+                        data(257, names(in_domains), [[U(7, 4), U(0x61626364, 4)]]),
+                    ],
+                    sequence_number=2,
+                    domain=1,
+                ),
+            ],
+            deviation="rustflow keeps type records for the exporter and not "
+            "for each of its observation domains: domain 2 reads element 1 "
+            "by the record of domain 1, and element 2, which the two "
+            "domains describe differently, keeps its octets in both.",
+        )
+    )
+
+    ignored = [(51, 8, PEN), (52, 4, PEN)]
+    out.append(
+        case(
+            "rfc5610_3_10_ignored_records",
+            "RFC 5610 sections 3.9 and 3.10",
+            "A float64 described with the semantics flags is not a valid "
+            "combination: the record is ignored and element 51 keeps its "
+            "octets. An ignored record leaves nothing behind: element 52 "
+            "is described as a string with the semantics quantity, which "
+            "is ignored, and then as an unsigned32 quantity, which does "
+            "not conflict with it and takes effect.",
+            [
+                message(
+                    [
+                        type_template,
+                        options_data(
+                            256,
+                            keys,
+                            [
+                                described(51, PEN, FLOAT64, FLAGS),
+                                described(52, PEN, STRING, QUANTITY),
+                                described(52, PEN, UNSIGNED32, QUANTITY),
+                            ],
+                        ),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(257, ignored)),
+                        data(
+                            257,
+                            names(ignored),
+                            [[HEX(F64(1.5).wire), U(6, 4)]],
+                        ),
+                    ],
+                    sequence_number=3,
+                ),
+            ],
+        )
+    )
+
+    UNASSIGNED = 99
+    addresses = [(61, 4, PEN), (62, 4, PEN)]
+    out.append(
+        case(
+            "rfc5610_3_10_unassigned_semantics",
+            "RFC 5610 sections 3.6 and 3.10",
+            "Only the semantics default is valid for an ipv4Address. "
+            "Element 61 is described as one with the semantics 99, which "
+            "is not default and not a value of table 2: the record is "
+            "ignored and the element keeps its octets. Element 62, "
+            "described with default, is read as an address.",
+            [
+                message(
+                    [
+                        type_template,
+                        options_data(
+                            256,
+                            keys,
+                            [
+                                described(61, PEN, IPV4, UNASSIGNED),
+                                described(62, PEN, IPV4, DEFAULT),
+                            ],
+                        ),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(257, addresses)),
+                        data(
+                            257,
+                            names(addresses),
+                            [[HEX("c0000205"), IP("192.0.2.6")]],
+                        ),
+                    ],
+                    sequence_number=2,
+                ),
+            ],
+            deviation="rustflow reads a semantics value it does not know "
+            "as a record without semantics, which is valid for every "
+            "type: element 61 is read as the address 192.0.2.5.",
+        )
+    )
+
+    by_process = [(144, 4)]
+    name_only = [(341, VARIABLE)]
+    unusable = [
+        (41, 4, PEN),
+        (42, 6, PEN),
+        (43, 3, PEN),
+        (44, 2, PEN),
+        (45, 4, PEN),
+        (46, 4, PEN),
+    ]
+    out.append(
+        case(
+            "rfc5610_3_9_type_records_without_effect",
+            "RFC 5610 sections 3.1 and 3.9 (robustness)",
+            "Type records the RFC does not say how to read; the results "
+            "are rustflow's behaviour. Element 41 is described with the "
+            "data type 99, which table 1 does not have. Element 42 is "
+            "described as an ipv4Address and sent in 6 octets, and "
+            "element 43 as a float64 and sent in 3. Element 45 is "
+            "described by a record whose template has "
+            "informationElementId and privateEnterpriseNumber outside "
+            "the scope, and element 46 by one with a name and no data "
+            "type. All five keep their octets. Element 44, an unsigned32 "
+            "sent in 2 octets, is a reduced-size encoding and is read as "
+            "a number.",
+            [
+                message(
+                    [
+                        type_template,
+                        options_templates(
+                            options_template(258, by_process, scope + options),
+                            options_template(259, scope, name_only),
+                        ),
+                        options_data(
+                            256,
+                            keys,
+                            [
+                                described(41, PEN, UNASSIGNED, DEFAULT),
+                                described(42, PEN, IPV4, DEFAULT),
+                                described(43, PEN, FLOAT64, QUANTITY),
+                                described(44, PEN, UNSIGNED32, QUANTITY),
+                            ],
+                        ),
+                        options_data(
+                            258,
+                            names(by_process + scope + options),
+                            [[U(1, 4), *described(45, PEN, UNSIGNED32, QUANTITY)]],
+                        ),
+                        options_data(
+                            259,
+                            names(scope + name_only),
+                            [[U(46, 2), U(PEN, 4), short(STR("exampleName"))]],
+                        ),
+                    ]
+                ),
+                message(
+                    [
+                        templates(template(257, unusable)),
+                        data(
+                            257,
+                            names(unusable),
+                            [
+                                [
+                                    HEX("00000004"),
+                                    HEX("c00002010000"),
+                                    HEX("000007"),
+                                    U(7, 2),
+                                    HEX("00000005"),
+                                    HEX("00000006"),
+                                ]
+                            ],
+                        ),
+                    ],
+                    sequence_number=6,
+                ),
             ],
         )
     )
@@ -3539,6 +6054,81 @@ def flow_values() -> list[Case]:
         )
     )
 
+    scopes = [
+        ((149, 4), U(5, 4)),
+        ((144, 4), U(6, 4)),
+        ((143, 4), U(7, 4)),
+        ((145, 2), U(256, 2)),
+        ((141, 4), U(9, 4)),
+        ((130, 4), IP("192.0.2.1")),
+        ((131, 16), IP("2001:db8::1")),
+        ((10, 4), U(3, 4)),
+    ]
+
+    def a_flow(template_id: int) -> Pair:
+        row = v4_row("192.0.2.10", "198.51.100.20", 1, template_id)
+        return data(template_id, names(V4), [row])
+
+    def scoped(domain: int, elsewhere: int) -> list[tuple[Datagram, dict]]:
+        """A sampling interval under each scope in turn, sent in `domain`
+        with a flow of template 256 and one of 257, and after each a flow
+        of domain 9, which has sent `elsewhere` flows before."""
+        packets = [
+            message([templates(template(256, V4), template(257, V4))], domain=domain)
+        ]
+        for i, (scope, value) in enumerate(scopes):
+            packets.append(
+                message(
+                    [
+                        options_templates(
+                            options_template(300 + i, [scope], [(34, 4)]),
+                            padding=b"\0\0",
+                        ),
+                        options_data(
+                            300 + i,
+                            names([scope, (34, 4)]),
+                            [[value, U(100 + i, 4)]],
+                        ),
+                        a_flow(256),
+                        a_flow(257),
+                    ],
+                    domain=domain,
+                    sequence_number=3 * i,
+                )
+            )
+            packets.append(
+                message(
+                    [templates(template(256, V4)), a_flow(256)],
+                    domain=9,
+                    sequence_number=elsewhere + i,
+                )
+            )
+        return packets
+
+    out.append(
+        case(
+            "s3_4_2_1_scope_elements",
+            "RFC 7011 section 3.4.2.1",
+            "The eight elements a collector should support as scope, each "
+            "the scope of an options record that states a sampling "
+            "interval, 100 under the first to 107 under the last. After "
+            "each, a flow of template 256 and one of 257 in the same "
+            "domain, and a flow in domain 9. Sent in domain 5: under "
+            "observationDomainId (naming 5), exportingProcessId, "
+            "meteringProcessId and the exporter's IPv4 and IPv6 address "
+            "the rate is the domain's; under templateId (naming 256) it is "
+            "that of the flows of template 256 alone; lineCardId and "
+            "ingressInterface are part of a domain, so no flow takes "
+            "theirs; domain 9 takes none. Then the same in domain 0, which "
+            "stands for no domain in particular: the record naming domain "
+            "5 is about domain 5, the exporting process and the "
+            "exporter's addresses are the whole exporter, so domain 9 "
+            "takes their rates, and a metering process is of the domain "
+            "it is sent in.",
+            [*scoped(5, 0), *scoped(0, len(scopes))],
+        )
+    )
+
     return out
 
 
@@ -3884,6 +6474,171 @@ def rfc5473() -> list[Case]:
             ],
         )
     )
+
+    set_1 = define(256, ports, [[U(1, 8), U(1001, 2), U(80, 2)]])
+    out.append(
+        case(
+            "rfc5473_6_1_refresh",
+            "RFC 5473 section 6.1",
+            "Common properties that the exporter sends again within their "
+            "lifetime are not expired: set 1 is sent, and sent again 599 "
+            "seconds later with its templates. A flow 599 seconds after "
+            "that, 1198 seconds after the set was first sent, has its ports.",
+            [
+                message([*plain, *set_1]),
+                after(599, message([*plain, *set_1], sequence_number=1)),
+                after(599, message([naming(1)], sequence_number=2)),
+            ],
+        )
+    )
+
+    out.append(
+        case(
+            "rfc5473_6_1_redefined_with_other_elements",
+            "RFC 5473 section 6.1",
+            "A set sent again with a definition that differs replaces the "
+            "one before it: set 1 is a pair of ports, and is then sent as a "
+            "source address alone. The flow that names it after that has "
+            "the address and no port.",
+            [
+                message([*plain, *set_1, naming(1)]),
+                message(
+                    [
+                        *define(258, [(8, 4)], [[U(1, 8), IP("192.0.2.7")]]),
+                        naming(1),
+                    ],
+                    sequence_number=2,
+                ),
+            ],
+        )
+    )
+
+    highest = 2**64 - 1
+    reduced = [(137, 2), (1, 4)]
+    out.append(
+        case(
+            "rfc5473_5_id_values",
+            "RFC 5473 sections 5 and 8.2",
+            "A commonPropertiesId is any number of 64 bits, and the same "
+            "number in whatever length it is sent. A flow names set 2^64-1, "
+            "the highest. Set 300 is defined with its ID in 8 octets and "
+            "named by a flow whose template gives the ID 2 octets. Each "
+            "flow has the ports of its set.",
+            [
+                message(
+                    [
+                        templates(template(257, named), template(258, reduced)),
+                        *define(
+                            256,
+                            ports,
+                            [
+                                [U(highest, 8), U(1001, 2), U(80, 2)],
+                                [U(300, 8), U(1002, 2), U(443, 2)],
+                            ],
+                        ),
+                        data(257, names(named), [[U(highest, 8), U(100, 4)]]),
+                        data(258, names(reduced), [[U(300, 2), U(200, 4)]]),
+                    ]
+                )
+            ],
+        )
+    )
+
+    out.append(
+        case(
+            "rfc5473_6_withdrawal_in_one_domain",
+            "RFC 5473 sections 5 and 6",
+            "A withdrawal counts for the observation domain it is sent in. "
+            "Domains 0 and 9 each define a set 1, and domain 0 withdraws its "
+            "own with the record of figure 18. A flow of domain 9 that names "
+            "set 1 still has its ports.",
+            [
+                message([*plain, *set_1]),
+                message(
+                    [*plain, *define(256, ports, [[U(1, 8), U(1004, 2), U(53, 2)]])],
+                    domain=9,
+                ),
+                message([*define(259, [], [[U(1, 8)]])], sequence_number=1),
+                message([naming(1)], sequence_number=1, domain=9),
+            ],
+        )
+    )
+
+    source_port = [(7, 2)]
+    before, behind = [(7, 2), ID, (1, 4)], [ID, (7, 2), (1, 4)]
+    port_then_set, set_then_port = [(11, 2), ID], [ID, (11, 2)]
+    out.append(
+        case(
+            "rfc5473_7_2_ordering",
+            "RFC 5473 section 7.2 (robustness)",
+            "The elements of a set take the place of the ID that names it, "
+            "in their order. An element that is both beside the ID and in "
+            "the set, which the RFC does not provide for, shows it: as with "
+            "any element a record holds twice, rustflow gives the flow the "
+            "later value. Set 1 is a source port, 2222. A record with the "
+            "port 1111 and then the ID has 2222, and one with the ID and "
+            "then the port has 1111. Likewise inside a set: set 10 is the "
+            "destination port 80, set 20 is the port 443 and then set 10, "
+            "set 30 is set 10 and then the port 443. A flow that names set "
+            "20 has port 80, and one that names set 30 has 443.",
+            [
+                message(
+                    [
+                        *define(256, source_port, [[U(1, 8), U(2222, 2)]]),
+                        templates(template(258, before), template(259, behind)),
+                        data(258, names(before), [[U(1111, 2), U(1, 8), U(100, 4)]]),
+                        data(259, names(behind), [[U(1, 8), U(1111, 2), U(200, 4)]]),
+                    ]
+                ),
+                message(
+                    [
+                        *define(260, [(11, 2)], [[U(10, 8), U(80, 2)]]),
+                        *define(261, port_then_set, [[U(20, 8), U(443, 2), U(10, 8)]]),
+                        *define(262, set_then_port, [[U(30, 8), U(10, 8), U(443, 2)]]),
+                        *plain,
+                        data(
+                            257,
+                            names(named),
+                            [[U(20, 8), U(300, 4)], [U(30, 8), U(400, 4)]],
+                        ),
+                    ],
+                    sequence_number=3,
+                ),
+            ],
+        )
+    )
+
+    out.append(
+        case(
+            "rfc5473_7_1_overlapping_sets",
+            "RFC 5473 section 7.1 (robustness)",
+            "The sets a record names must have no element in common. Sets 1 "
+            "and 2 both hold a source port, 2222 and 3333: rustflow gives a "
+            "flow the port of the set it names last. The record that names "
+            "1 and then 2 has 3333, and the one that names 2 and then 1 has "
+            "2222.",
+            [
+                message(
+                    [
+                        *define(
+                            256,
+                            source_port,
+                            [[U(1, 8), U(2222, 2)], [U(2, 8), U(3333, 2)]],
+                        ),
+                        templates(template(258, pair)),
+                        data(
+                            258,
+                            names(pair),
+                            [
+                                [U(1, 8), U(2, 8), U(300, 4)],
+                                [U(2, 8), U(1, 8), U(400, 4)],
+                            ],
+                        ),
+                    ]
+                )
+            ],
+        )
+    )
     return out
 
 
@@ -3897,11 +6652,15 @@ def cases() -> list[Case]:
         *section_7(),
         *section_8(),
         *section_9(),
+        *section_10(),
         *structured_data(),
         *type_information(),
         *padding_and_malformed_templates(),
         *encodings(),
         *more_structured_data(),
+        *structured_data_examples(),
+        *structured_data_rules(),
+        *malformed_structured_data(),
         *more_type_information(),
         *rfc5471(),
         *flow_values(),

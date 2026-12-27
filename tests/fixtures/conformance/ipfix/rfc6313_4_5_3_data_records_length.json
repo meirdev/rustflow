@@ -1,0 +1,142 @@
+{
+  "reference": "RFC 6313 section 4.5.3 and erratum 3232 (robustness)",
+  "description": "The Data Records Length of a group without records. The RFC as published sets it to zero; erratum 3232 corrects that to four, the length of the group's own header, and calls a length under four invalid. rustflow reads a length of zero as a group without records, like a length of four, and goes on to the next group, so that an exporter built from the published text is read; a list with a length of one, two or three is kept as octets.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 148,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 301,
+                "fields": [{ "information_element_id": 7, "field_length": 2 }]
+              },
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 10, "field_length": 4 },
+                  { "information_element_id": 293, "field_length": 65535 },
+                  { "information_element_id": 14, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "ingressInterface": 1,
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": []
+                    },
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 80 }]
+                    }
+                  ]
+                },
+                "egressInterface": 11
+              },
+              {
+                "ingressInterface": 2,
+                "subTemplateMultiList": "03012d0001012d00060050",
+                "egressInterface": 12
+              },
+              {
+                "ingressInterface": 3,
+                "subTemplateMultiList": "03012d0002012d00060050",
+                "egressInterface": 13
+              },
+              {
+                "ingressInterface": 4,
+                "subTemplateMultiList": "03012d0003012d00060050",
+                "egressInterface": 14
+              },
+              {
+                "ingressInterface": 5,
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": []
+                    },
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 80 }]
+                    }
+                  ]
+                },
+                "egressInterface": 15
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 1,
+      "out_if": 11
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 2,
+      "out_if": 12
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 3,
+      "out_if": 13
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 4,
+      "out_if": 14
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 5,
+      "out_if": 15
+    }
+  ],
+  "tshark": {
+    "cflow.inputint": ["1", "2", "3", "4", "5"],
+    "cflow.outputint": ["11", "12", "13", "14", "15"]
+  }
+}

@@ -411,6 +411,47 @@ mod tests {
         assert_eq!(start(&packet), [0, 9, 0, 77]);
     }
 
+    /// RFC 3954 erratum 2096: padding is shorter than any record of the
+    /// FlowSet.
+    #[test]
+    fn a_flow_set_is_padded_only_by_less_than_a_record() {
+        let flow_set = |field_length, record: Vec<Value>, records| {
+            let template = Arc::new(Template {
+                template_id: 256,
+                fields: vec![FieldSpecifier {
+                    information_element_id: 1,
+                    field_length,
+                    enterprise_number: None,
+                }],
+            });
+            let packet = Packet {
+                header: Header {
+                    version: VERSION,
+                    count: records as u16,
+                    sys_uptime: 0,
+                    unix_secs: 0,
+                    sequence_number: 0,
+                    source_id: 0,
+                },
+                flow_sets: vec![FlowSet::Data(DataSet {
+                    template,
+                    records: vec![record; records],
+                })],
+            };
+            let mut out = Vec::new();
+            encode_packet(&mut out, &packet, &Registry::iana()).unwrap();
+            out[20..].to_vec()
+        };
+        assert_eq!(
+            flow_set(1, vec![Value::Unsigned64(6)], 5),
+            [1, 0, 0, 9, 6, 6, 6, 6, 6]
+        );
+        assert_eq!(
+            flow_set(5, vec![Value::Unsigned64(6)], 1),
+            [1, 0, 0, 12, 0, 0, 0, 0, 6, 0, 0, 0]
+        );
+    }
+
     #[test]
     fn values_of_another_type_are_refused() {
         // For the system scope and octetDeltaCount.

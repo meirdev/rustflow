@@ -1,0 +1,128 @@
+{
+  "reference": "RFC 3954 section 8",
+  "description": "The field types of section 8 that no other case sends, each at the length the RFC gives it (4 where the length is N): MUL_DST_PKTS and MUL_DST_BYTES, MUL_IGMP_TYPE, ENGINE_TYPE and ENGINE_ID, TOTAL_BYTES_EXP, MPLS_TOP_LABEL_TYPE and MPLS_TOP_LABEL_IP_ADDR, FLOW_SAMPLER_ID, FLOW_SAMPLER_MODE and FLOW_SAMPLER_RANDOM_INTERVAL in a data record (the interval is the record's own sampling rate), DST_TOS, DST_VLAN, BGP_IPV6_NEXT_HOP, IPV6_OPTION_HEADERS and MPLS_LABEL_2 to MPLS_LABEL_10, which keep their three octets.",
+  "datagrams": 2,
+  "expected": [
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 1,
+        "sys_uptime": 3600000,
+        "unix_secs": 1700000000,
+        "sequence_number": 0,
+        "source_id": 0,
+        "flow_sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 19, "field_length": 4 },
+                  { "information_element_id": 20, "field_length": 4 },
+                  { "information_element_id": 33, "field_length": 1 },
+                  { "information_element_id": 38, "field_length": 1 },
+                  { "information_element_id": 39, "field_length": 1 },
+                  { "information_element_id": 40, "field_length": 4 },
+                  { "information_element_id": 46, "field_length": 1 },
+                  { "information_element_id": 47, "field_length": 4 },
+                  { "information_element_id": 48, "field_length": 1 },
+                  { "information_element_id": 49, "field_length": 1 },
+                  { "information_element_id": 50, "field_length": 4 },
+                  { "information_element_id": 55, "field_length": 1 },
+                  { "information_element_id": 59, "field_length": 2 },
+                  { "information_element_id": 63, "field_length": 16 },
+                  { "information_element_id": 64, "field_length": 4 },
+                  { "information_element_id": 71, "field_length": 3 },
+                  { "information_element_id": 72, "field_length": 3 },
+                  { "information_element_id": 73, "field_length": 3 },
+                  { "information_element_id": 74, "field_length": 3 },
+                  { "information_element_id": 75, "field_length": 3 },
+                  { "information_element_id": 76, "field_length": 3 },
+                  { "information_element_id": 77, "field_length": 3 },
+                  { "information_element_id": 78, "field_length": 3 },
+                  { "information_element_id": 79, "field_length": 3 }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 1,
+        "sys_uptime": 3600000,
+        "unix_secs": 1700000000,
+        "sequence_number": 1,
+        "source_id": 0,
+        "flow_sets": [
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "postMCastPacketDeltaCount": 7,
+                "postMCastOctetDeltaCount": 700,
+                "igmpType": 17,
+                "engineType": 1,
+                "engineId": 2,
+                "exportedOctetTotalCount": 123456,
+                "mplsTopLabelType": 5,
+                "mplsTopLabelIPv4Address": "192.0.2.77",
+                "samplerId": 3,
+                "samplerMode": 2,
+                "samplerRandomInterval": 512,
+                "postIpClassOfService": 40,
+                "postVlanId": 200,
+                "bgpNextHopIPv6Address": "2001:db8::99",
+                "ipv6ExtensionHeaders": 320,
+                "mplsLabelStackSection2": "000650",
+                "mplsLabelStackSection3": "000660",
+                "mplsLabelStackSection4": "000670",
+                "mplsLabelStackSection5": "000680",
+                "mplsLabelStackSection6": "000690",
+                "mplsLabelStackSection7": "0006a0",
+                "mplsLabelStackSection8": "0006b0",
+                "mplsLabelStackSection9": "0006c0",
+                "mplsLabelStackSection10": "0006d1"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "NETFLOW_V9",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "observation_domain_id": 0,
+      "dst_vlan": 200,
+      "bgp_next_hop": "2001:db8::99",
+      "sampling_rate": 512,
+      "etype": 2048
+    }
+  ],
+  "tshark": {
+    "cflow.mulpackets": ["7"],
+    "cflow.muloctets": ["700"],
+    "cflow.igmp_type": ["17"],
+    "cflow.engine_type": ["1"],
+    "cflow.engine_id": ["2"],
+    "cflow.octetsexp": ["123456"],
+    "cflow.toplabeltype": ["5"],
+    "cflow.toplabeladdr": ["192.0.2.77"],
+    "cflow.sampler_id": ["3"],
+    "cflow.sampler_mode": ["2"],
+    "cflow.sampler_random_interval": ["512"],
+    "cflow.post_tos": ["0x28"],
+    "cflow.post_vlanid": ["200"],
+    "cflow.bgpnexthopv6": ["2001:db8::99"]
+  }
+}

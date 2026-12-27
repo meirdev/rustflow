@@ -1,0 +1,191 @@
+{
+  "reference": "RFC 5610 sections 3.1 and 3.9 (robustness)",
+  "description": "Type records the RFC does not say how to read; the results are rustflow's behaviour. Element 41 is described with the data type 99, which table 1 does not have. Element 42 is described as an ipv4Address and sent in 6 octets, and element 43 as a float64 and sent in 3. Element 45 is described by a record whose template has informationElementId and privateEnterpriseNumber outside the scope, and element 46 by one with a name and no data type. All five keep their octets. Element 44, an unsigned32 sent in 2 octets, is a reduced-size encoding and is read as a number.",
+  "datagrams": 2,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 166,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "scope_fields": [
+                  { "information_element_id": 303, "field_length": 2 },
+                  { "information_element_id": 346, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 339, "field_length": 1 },
+                  { "information_element_id": 344, "field_length": 1 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 258,
+                "scope_fields": [
+                  { "information_element_id": 144, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 303, "field_length": 2 },
+                  { "information_element_id": 346, "field_length": 4 },
+                  { "information_element_id": 339, "field_length": 1 },
+                  { "information_element_id": 344, "field_length": 1 }
+                ]
+              },
+              {
+                "template_id": 259,
+                "scope_fields": [
+                  { "information_element_id": 303, "field_length": 2 },
+                  { "information_element_id": 346, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 341, "field_length": 65535 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 256,
+            "records": [
+              {
+                "informationElementId": 41,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 99,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 42,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 18,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 43,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 10,
+                "informationElementSemantics": 1
+              },
+              {
+                "informationElementId": 44,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 3,
+                "informationElementSemantics": 1
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 258,
+            "records": [
+              {
+                "exportingProcessId": 1,
+                "informationElementId": 45,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 3,
+                "informationElementSemantics": 1
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 259,
+            "records": [
+              {
+                "informationElementId": 46,
+                "privateEnterpriseNumber": 32473,
+                "informationElementName": "exampleName"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 99,
+        "export_time": 1700000000,
+        "sequence_number": 6,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 257,
+                "fields": [
+                  {
+                    "information_element_id": 41,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 42,
+                    "field_length": 6,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 43,
+                    "field_length": 3,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 44,
+                    "field_length": 2,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 45,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 46,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "32473/41": "00000004",
+                "32473/42": "c00002010000",
+                "32473/43": "000007",
+                "32473/44": 7,
+                "32473/45": "00000005",
+                "32473/46": "00000006"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 6,
+      "observation_domain_id": 0
+    }
+  ]
+}

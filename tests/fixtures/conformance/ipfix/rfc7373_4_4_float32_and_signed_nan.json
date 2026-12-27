@@ -1,0 +1,130 @@
+{
+  "reference": "RFC 7373 section 4.4; RFC 7011 section 6.1.3",
+  "description": "The special strings \"NaN\", \"+inf\" and \"-inf\" in a float32 element, which an RFC 5610 type record describes since the IANA registry has none. Every not-a-number is \"NaN\", whatever its sign bit and payload: ff c0 00 01 as float32 and ff f8 00 00 00 00 00 01 as float64.",
+  "datagrams": 2,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 56,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "scope_fields": [
+                  { "information_element_id": 303, "field_length": 2 },
+                  { "information_element_id": 346, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 339, "field_length": 1 },
+                  { "information_element_id": 344, "field_length": 1 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 256,
+            "records": [
+              {
+                "informationElementId": 5,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 9,
+                "informationElementSemantics": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 72,
+        "export_time": 1700000000,
+        "sequence_number": 1,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 257,
+                "fields": [
+                  {
+                    "information_element_id": 5,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  }
+                ]
+              },
+              {
+                "template_id": 258,
+                "fields": [{ "information_element_id": 311, "field_length": 8 }]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              { "32473/5": "NaN" },
+              { "32473/5": "NaN" },
+              { "32473/5": "+inf" },
+              { "32473/5": "-inf" }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 258,
+            "records": [{ "samplingProbability": "NaN" }]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "observation_domain_id": 0
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "observation_domain_id": 0
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "observation_domain_id": 0
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "observation_domain_id": 0
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "observation_domain_id": 0
+    }
+  ]
+}

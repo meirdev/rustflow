@@ -1,6 +1,6 @@
 """What the NetFlow v9 and IPFIX parsers decide where the RFCs do not: how
-many empty fields a template may have, and when a conflict between two
-definitions of an element ends.
+many empty fields a template may have, how many templates an exporter may
+have, and when a conflict between two definitions of an element ends.
 
 The captures are built with the encoders of the conformance cases.
 """
@@ -8,6 +8,7 @@ The captures are built with the encoders of the conformance cases.
 import json
 import sys
 from dataclasses import replace
+from itertools import batched
 from pathlib import Path
 
 import pytest
@@ -123,3 +124,24 @@ def test_an_element_defined_in_two_ways_is_known_again_later(last_set):
     assert value([UNSIGNED8, SIGNED8]) == "ff"
     assert value([UNSIGNED8] + [SIGNED8] * 3) == "ff"
     assert value([UNSIGNED8] + [SIGNED8] * 4) == -1
+
+
+def test_one_template_too_many_takes_the_place_of_one_of_the_oldest(collect, tmp_path):
+    """An exporter's 4097th template makes room for itself by dropping one
+    of those nearest the end of their lifetime."""
+    ids = range(256, 256 + 4097)
+    templates = [ipfix.template(template_id, [(1, 4)]) for template_id in ids]
+    data = [ipfix.undecoded(template_id, U(1, 4).wire) for template_id in ids]
+    # A second apart, so the first message's templates are the oldest.
+    messages = [
+        ipfix.message([ipfix.templates(*some)]) for some in batched(templates, 1000)
+    ]
+    messages += [ipfix.message(list(some)) for some in batched(data, 1000)]
+    pcap = tmp_path / "capture.pcap"
+    write_pcap(pcap, [datagram for datagram, _ in messages])
+
+    lines = collect(pcap, "netflow", "--format", "raw").splitlines()
+    sets = [s for line in lines[5:] for s in json.loads(line)["packet"]["sets"]]
+    [dropped] = [s["set_id"] for s in sets if s["type"] == "undecoded"]
+    assert dropped in ids[:1000]
+    assert [s["type"] for s in sets].count("data") == 4096

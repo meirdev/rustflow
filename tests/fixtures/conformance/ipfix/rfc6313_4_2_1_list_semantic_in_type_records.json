@@ -1,0 +1,136 @@
+{
+  "reference": "RFC 6313 sections 4.1, 4.2.1 and 8; RFC 5610 section 3",
+  "description": "Enterprise-specific elements of the list types, described by type records: elements 9, 10 and 11 of enterprise 32473 as a basicList and a subTemplateList with the semantics list (6), and as a subTemplateMultiList with the default semantics (0). Their values are then read as lists of those types.",
+  "datagrams": 2,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 72,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 257,
+                "scope_fields": [
+                  { "information_element_id": 303, "field_length": 2 },
+                  { "information_element_id": 346, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 339, "field_length": 1 },
+                  { "information_element_id": 344, "field_length": 1 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 257,
+            "records": [
+              {
+                "informationElementId": 9,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 20,
+                "informationElementSemantics": 6
+              },
+              {
+                "informationElementId": 10,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 21,
+                "informationElementSemantics": 6
+              },
+              {
+                "informationElementId": 11,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 22,
+                "informationElementSemantics": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 84,
+        "export_time": 1700000000,
+        "sequence_number": 3,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 301,
+                "fields": [{ "information_element_id": 7, "field_length": 2 }]
+              },
+              {
+                "template_id": 256,
+                "fields": [
+                  {
+                    "information_element_id": 9,
+                    "field_length": 65535,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 10,
+                    "field_length": 65535,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 11,
+                    "field_length": 65535,
+                    "enterprise_number": 32473
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "32473/9": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 7, "field_length": 2 },
+                  "values": [80]
+                },
+                "32473/10": {
+                  "semantic": "allOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "32473/11": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 3,
+      "observation_domain_id": 0
+    }
+  ]
+}

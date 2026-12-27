@@ -1,0 +1,320 @@
+{
+  "reference": "RFC 5610 sections 3.1 and 3.10",
+  "description": "A type record for each of the twenty data types of table 1, octetArray (0) to ipv6Address (19), all with the semantics default, which is valid for every type. A record with one element of each follows: each value is read by the type its record gave.",
+  "datagrams": 2,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 208,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "scope_fields": [
+                  { "information_element_id": 303, "field_length": 2 },
+                  { "information_element_id": 346, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 339, "field_length": 1 },
+                  { "information_element_id": 344, "field_length": 1 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 256,
+            "records": [
+              {
+                "informationElementId": 100,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 0,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 101,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 1,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 102,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 2,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 103,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 3,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 104,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 4,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 105,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 5,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 106,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 6,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 107,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 7,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 108,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 8,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 109,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 9,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 110,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 10,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 111,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 11,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 112,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 12,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 113,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 13,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 114,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 14,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 115,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 15,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 116,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 16,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 117,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 17,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 118,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 18,
+                "informationElementSemantics": 0
+              },
+              {
+                "informationElementId": 119,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 19,
+                "informationElementSemantics": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 293,
+        "export_time": 1700000000,
+        "sequence_number": 20,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 257,
+                "fields": [
+                  {
+                    "information_element_id": 100,
+                    "field_length": 3,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 101,
+                    "field_length": 1,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 102,
+                    "field_length": 2,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 103,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 104,
+                    "field_length": 8,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 105,
+                    "field_length": 1,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 106,
+                    "field_length": 2,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 107,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 108,
+                    "field_length": 8,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 109,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 110,
+                    "field_length": 8,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 111,
+                    "field_length": 1,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 112,
+                    "field_length": 6,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 113,
+                    "field_length": 5,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 114,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 115,
+                    "field_length": 8,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 116,
+                    "field_length": 8,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 117,
+                    "field_length": 8,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 118,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 119,
+                    "field_length": 16,
+                    "enterprise_number": 32473
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "32473/100": "010203",
+                "32473/101": 255,
+                "32473/102": 65535,
+                "32473/103": 4294967295,
+                "32473/104": 18446744073709551615,
+                "32473/105": -1,
+                "32473/106": -2,
+                "32473/107": -3,
+                "32473/108": -4,
+                "32473/109": 1.5,
+                "32473/110": -0.5,
+                "32473/111": true,
+                "32473/112": "02:00:00:00:00:ab",
+                "32473/113": "hello",
+                "32473/114": "2023-11-14T22:13:20",
+                "32473/115": "2023-11-14T22:13:20.123",
+                "32473/116": "2023-11-14T22:13:20.500000",
+                "32473/117": "2023-11-14T22:13:20.250000000",
+                "32473/118": "192.0.2.1",
+                "32473/119": "2001:db8::1"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 20,
+      "observation_domain_id": 0
+    }
+  ]
+}

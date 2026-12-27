@@ -1,6 +1,6 @@
 {
-  "reference": "RFC 3954 section 9",
-  "description": "Data and options data arrive before their templates, which the collector must not assume to be in the same packet. A packet is printed as it was read, so the first two keep their FlowSets undecoded, as sent; once the templates arrive, data of the same templates is decoded.",
+  "reference": "RFC 3954 section 9 (robustness)",
+  "description": "Data and options data arrive before their templates, which the collector must not assume to be in the same packet. A packet is printed as it was read, so the first two keep their FlowSets undecoded, as sent; once the templates arrive, data of the same templates is decoded. Section 9 has a collector that can store the early records and decode them later (SHOULD); rustflow does not store them, and their flows are not written.",
   "datagrams": 4,
   "expected": [
     {

@@ -1,0 +1,74 @@
+{
+  "reference": "RFC 7011 sections 3.1 and 10.3 (robustness)",
+  "description": "A datagram holding two messages one after the other: a Template Set, then a Data Set of it. The RFC does not say whether a datagram may hold more than one message; rustflow reads the first by its Length and leaves the rest of the datagram unread, so the flow of the second message is not reported. The template of the first is kept: the next datagram's data is decoded.",
+  "datagrams": 2,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 40,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 36,
+        "export_time": 1700000000,
+        "sequence_number": 1,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.2",
+                "destinationIPv4Address": "198.51.100.2",
+                "packetDeltaCount": 2,
+                "octetDeltaCount": 200
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.2",
+      "dst_addr": "198.51.100.2",
+      "packets": 2,
+      "bytes": 200,
+      "etype": 2048
+    }
+  ],
+  "tshark": {
+    "cflow.srcaddr": ["192.0.2.2"]
+  }
+}

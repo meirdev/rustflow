@@ -523,25 +523,79 @@ mod tests {
         }
     }
 
+    fn message(sets: Vec<Set>) -> std::result::Result<Vec<u8>, EncodeError> {
+        let header = Header {
+            version: VERSION,
+            length: 0,
+            export_time: 0,
+            sequence_number: 0,
+            observation_domain_id: 0,
+        };
+        let mut out = Vec::new();
+        encode_packet(&mut out, &Packet { header, sets }, &Registry::iana())?;
+        Ok(out)
+    }
+
+    fn data_set(fields: Vec<FieldSpecifier>, record: Vec<Value>) -> Set {
+        Set::Data(DataSet {
+            template: Arc::new(Template {
+                template_id: 256,
+                fields,
+            }),
+            records: vec![record],
+        })
+    }
+
     /// Encodes a record of one field.
     fn encode(field: FieldSpecifier, value: Value) -> Result {
-        let packet = Packet {
-            header: Header {
-                version: VERSION,
-                length: 0,
-                export_time: 0,
-                sequence_number: 0,
-                observation_domain_id: 0,
-            },
-            sets: vec![Set::Data(DataSet {
-                template: Arc::new(Template {
-                    template_id: 256,
-                    fields: vec![field],
-                }),
-                records: vec![vec![value]],
-            })],
+        message(vec![data_set(vec![field], vec![value])]).map(drop)
+    }
+
+    #[test]
+    fn a_set_is_padded_only_by_less_than_a_record() {
+        let protocol = field(ElementId::iana(4), 1);
+        let interface = field(ElementId::iana(10), 4);
+        let name = field(ElementId::iana(82), VARIABLE_LENGTH);
+        let set = |fields, record| message(vec![data_set(fields, record)]).unwrap()[16..].to_vec();
+
+        // Three octets of padding could be read as three more records.
+        assert_eq!(
+            set(vec![protocol], vec![Value::Unsigned8(6)]),
+            [1, 0, 0, 5, 6]
+        );
+        assert_eq!(
+            set(vec![name], vec![Value::String("ab".into())]),
+            [1, 0, 0, 7, 2, b'a', b'b']
+        );
+        assert_eq!(
+            set(
+                vec![protocol, interface],
+                vec![Value::Unsigned8(6), Value::Unsigned32(7)]
+            ),
+            [1, 0, 0, 12, 6, 0, 0, 0, 7, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn template_records_that_cannot_be_read_back_are_refused() {
+        let fields = vec![field(ElementId::iana(4), 1)];
+        let reserved = Template {
+            template_id: 255,
+            fields: fields.clone(),
         };
-        encode_packet(&mut Vec::new(), &packet, &Registry::iana()).map(drop)
+        assert_eq!(
+            message(vec![Set::Templates(vec![Arc::new(reserved)])]),
+            Err(EncodeError::InvalidTemplateId(255))
+        );
+        let unscoped = OptionsTemplate {
+            template_id: 256,
+            scope_fields: vec![],
+            option_fields: fields,
+        };
+        assert_eq!(
+            message(vec![Set::OptionsTemplates(vec![Arc::new(unscoped)])]),
+            Err(EncodeError::NoScopeFields { template_id: 256 })
+        );
     }
 
     #[test]

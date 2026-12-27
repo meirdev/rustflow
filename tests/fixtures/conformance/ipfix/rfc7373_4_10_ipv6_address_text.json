@@ -1,0 +1,173 @@
+{
+  "reference": "RFC 7373 section 4.10; RFC 5952 section 4",
+  "description": "An IPv6 address is written as RFC 5952 section 4 has it: no leading zeros in a field, \"::\" for the longest run of zero fields and for the first of two runs of one length, never for a single zero field, and lower-case digits. Ten addresses, among them the unspecified address, a run at either end and one with no two zero fields together.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 236,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 27, "field_length": 16 },
+                  { "information_element_id": 10, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv6Address": "2001:db8:0:1:1:1:1:1",
+                "ingressInterface": 1
+              },
+              { "sourceIPv6Address": "2001:0:0:1::1", "ingressInterface": 2 },
+              {
+                "sourceIPv6Address": "2001:db8::1:0:0:1",
+                "ingressInterface": 3
+              },
+              {
+                "sourceIPv6Address": "2001:db8:abcd:ef01:2345:6789:abcd:ef01",
+                "ingressInterface": 4
+              },
+              { "sourceIPv6Address": "::", "ingressInterface": 5 },
+              { "sourceIPv6Address": "::1", "ingressInterface": 6 },
+              { "sourceIPv6Address": "1::", "ingressInterface": 7 },
+              { "sourceIPv6Address": "::1000", "ingressInterface": 8 },
+              { "sourceIPv6Address": "0:1:0:1:0:1:0:1", "ingressInterface": 9 },
+              { "sourceIPv6Address": "fe80::a00:1", "ingressInterface": 10 }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "2001:db8:0:1:1:1:1:1",
+      "in_if": 1,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "2001:0:0:1::1",
+      "in_if": 2,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "2001:db8::1:0:0:1",
+      "in_if": 3,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "2001:db8:abcd:ef01:2345:6789:abcd:ef01",
+      "in_if": 4,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "::",
+      "in_if": 5,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "::1",
+      "in_if": 6,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "1::",
+      "in_if": 7,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "::1000",
+      "in_if": 8,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "0:1:0:1:0:1:0:1",
+      "in_if": 9,
+      "etype": 34525
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "fe80::a00:1",
+      "in_if": 10,
+      "etype": 34525
+    }
+  ],
+  "tshark": {
+    "cflow.srcaddrv6": [
+      "2001:db8:0:1:1:1:1:1",
+      "2001:0:0:1::1",
+      "2001:db8::1:0:0:1",
+      "2001:db8:abcd:ef01:2345:6789:abcd:ef01",
+      "::",
+      "::1",
+      "1::",
+      "::1000",
+      "0:1:0:1:0:1:0:1",
+      "fe80::a00:1"
+    ],
+    "cflow.inputint": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+  }
+}

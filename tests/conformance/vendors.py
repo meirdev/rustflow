@@ -261,7 +261,7 @@ def interfaces_only_physical() -> Case:
     port_in, port_out = 1342177292, 1342177293
     return case(
         "interfaces_only_physical",
-        "RFC 7012 sections 5.3.2 and 5.3.3, IANA elements 252 and 253",
+        "IANA IPFIX elements 10, 14, 252 and 253",
         "Nokia SR OS sends the interfaces as ingressPhysicalInterface and "
         "egressPhysicalInterface, ifIndex values such as 1342177292, with "
         "ingressInterface and egressInterface 0 or left out. They stand "
