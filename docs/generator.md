@@ -35,7 +35,7 @@ Use `--flows-per-packet` (`-f`) to control how many flow records are included in
 
 ```bash
 rustflow generate \
-  --flows-per-packet 50
+  --flows-per-packet 25
 ```
 
 The default is `10`.
@@ -190,7 +190,7 @@ rustflow generate \
   -H 192.0.2.10 \
   -p 4739 \
   --rate 10000 \
-  --flows-per-packet 20 \
+  --flows-per-packet 15 \
   --count 100000 \
   --src-cidr 2001:db8:1::/48 \
   --dst-cidr 2001:db8:2::/48 \

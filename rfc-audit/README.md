@@ -56,9 +56,9 @@ templates first and again (it needs root); eviction past 4096 exporters; the UDP
 | 5610 `3.9-1` (fixed) | Type records were kept per exporter, not per observation domain: a record sent in domain 1 typed the element in domain 2. They are now kept per domain, as `docs/collector.md` says. | `experiments/rfc5610/exp1.py` |
 | 5610 `3.10-5b` (fixed) | A type record with a semantics value IANA has not assigned was accepted as if it had none. It is now a semantics like any other: valid for a numeric type, ignored for the types that allow only default. | same |
 | 3954 `8-S` (not an RFC rule, fixed) | With two samplers of different rates, a flow that names no sampler, sampler 0 or an unknown one took the rate of whichever sampler was announced last. It now has no rate unless the samplers agree. | `experiments/rfc3954/e25_unsampled_sampler_0.py` |
-| 7011 `10.3.2-5` | A duplicated message is taken for a late one: its flows are written again, and it is counted as recovering an earlier loss. | `experiments/rfc7011-part2/e05_sequence_live.py` |
-| 7011 `2-5` | `generate --flows-per-packet 0` sends Data Sets with no record. | `experiments/rfc7011-part1/e8_generate.py` |
-| 7011 `10.3.3-2` | `generate` has no bound on message size: above 30 IPv4 flows per packet the datagram is larger than a 1500-octet MTU. | `experiments/rfc7011-part2/e08_generate.py` |
+| 7011 `10.3.2-5` (counter fixed) | A duplicated message is taken for a late one and its flows are written again. It was also counted as recovering an earlier loss; a late message now recovers only the numbers a gap skipped, each once. | `experiments/rfc7011-part2/e05_sequence_live.py` |
+| 7011 `2-5` (fixed) | `generate --flows-per-packet 0` sent Data Sets with no record. It is now refused. | `experiments/rfc7011-part1/e8_generate.py` |
+| 7011 `10.3.3-2` (fixed) | `generate` had no bound on message size: above 30 IPv4 flows per packet the datagram was larger than a 1500-octet MTU. More flows than a 1400-octet message holds (29 IPv4, 19 IPv6) are now refused. | `experiments/rfc7011-part2/e08_generate.py` |
 | 7011 `9.1-2` | A variable-length value longer than its Set does not get the whole message discarded (the deviation the suite already had). | `ipfix/s9_1_malformed_variable_length` |
 
 ### Choices we made that the RFC words differently

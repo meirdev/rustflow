@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::hash::Hash;
 use std::time::{Duration, Instant};
 
@@ -9,6 +10,10 @@ const STREAM_TTL: Duration = Duration::from_mins(30);
 /// How far behind a datagram may be and still count as late. Further back,
 /// the exporter is taken to have restarted its count.
 const LATE_WINDOW: u32 = 1024;
+
+/// How many gaps a stream remembers. A datagram from an older one recovers
+/// nothing.
+const MAX_GAPS: usize = 32;
 
 /// Where a datagram's sequence number stands against the one its stream
 /// was due to send next.
@@ -35,9 +40,8 @@ pub enum Sequence {
     },
     /// A datagram from before the latest one: UDP delivered it out of
     /// order, or twice. It carries `recovered` of what an earlier
-    /// [`Gap`](Self::Gap) reported missing, never more than is still
-    /// missing: a datagram delivered twice with nothing missing recovers
-    /// nothing.
+    /// [`Gap`](Self::Gap) reported missing and is still missing: a datagram
+    /// delivered twice recovers nothing.
     Late {
         recovered: u32,
     },
@@ -55,8 +59,39 @@ pub(super) struct Sequences<K> {
 struct Stream {
     /// The sequence number due next, where known.
     expected: Option<u32>,
-    /// What gaps reported missing and no late datagram has brought yet.
-    missing: u32,
+    /// What gaps reported missing and no late datagram has brought yet, each
+    /// as its first number and how many follow it.
+    gaps: VecDeque<(u32, u32)>,
+}
+
+impl Stream {
+    fn lose(&mut self, first: u32, count: u32) {
+        if self.gaps.len() == MAX_GAPS {
+            self.gaps.pop_front();
+        }
+        self.gaps.push_back((first, count));
+    }
+
+    /// How many of the `count` numbers from `first` were missing, which
+    /// they no longer are.
+    fn recover(&mut self, first: u32, count: u32) -> u32 {
+        let within = |&(start, length): &(u32, u32)| first.wrapping_sub(start) < length;
+        let Some((start, length)) =
+            (self.gaps.iter().position(within)).and_then(|gap| self.gaps.remove(gap))
+        else {
+            return 0;
+        };
+        let before = first.wrapping_sub(start);
+        let recovered = count.min(length - before);
+        let after = length - before - recovered;
+        if before > 0 {
+            self.lose(start, before);
+        }
+        if after > 0 {
+            self.lose(first.wrapping_add(recovered), after);
+        }
+        recovered
+    }
 }
 
 impl<K: Hash + Eq + Clone> Default for Sequences<K> {
@@ -83,14 +118,22 @@ impl<K: Hash + Eq + Clone> Sequences<K> {
         };
         let sequence = match stream.expected {
             None => Sequence::Unknown,
-            Some(expected) => compare(number, expected, step.unwrap_or(0).min(stream.missing)),
+            Some(expected) => compare(number, expected),
         };
-        match sequence {
-            Sequence::Gap { missing } => stream.missing = stream.missing.saturating_add(missing),
-            Sequence::Late { recovered } => stream.missing -= recovered,
-            Sequence::Restarted => stream.missing = 0,
-            Sequence::Unknown | Sequence::InOrder => {}
-        }
+        let sequence = match sequence {
+            Sequence::Gap { missing } => {
+                stream.lose(number.wrapping_sub(missing), missing);
+                sequence
+            }
+            Sequence::Late { .. } => Sequence::Late {
+                recovered: stream.recover(number, step.unwrap_or(0)),
+            },
+            Sequence::Restarted => {
+                stream.gaps.clear();
+                sequence
+            }
+            Sequence::Unknown | Sequence::InOrder => sequence,
+        };
         // A late datagram says nothing new about what comes next.
         if !matches!(sequence, Sequence::Late { .. }) {
             stream.expected = step.map(|step| number.wrapping_add(step));
@@ -100,9 +143,9 @@ impl<K: Hash + Eq + Clone> Sequences<K> {
 }
 
 /// The numbers wrap at 2^32, so a number is ahead of the expected one when
-/// it is less than half the range past it. `recovered` is what the
-/// datagram brings if it is a late one.
-fn compare(number: u32, expected: u32, recovered: u32) -> Sequence {
+/// it is less than half the range past it. What a late datagram recovers is
+/// for the stream to say.
+fn compare(number: u32, expected: u32) -> Sequence {
     let ahead = number.wrapping_sub(expected);
     let behind = expected.wrapping_sub(number);
     if ahead == 0 {
@@ -110,7 +153,7 @@ fn compare(number: u32, expected: u32, recovered: u32) -> Sequence {
     } else if ahead <= u32::MAX / 2 {
         Sequence::Gap { missing: ahead }
     } else if behind <= LATE_WINDOW {
-        Sequence::Late { recovered }
+        Sequence::Late { recovered: 0 }
     } else {
         Sequence::Restarted
     }
@@ -181,6 +224,30 @@ mod tests {
                 Sequence::InOrder,
                 Sequence::Late { recovered: 0 },
                 Sequence::Gap { missing: 10 },
+                Sequence::Late { recovered: 10 },
+                Sequence::Late { recovered: 0 },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_datagram_delivered_twice_recovers_nothing_of_another_gap() {
+        assert_eq!(
+            observe(&[
+                (0, Some(10)),
+                (10, Some(10)),
+                (40, Some(10)),
+                (10, Some(10)),
+                (30, Some(10)),
+                (20, Some(10)),
+                (20, Some(10)),
+            ]),
+            [
+                Sequence::Unknown,
+                Sequence::InOrder,
+                Sequence::Gap { missing: 20 },
+                Sequence::Late { recovered: 0 },
+                Sequence::Late { recovered: 10 },
                 Sequence::Late { recovered: 10 },
                 Sequence::Late { recovered: 0 },
             ]

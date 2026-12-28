@@ -145,6 +145,21 @@ def test_a_late_message_gives_back_the_records_it_carries(collector, exporter):
     assert collector.sequence() == {"missing": 3, "recovered": 3}
 
 
+def test_a_message_delivered_twice_gives_nothing_back(collector, exporter):
+    collector.receive(exporter, templates(sequence=0))
+    collector.receive(exporter, records(1, sequence=0))
+    collector.receive(exporter, records(1, sequence=4))
+    assert collector.sequence() == {"missing": 3}
+
+    collector.receive(exporter, records(1, sequence=4))
+    collector.receive(exporter, records(1, sequence=0))
+    assert collector.sequence() == {"missing": 3}
+
+    collector.receive(exporter, records(2, sequence=2))
+    collector.receive(exporter, records(2, sequence=2))
+    assert collector.sequence() == {"missing": 3, "recovered": 2}
+
+
 def test_the_number_is_of_the_records_sent_before_the_message(collector, exporter):
     """An exporter that counts the message's own records too is ahead by
     them in every message."""

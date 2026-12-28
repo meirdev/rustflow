@@ -184,3 +184,26 @@ def test_templates_are_sent_once_when_the_interval_does_not_pass(rustflow_bin):
     datagrams = generated(rustflow_bin, "--count", "40", "--rate", "0")
 
     assert kinds(datagrams) == [TEMPLATES, OPTIONS] + [DATA] * 40
+
+
+def test_the_most_flows_a_packet_takes_fit_the_mtu(rustflow_bin):
+    datagrams = generated(
+        rustflow_bin, "--count", "3", "--rate", "0", "--flows-per-packet", "29"
+    )
+
+    assert kinds(datagrams).count(DATA) == 3
+    assert max(map(len, datagrams)) <= 1400
+
+
+@pytest.mark.parametrize("flows", ["0", "30"])
+def test_flows_that_do_not_make_one_message_are_refused(rustflow_bin, flows):
+    result = subprocess.run(
+        [rustflow_bin, "generate", "--count", "1", "--flows-per-packet", flows],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert result.returncode != 0
+    assert "--flows-per-packet must be between 1 and 29" in result.stderr

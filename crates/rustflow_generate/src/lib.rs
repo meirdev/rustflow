@@ -16,7 +16,8 @@ use rand::seq::IndexedRandom;
 use rustflow_core::duration;
 use rustflow_core::information_element::{ElementId, Registry};
 use rustflow_core::ipfix::{
-    DataSet, FieldSpecifier, Header, OptionsTemplate, Packet, Set, Template, VERSION, encode_packet,
+    DataSet, FieldSpecifier, HEADER_LENGTH, Header, OptionsTemplate, Packet, SET_HEADER_LENGTH,
+    Set, Template, VERSION, encode_packet,
 };
 use rustflow_core::net::{ip_protocol, tcp_flag};
 use rustflow_core::value::Value;
@@ -25,6 +26,14 @@ const FLOW_TEMPLATE_ID: u16 = 256;
 const OPTIONS_TEMPLATE_ID: u16 = 257;
 
 const IPPROTO_TCP: u8 = 6;
+
+/// Keeps a message within one Ethernet MTU, with room for IPv6 and UDP
+/// headers.
+const MAX_MESSAGE_SIZE: usize = 1400;
+/// Less the set's header, and the up to 3 octets of padding the encoder may
+/// add to end it on a 4-octet boundary.
+const MAX_SET_BODY: usize =
+    MAX_MESSAGE_SIZE - HEADER_LENGTH as usize - SET_HEADER_LENGTH as usize - 3;
 
 fn random_ip_in_cidr(cidr: &IpNet, rng: &mut impl Rng) -> IpAddr {
     match cidr {
@@ -278,6 +287,17 @@ impl IpfixGenerator {
         if args.protocols.is_empty() {
             anyhow::bail!("--protocols must contain at least one protocol");
         }
+        let flow_template = create_flow_template(family);
+        let record_length: usize = (flow_template.fields.iter())
+            .map(|field| usize::from(field.field_length))
+            .sum();
+        let max_flows = MAX_SET_BODY / record_length;
+        if !(1..=max_flows).contains(&usize::from(args.flows_per_packet)) {
+            anyhow::bail!(
+                "--flows-per-packet must be between 1 and {max_flows}, \
+                 which is what a message of {MAX_MESSAGE_SIZE} octets holds"
+            );
+        }
 
         // `--collector-host` may be an IP address or a hostname (e.g. a compose
         // service).
@@ -304,7 +324,7 @@ impl IpfixGenerator {
             observation_domain_id: args.observation_domain_id,
             sequence_number: 0,
             flows_per_packet: args.flows_per_packet,
-            flow_template: create_flow_template(family),
+            flow_template,
             options_template: create_options_template(),
             src_cidr: args.src_cidr,
             dst_cidr: args.dst_cidr,
