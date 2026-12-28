@@ -75,10 +75,8 @@ sources:
     command:
       - rustflow
       - collect
-      - -t
-      - netflow
-      - -p
-      - "9995"
+      - --input
+      - netflow://:9995
       - -f
       - common
       - -s

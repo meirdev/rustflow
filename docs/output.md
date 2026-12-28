@@ -336,7 +336,7 @@ file. With a 10-second interval and 30 days kept, that is the difference
 between reading 360 files and 260,000:
 
 ```sql
-SELECT hour, sum(bytes * sampling_rate) * 8 / 3600 AS bits_per_second
+SELECT hour, sum(bytes * coalesce(sampling_rate, 1)) * 8 / 3600 AS bits_per_second
 FROM read_parquet('flows/**/*.parquet', hive_partitioning = true)
 WHERE date = '2026-08-27' AND hour BETWEEN 12 AND 13
 GROUP BY hour ORDER BY hour;
