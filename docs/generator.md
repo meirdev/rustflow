@@ -1,16 +1,23 @@
 # Generator
 
-RustFlow can generate synthetic IPFIX traffic and send it to a collector.
+Use `rustflow generate` to test a [collector](collector.md) with synthetic
+IPFIX traffic. You control the send rate and the contents of each flow record.
 
-## Basic Usage
+## Basic usage
 
-By default, the generator sends traffic to `127.0.0.1:4739` at `1000` packets per second, with `10` flows per packet.
+With a collector listening on `127.0.0.1:4739`, run the generator in
+another terminal.
 
 ```bash
 rustflow generate
 ```
 
-To send traffic to a remote collector:
+By default, it sends 1,000 data packets per second with 10 records each.
+That's 10,000 flow records per second. The generator keeps running until
+you stop it.
+
+To send traffic to a remote collector, set the host with `-H` and the
+port with `-p`.
 
 ```bash
 rustflow generate \
@@ -20,72 +27,67 @@ rustflow generate \
 
 ## Rate
 
-Use `--rate` (`-r`) to control the number of IPFIX packets sent per second:
+Set `--rate` (`-r`) to the number of IPFIX data packets you want to send
+per second. Use `0` to send as fast as possible.
 
 ```bash
 rustflow generate \
   --rate 5000
 ```
 
-A value of `0` disables rate limiting.
+## Flows per packet
 
-## Flows per Packet
-
-Use `--flows-per-packet` (`-f`) to control how many flow records are included in each IPFIX packet:
+`--flows-per-packet` (`-f`) sets the number of flow records in each data
+packet. At the default packet rate, changing this from 10 to 25 gives
+you 25,000 records per second.
 
 ```bash
 rustflow generate \
   --flows-per-packet 25
 ```
 
-The default is `10`.
+## Packet count
 
-## Packet Count
-
-Use `--count` (`-n`) to limit the total number of packets sent:
+For a test that ends on its own, set `--count` (`-n`). This run stops
+after 10,000 data packets. Template and options packets don't count
+toward the limit. The default, `0`, keeps the generator running.
 
 ```bash
 rustflow generate \
   --count 10000
 ```
 
-The default is `0`, which sends packets continuously.
+## Observation domain
 
-## Observation Domain
-
-The IPFIX observation domain ID can be configured using `--observation-domain-id`:
+The generator uses IPFIX observation domain ID `1` by default. Set
+`--observation-domain-id` to identify a different domain in the collector.
 
 ```bash
 rustflow generate \
   --observation-domain-id 100
 ```
 
-The default is `1`.
+## Template refresh
 
-## Template Refresh
-
-Templates are periodically re-sent according to `--template-interval`.
-
-The default interval is `30` seconds. It can also be given with a unit, such as `5m`.
+The generator sends templates and options at startup and every 30 seconds
+after that. Set `--template-interval` in seconds or include a unit such
+as `5m`. This example refreshes once a minute.
 
 ```bash
 rustflow generate \
   --template-interval 60
 ```
 
-## Address Ranges
+## Address ranges
 
-Source and destination addresses are generated from configurable IPv4 or IPv6 CIDR ranges.
-Both ranges must use the same address family because they share one IPFIX flow template.
-
-The defaults are:
+RustFlow picks source and destination addresses from these default ranges.
 
 ```text
 Source:      10.0.0.0/8
 Destination: 192.168.0.0/16
 ```
 
-Use `--src-cidr` and `--dst-cidr` to change them:
+Set `--src-cidr` and `--dst-cidr` to choose different networks.
 
 ```bash
 rustflow generate \
@@ -93,7 +95,8 @@ rustflow generate \
   --dst-cidr 10.0.0.0/8
 ```
 
-To generate IPv6 flows:
+Both addresses share one IPFIX template, so they must belong to the same
+address family. For IPv6, change both ranges.
 
 ```bash
 rustflow generate \
@@ -103,41 +106,34 @@ rustflow generate \
 
 ## Protocols
 
-Use `--protocols` to specify a comma-separated list of IP protocols, each a number or one of
-the names `tcp`, `udp`, `icmp`, `icmp6`, `gre`, `esp`, `ah` and `sctp`.
-
-By default, RustFlow generates TCP and UDP traffic:
-
-```text
-6,17
-```
-
-For example, to generate only TCP flows:
+By default, the generator picks between TCP and UDP (`6,17`).
+`--protocols` accepts a comma-separated list of numbers or names. The
+supported names are `tcp`, `udp`, `icmp`, `icmp6`, `gre`, `esp`, `ah`, and
+`sctp`. To generate only TCP flows, give it a single name.
 
 ```bash
 rustflow generate \
   --protocols tcp
 ```
 
-Or TCP, UDP, and ICMP:
+To include UDP and ICMP as well, list all three.
 
 ```bash
 rustflow generate \
   --protocols tcp,udp,icmp
 ```
 
-## Port Ranges
+## Port ranges
 
-Source and destination ports can be generated from configurable ranges.
-
-The defaults are:
+The generator picks ports from these ranges by default.
 
 ```text
 Source ports:      1024-65535
 Destination ports: 1-1024
 ```
 
-Use `--src-port-range` and `--dst-port-range` to change them:
+Both ends of each range are inclusive. For example, `--dst-port-range 80-443`
+allows every port from 80 through 443.
 
 ```bash
 rustflow generate \
@@ -145,17 +141,15 @@ rustflow generate \
   --dst-port-range 80-443
 ```
 
-Ranges are inclusive.
+## TCP flags
 
-## TCP Flags
+RustFlow picks one entry at random from `--tcp-flags` for each TCP flow.
+The default is `0`. Flows for other protocols always use `0`.
 
-Use `--tcp-flags` to specify a comma-separated list of TCP flag choices. For each
-generated TCP flow, RustFlow randomly selects one entry from the list. Non-TCP
-flows use a value of `0`.
-
-Flag names are case-insensitive. Supported names are `fin`, `syn`, `rst`, `psh`,
-`ack`, `urg`, `ece`, `cwr`, and `ns`. Numeric values can be used for combined
-flags; for example, `18` represents SYN and ACK.
+Flag names are case-insensitive. You can use `fin`, `syn`, `rst`, `psh`,
+`ack`, `urg`, `ece`, `cwr`, or `ns`. To combine flags in one entry, use a
+numeric bitmask. This example generates flows with SYN, ACK, or both
+(`18`).
 
 ```bash
 rustflow generate \
@@ -163,12 +157,11 @@ rustflow generate \
   --tcp-flags syn,ack,18
 ```
 
-The default is `0`.
+## Flow data ranges
 
-## Flow Data Ranges
-
-Use `--octet-range` and `--packet-range` to control the octet and packet counts
-reported by each generated flow. Both ranges are inclusive.
+`--octet-range` and `--packet-range` set the byte and packet counts
+reported **inside each flow record**. By default, each flow reports
+64–65,535 bytes and 1–99 packets. Both ranges include their endpoints.
 
 ```bash
 rustflow generate \
@@ -176,14 +169,14 @@ rustflow generate \
   --packet-range 10-100
 ```
 
-The default octet range is `64-65535`, and the default packet range is `1-99`.
-These per-flow packet counts are separate from `--count`, which limits the total
-number of IPFIX packets sent by the generator.
+Changing `--packet-range` affects the values the collector sees. To
+limit how many IPFIX packets the generator sends, use [`--count`](#packet-count).
 
 ## Example
 
-Generate 100,000 IPv6 IPFIX packets at 10,000 packets per second, with 20 flows
-per packet and configurable flow data:
+This test sends 100,000 data packets to `192.0.2.10:4739` at a target
+rate of 10,000 packets per second. Each packet carries 15 IPv6 TCP flow
+records, for a total of 1.5 million records.
 
 ```bash
 rustflow generate \
@@ -200,12 +193,10 @@ rustflow generate \
   --packet-range 10-100
 ```
 
-## CLI Options
+## CLI options
 
-Run:
+List all generator options and their defaults with `--help`.
 
 ```bash
 rustflow generate --help
 ```
-
-for the complete list of generator options.

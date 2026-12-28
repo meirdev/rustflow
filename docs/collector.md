@@ -1,31 +1,28 @@
 # Collector
 
-The RustFlow collector receives NetFlow, IPFIX, and sFlow traffic over UDP or reads flow packets from a PCAP file.
+Use `rustflow collect` to listen for NetFlow, IPFIX, or sFlow over UDP.
+You can also [read a PCAP file](#pcap-input) or combine live traffic with
+a capture.
 
-## Network Input
+## Network input
 
-`--input` names the flow protocol and the UDP address to receive it on:
+Set `--input` to the protocol and UDP address you want to listen on. This
+command accepts NetFlow v5, NetFlow v9, and IPFIX on port 9995. RustFlow
+detects the version in each datagram.
 
 ```bash
 rustflow collect --input netflow://:9995
 ```
 
-The `netflow` type handles:
-
-- NetFlow v5
-- NetFlow v9
-- IPFIX
-
-The protocol version is detected automatically from the received packets.
-
-For sFlow:
+For sFlow v5, use `sflow://`.
 
 ```bash
 rustflow collect --input sflow://:6343
 ```
 
-Without a host, RustFlow listens on all interfaces (`0.0.0.0`). Give one to
-bind a specific address, with an IPv6 address in brackets:
+If you omit the host, RustFlow listens on all IPv4 interfaces (`0.0.0.0`).
+To bind to a specific address, include it before the port. Enclose IPv6
+addresses in brackets.
 
 ```bash
 rustflow collect --input netflow://192.0.2.10:9995
@@ -34,8 +31,8 @@ rustflow collect --input "sflow://[2001:db8::10]:6343"
 
 ### Several inputs
 
-`--input` can be repeated, so one collector receives NetFlow and sFlow at the
-same time:
+Repeat `--input` to collect from several sources at once. Here, NetFlow and
+sFlow arrive on separate ports and share one output stream.
 
 ```bash
 rustflow collect \
@@ -44,32 +41,30 @@ rustflow collect \
   -f common
 ```
 
-Each input decodes on its own thread and all of them feed the same output,
-so the common format is the natural choice. With `--format raw`, NetFlow and
-sFlow records are interleaved in one stream and are told apart only by their
-fields.
+Each input runs on its own thread. Use `-f common` to give every flow the
+same set of fields. With `--format raw`, the stream mixes protocol-specific
+records, so you'll need to inspect their fields to tell them apart.
 
-See [Supported Protocols](protocols.md) for protocol support and references.
+See [Supported protocols](protocols.md) for the protocol specifications.
 
-## PCAP Input
+## PCAP input
 
-Instead of listening on a UDP socket, flows can be read from a PCAP file. The
-`+pcap` suffix on the protocol marks a capture, and the rest of the URL is its
-path, so an absolute path starts with three slashes:
+Add `+pcap` to the protocol and put the file path after `://`. Keep the
+leading slash on an absolute path, as in the second command below.
 
 ```bash
 rustflow collect --input netflow+pcap://capture.pcap
 rustflow collect --input sflow+pcap:///var/captures/sflow.pcap
 ```
 
-A capture can be combined with sockets; it is read on its own thread while
-they listen.
+You can use both kinds of input in one command. RustFlow reads the file on
+its own thread while the sockets continue listening.
 
 ## Output
 
-By default, the collector writes the original protocol-specific flow structure as NDJSON to stdout.
-
-Use `--format common` to normalize flows into the common flow schema:
+By default, the collector writes each decoded packet to stdout as one line
+of JSON (NDJSON), preserving the protocol's structure. Use `--format common`
+to write one normalized record per flow.
 
 ```bash
 rustflow collect \
@@ -77,11 +72,21 @@ rustflow collect \
   --format common
 ```
 
-For output formats, the common flow schema, Parquet, file rotation, and partitioning, see [Output](output.md).
+See [Output](output.md) for the common schema, serialization formats, file
+rotation, and partitioning.
 
-## Custom Information Elements
+## Custom information elements
 
-Custom IPFIX Information Element mappings can be loaded from a CSV file using `--ie-mapping`:
+If RustFlow doesn't recognize an IPFIX Information Element, define it in
+a CSV file. For example, suppose enterprise 32473 uses element 1 for an
+unsigned 32-bit application ID. Save this mapping as `ie-mapping.csv`.
+
+```csv
+id,enterprise_number,name,data_type
+1,32473,exampleAppId,unsigned32
+```
+
+Load the file with `--ie-mapping`.
 
 ```bash
 rustflow collect \
@@ -89,56 +94,60 @@ rustflow collect \
   --ie-mapping ie-mapping.csv
 ```
 
-This can be used for enterprise-specific or vendor-specific Information Elements that are not part of the built-in mappings.
+Exporters can also describe their elements in type records
+([RFC 5610](https://datatracker.ietf.org/doc/html/rfc5610)). RustFlow uses
+a type record only if neither the built-in registry nor your CSV defines
+the element. The definition applies only to the exporter and observation
+domain that sent it. If two type records disagree on the type or semantics,
+RustFlow leaves the element undecoded.
 
-IPFIX exporters can also describe their own elements in type records ([RFC 5610](https://datatracker.ietf.org/doc/html/rfc5610)).
-RustFlow uses a type record for an element that neither the built-in mappings nor `--ie-mapping` define, for the exporter and observation domain that sent it.
-An element that two type records give different types or semantics stays undecoded.
+## Extra fields
 
-## Extra Fields
-
-The common flow has a fixed set of fields. `--extra-field NAME=ELEMENT` adds a column named
-`NAME` holding an element of every NetFlow v9 and IPFIX data record, for elements the common
-flow does not keep. Repeat it for several fields:
+To keep a NetFlow v9 or IPFIX element outside the [common flow
+schema](output.md#common-flow), add a column with `--extra-field NAME=ELEMENT`.
+This example uses the mapping above to keep the application ID alongside
+the flow direction and VRF.
 
 ```bash
 rustflow collect \
   --input netflow://:9995 \
   -f common \
+  --ie-mapping ie-mapping.csv \
   --extra-field direction=flowDirection \
   --extra-field vrf=ingressVRFID \
-  --extra-field app=9/12235
+  --extra-field app=32473/1
 ```
 
-`ELEMENT` is an element name, an ID (`61`), or `enterprise/ID` (`9/12235`). It must be an IANA
-element or one from `--ie-mapping`, whose data type sets the column's type. A name that several
-elements have is an error: give the ID instead. `@NUMBER` after the element, as in
-`vrf=ingressVRFID@1000`, gives the field its [protobuf field number](output.md#protobuf).
+Use an element name (`flowDirection`), a numeric ID (`61`), or an enterprise
+number and ID (`32473/1`). If a name matches several elements, use the ID.
+Append `@NUMBER` to assign a [Protobuf field number](output.md#protobuf),
+as in `vrf=ingressVRFID@1000`.
 
+`--extra-field` requires `--format common`. RustFlow gets the column type
+from the IANA registry or your `--ie-mapping` file.
 
-| Element data type                       | Column                                          |
-| --------------------------------------- | ----------------------------------------------- |
-| unsigned integers                       | uint64                                          |
-| signed integers                         | int64                                           |
-| float32, float64                        | float64                                         |
-| boolean                                 | boolean                                         |
-| dateTimeSeconds ... dateTimeNanoseconds | timestamp, as nanoseconds like the flow's times |
-| IPv4 and IPv6 addresses, MAC addresses  | string, in their usual notation                 |
-| string                                  | string                                          |
-| octetArray                              | string, in hex                                  |
+| Element data type                       | Column                              |
+| --------------------------------------- | ----------------------------------- |
+| unsigned integers                       | uint64                              |
+| signed integers                         | int64                               |
+| float32, float64                        | float64                             |
+| boolean                                 | boolean                             |
+| dateTimeSeconds ... dateTimeNanoseconds | timestamp in nanoseconds            |
+| IPv4 and IPv6 addresses, MAC addresses  | string in standard address notation |
+| string                                  | string                              |
+| octetArray                              | hexadecimal string                  |
 
-In protobuf, addresses, MAC addresses and octet arrays are `bytes`, like the flow's own
-addresses.
+Protobuf stores IP addresses, MAC addresses, and octet arrays as `bytes`.
+You can't use lists or `unsigned256` as extra fields.
 
-Lists and unsigned256 cannot be columns. A record without the element leaves its column empty,
-and so do NetFlow v5 and sFlow flows. If a template lists an element twice, the first value is
-used. The extra columns come after the flow's fields and before the enrichment fields, and a name
-may not repeat any other column's. `--extra-field` requires `--format common`.
+A missing element leaves the column empty, as do NetFlow v5 and sFlow
+records. If a template lists an element twice, RustFlow takes the first
+value. Give each column a unique name.
 
-## Selecting Fields
+## Selecting fields
 
-`--fields` writes only the listed columns. A name is a common flow field, an extra field or an
-enrichment output:
+With `--format common`, use `--fields` to choose which columns to write.
+You can mix standard fields, extra fields, and enrichment outputs.
 
 ```bash
 rustflow collect \
@@ -149,18 +158,18 @@ rustflow collect \
   --fields time_received_ns,src_addr,dst_addr,bytes,packets,direction
 ```
 
-The columns keep their place in the output, whatever the order of the list: the flow's fields,
-then the extra fields, then the enrichment outputs. In protobuf the fields left out are unset, and
-the numbers of the others do not change. An enrichment lookup can still use a flow field that is
-not written as its key. `--fields` requires `--format common`.
+The list selects columns without changing their order. Standard fields
+come first, followed by extra fields and then enrichment outputs. Protobuf
+leaves unselected fields unset and keeps the other field numbers intact.
 
-## Template Cache
+You can still use a field as an enrichment key even if you leave it out of
+the output.
 
-NetFlow v9 and IPFIX use templates to describe the fields contained in data records.
+## Template cache
 
-RustFlow caches received templates for subsequent data records.
-
-The template cache timeout can be configured with `--template-timeout`:
+NetFlow v9 and IPFIX exporters send templates that describe how to decode
+their data records. The collector caches each template for 600 seconds by
+default. This example extends the timeout to 20 minutes.
 
 ```bash
 rustflow collect \
@@ -168,56 +177,57 @@ rustflow collect \
   --template-timeout 1200
 ```
 
-The default timeout is `600` seconds.
-
 ### Exporters per source port
 
-By default templates, and the options an exporter sends such as its sampling rate, are kept
-for the exporter's IP address. [RFC 7011](https://datatracker.ietf.org/doc/html/rfc7011)
-scopes them more narrowly, to the address and UDP source port together. RustFlow does not do
-that by default because some routers send one stream of data from several ports, and its
-data would then find no template.
+Some routers send templates on one UDP source port and data on another.
+By default, RustFlow groups templates and exporter options (such as the
+sampling rate) by exporter IP address so it can decode those records.
 
-To follow the RFC, add `per_port=true` to the input:
+If several exporters share an IP address and reuse the same observation
+domain or source ID, set `per_port=true` to keep their templates separate.
+This follows the IPFIX scoping rules in
+[RFC 7011](https://datatracker.ietf.org/doc/html/rfc7011).
 
 ```bash
 rustflow collect --input "netflow://:4739?per_port=true"
 ```
 
-It is set for each input on its own, and on a `netflow` input applies to NetFlow v9 as well as
-IPFIX. Use it when several exporting processes share one address and the same observation
-domain or source ID.
+Set this option on each input that needs it. On `netflow` inputs it applies
+to both NetFlow v9 and IPFIX. On `sflow` inputs it tracks sequence numbers
+separately for each port, so two agents behind one address won't make it
+look as though datagrams went missing.
 
-On an `sflow` input, which has no templates, it keeps the sequence numbers of each source
-port apart, so that two agents behind one address are not taken for one whose datagrams go
-missing.
+## Common properties
 
-## Common Properties
+An IPFIX exporter can send values that many flows share, such as an address,
+once in an options record. Each flow then refers to those values by
+`commonPropertiesId` ([RFC 5473](https://datatracker.ietf.org/doc/html/rfc5473)).
+The ID must be the only scope field in the options record.
 
-An IPFIX exporter can send what many flows share, such as their addresses, once in an options
-record, and name it in each flow by a `commonPropertiesId`
-([RFC 5473](https://datatracker.ietf.org/doc/html/rfc5473)). With `--format common` RustFlow
-gives each flow the properties it names, as if its record held them, and `--extra-field` finds
-them too. `--format raw` shows both records as they were sent.
+With `--format common`, RustFlow fills in the shared values when the flow
+arrives. You can select them with `--extra-field` too. If a referenced set
+is missing, RustFlow writes the flow immediately without those values.
+With `--format raw`, you see the options and data records separately.
 
-Common properties are kept per exporter and observation domain, up to 4096 sets for each
-exporter, and expire with `--template-timeout`. Set it to at least three times the interval at
-which the exporter sends them again. A set keeps up to 128 elements and 1024 octets of values: a
-value that does not fit is left out, and so is a list.
+RustFlow tracks sets by exporter and observation domain. They expire after
+`--template-timeout`. Set this to at least three times the exporter's
+refresh interval for common properties.
 
-A set can name other sets. A flow that names it gets their properties as they are when the flow
-arrives, up to 128 elements in all and 8 sets deep.
+- Each exporter can have up to 4,096 sets.
+- Each set holds up to 128 elements and 1,024 octets of values. RustFlow
+  skips lists and any value that won't fit.
+- Sets can reference other sets. RustFlow follows references up to eight
+  levels deep and uses up to 128 elements in total, taking the values
+  available when the flow arrives.
 
-A flow that names properties RustFlow does not have is written without them and not held back
-until they arrive. An options record scoped to anything besides a single `commonPropertiesId` does
-not define common properties.
+## Receive buffer
 
-## Receive Buffer
+While the collector flushes output, incoming datagrams wait in the socket
+receive buffer. If it fills up, the kernel drops new datagrams silently.
+NetFlow won't retransmit them.
 
-Datagrams queue in the socket receive buffer while the collector is busy, for
-example during an output flush. Once the buffer is full the kernel drops new
-datagrams silently, and NetFlow has no retransmission. The size can be
-configured with `--recv-buffer` (bytes, default 4 MiB):
+`--recv-buffer` sets the requested size in bytes. The default is 4 MiB.
+This command requests 16 MiB.
 
 ```bash
 rustflow collect \
@@ -225,36 +235,36 @@ rustflow collect \
   --recv-buffer 16777216
 ```
 
-The kernel caps the buffer at its own limit and the collector warns at startup
-when the granted size is smaller than requested. On Linux the limit is
-`net.core.rmem_max`:
+If the kernel grants a smaller buffer, RustFlow logs a warning at startup.
+On Linux, you can raise the limit with `net.core.rmem_max`.
 
 ```bash
 sysctl -w net.core.rmem_max=16777216
 ```
 
-Drops show up in the `drops` column of `/proc/net/udp` or in `ss -ulm`.
+Check the `drops` column in `/proc/net/udp` or run `ss -ulm` to see whether
+the kernel is dropping datagrams.
 
 ## Enrichment
 
-Flows can be enriched with external data using `--enrich`.
-
-Multiple enrichment configurations can be specified:
+Use `--enrich` once per data source. Here the destination network comes
+from [`asn.csv`](enrichment.md#prefix-lookup) and the country code comes
+from a MaxMind database.
 
 ```bash
 rustflow collect \
   --input netflow://:9995 \
   -f common \
-  --enrich "..." \
-  --enrich "..."
+  --enrich "type=prefix_lookup,source=asn.csv,key_column=prefix,fields=dst_addr@prefix:dst_network" \
+  --enrich "type=prefix_lookup,source=GeoLite2-Country.mmdb,fields=dst_addr@country.iso_code:dst_country"
 ```
 
-See [Enrichment](enrichment.md) for configuration and examples.
+See [Enrichment](enrichment.md) for sample data and lookup options.
 
 ## Detection
 
-`--detect` raises an alert when the traffic matching a rule crosses a threshold. Alerts are
-logged, and `--alert-exec COMMAND` runs a command for each:
+Use `--detect` to check traffic against rules in a YAML file. RustFlow
+logs each alert event and can also run a command with `--alert-exec`.
 
 ```bash
 rustflow collect \
@@ -264,20 +274,20 @@ rustflow collect \
   --alert-exec /etc/rustflow/on-alert.sh
 ```
 
-The rules file is reloaded when it changes. See [Detection](detect.md) for rules, timing
-and alerts.
+RustFlow reloads the rules when the file changes. See [Detection](detect.md)
+for examples and guidance on choosing thresholds and time windows.
 
-## Prometheus Metrics
+## Prometheus metrics
 
-The collector exposes Prometheus metrics over HTTP, in the OpenMetrics text format.
-
-By default, the metrics server listens on:
+The collector serves Prometheus metrics over HTTP in OpenMetrics text
+format. By default, it listens on all IPv4 interfaces.
 
 ```text
 0.0.0.0:9090
 ```
 
-The address and port can be changed using `--metrics-host` and `--metrics-port`:
+To serve metrics only on localhost and change the port, set
+`--metrics-host` and `--metrics-port`.
 
 ```bash
 rustflow collect \
@@ -286,9 +296,9 @@ rustflow collect \
   --metrics-port 9091
 ```
 
-## CLI Options
+## CLI options
 
-Run the following command for the complete list of collector options:
+List all collector options and their defaults with `--help`.
 
 ```bash
 rustflow collect --help

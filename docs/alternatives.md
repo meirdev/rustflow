@@ -1,5 +1,7 @@
 # Alternatives
 
+These projects also collect or analyze network flow data.
+
 | Project                                          | Language | License      |
 | ------------------------------------------------ | -------- | ------------ |
 | [GoFlow2](https://github.com/netsampler/goflow2) | Go       | BSD 3-Clause |
