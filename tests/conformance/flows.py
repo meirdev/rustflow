@@ -20,11 +20,13 @@ The model follows these rules:
   the sampler the record names, in its domain and then any domain of the
   exporter; then the domain's own rate; then the rate every sampler of the
   domain agrees on; then the latest rate of a record about the whole
-  exporter: a System-scoped one in NetFlow v9, and in IPFIX one that names
-  no domain, sent in domain 0. An IPFIX record is about the domain it names,
-  whichever it is sent in. A record scoped to an interface or a line card
-  gives only a rate that names a sampler. A rate stated 600 seconds ago or
-  more is gone.
+  exporter that names no sampler; and last the rate that the samplers named
+  in records about the whole exporter agree on. A record is about the whole
+  exporter when it is a System-scoped one in NetFlow v9, and in IPFIX one
+  that names no domain, sent in domain 0. An IPFIX record is about the
+  domain it names, whichever it is sent in. A record scoped to an interface
+  or a line card gives only a rate that names a sampler. A rate stated 600
+  seconds ago or more is gone.
 - IPFIX common properties (RFC 5473): an options record scoped to a
   commonPropertiesId alone defines a set, replacing the one it had, or
   with nothing else in it withdraws it. A data record holds the elements
@@ -307,9 +309,9 @@ class Exporter:
         rate = sampling.one_in()
         if rate is None:
             return
-        if extent == "system":
-            self.rates["system"] = now, rate
         if sampling.sampler is None:
+            if extent == "system":
+                self.rates["system"] = now, rate
             if extent != "partial":
                 key = (
                     ("domain", domain)
@@ -320,13 +322,14 @@ class Exporter:
             return
         self.rates["sampler", domain, sampling.sampler] = now, rate
         self.rates["exporter sampler", sampling.sampler] = now, rate
-        known = self.stated(("any sampler", domain), now)
-        if known == CONFLICT:
-            return
-        self.rates["any sampler", domain] = (
-            now,
-            CONFLICT if known not in (None, rate) else rate,
-        )
+        self.agree(("any sampler", domain), rate, now)
+        if extent == "system":
+            self.agree("any system sampler", rate, now)
+
+    def agree(self, key, rate: int, now: int) -> None:
+        known = self.stated(key, now)
+        if known != CONFLICT:
+            self.rates[key] = now, CONFLICT if known not in (None, rate) else rate
 
     def stated(self, key, now: int):
         sent, rate = self.rates.get(key, (now, None))
@@ -386,6 +389,7 @@ class Exporter:
             ("domain", domain),
             ("any sampler", domain),
             "system",
+            "any system sampler",
         ]
         for key in keys:
             rate = self.stated(key, now)

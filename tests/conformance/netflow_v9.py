@@ -648,6 +648,92 @@ def more_field_types() -> list[Case]:
         )
     )
 
+    unsampled = [(8, 4), (1, 4)]
+    out.append(
+        case(
+            "s8_flow_samplers_that_disagree",
+            "RFC 3954 sections 6.1 and 8 (robustness)",
+            "Source ID 1 announces sampler 1 at 1 in 100 and sampler 2 at 1 "
+            "in 1000 in System-scoped records. The RFC does not say what "
+            "rate a flow has that names no sampler or one that was not "
+            "announced: rustflow gives it the rate the announced samplers "
+            "agree on, and none when they differ. The flows naming samplers "
+            "1 and 2 take their rates; those naming sampler 0 and sampler 9, "
+            "and the one of a template without FLOW_SAMPLER_ID, have none. "
+            "Source ID 2 announces nothing: its flow naming sampler 2 takes "
+            "that sampler's rate from source ID 1, and its flow naming "
+            "sampler 9 has none.",
+            [
+                packet(
+                    3,
+                    [
+                        templates(template(256, sampled), template(257, unsampled)),
+                        sampler[1],
+                    ],
+                    source_id=1,
+                ),
+                packet(
+                    2,
+                    [
+                        options_data(
+                            300,
+                            sampler_names,
+                            [
+                                [U(0, 4), U(1, 1), U(2, 1), U(100, 4)],
+                                [U(0, 4), U(2, 1), U(2, 1), U(1000, 4)],
+                            ],
+                        )
+                    ],
+                    sequence_number=1,
+                    source_id=1,
+                ),
+                packet(
+                    5,
+                    [
+                        data(
+                            256,
+                            sampled_names,
+                            [
+                                [IP("192.0.2.1"), U(1, 1), U(10, 4)],
+                                [IP("192.0.2.2"), U(2, 1), U(20, 4)],
+                                [IP("192.0.2.3"), U(0, 1), U(30, 4)],
+                                [IP("192.0.2.4"), U(9, 1), U(40, 4)],
+                            ],
+                        ),
+                        data(
+                            257,
+                            [name(t) for t, _ in unsampled],
+                            [[IP("192.0.2.5"), U(50, 4)]],
+                        ),
+                    ],
+                    sequence_number=2,
+                    source_id=1,
+                ),
+                packet(1, [templates(template(256, sampled))], source_id=2),
+                packet(
+                    2,
+                    [
+                        data(
+                            256,
+                            sampled_names,
+                            [
+                                [IP("192.0.2.6"), U(2, 1), U(60, 4)],
+                                [IP("192.0.2.7"), U(9, 1), U(70, 4)],
+                            ],
+                            padding=b"\0\0",
+                        )
+                    ],
+                    sequence_number=1,
+                    source_id=2,
+                ),
+            ],
+            tshark={
+                "cflow.sampler_id": ["1", "2", "1", "2", "0", "9", "2", "9"],
+                "cflow.sampler_random_interval": ["100", "1000"],
+            },
+        )
+    )
+
     reserved = [
         (8, 4),
         (25, 2),
