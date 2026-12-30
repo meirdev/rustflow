@@ -106,20 +106,25 @@ no change to the cases changes no file.
 | --- | --- |
 | NetFlow v5 (Cisco, NetFlow Export Datagram Format) | header, flow record |
 | RFC 3954, NetFlow v9 | 4, 5.1, 5.2, 5.3, 6.1, 6.2, 7, 8, 9, 11 |
-| RFC 7011, IPFIX | 3.1, 3.2, 3.3.1, 3.3.2, 3.4.1, 3.4.2, 3.4.3, 4.1 to 4.4, 5.1, 5.2, 6.1.1 to 6.1.10, 6.2, 7, 8, 8.1, 8.4, 9, 9.1, appendix A |
-| RFC 7012, IPFIX information model | 4 (reserved element 0) |
-| RFC 6313, IPFIX structured data | 4.5.1, 4.5.2, 4.5.3, 5.2, 5.3 |
-| RFC 5610, IPFIX type information | 3, 3.8, 3.9, 3.10 |
+| RFC 7011, IPFIX | 3.1, 3.2, 3.3, 3.3.1, 3.3.2, 3.4.1, 3.4.2, 3.4.3, 4.1 to 4.4, 5.1, 5.2, 6.1.1 to 6.1.10, 6.2, 7, 8, 8.1, 8.2, 8.4, 9, 9.1, 9.3, 10.3, appendix A |
+| RFC 7012, IPFIX information model | 3.1.14 (string), 4 (reserved element 0) |
+| RFC 6313, IPFIX structured data | 4.2.1, 4.4, 4.5, 4.5.1, 4.5.2, 4.5.3, 5.1, 5.2, 5.3, 5.5, 6, 8, 9.1 to 9.5 (the examples), 10.2, 12, appendix B |
+| RFC 5610, IPFIX type information | 3, 3.1 to 3.10, 4, appendix A |
 | RFC 5473, IPFIX common properties | 3.2, 5, 6, 6.1, 7.1 (figure 6), 7.2, 8.2, appendices A.1 to A.3 |
 | RFC 5471, IPFIX testing guidelines | the Collecting Process tests over UDP: 3.2.4, 3.4.1, 3.5.3, 3.6.4 and 3.6.8.3.2 in cases of their own, the others in the RFC 7011 cases |
-| RFC 7373, IPFIX text types | 4.4 (float values); the text form of every value |
+| RFC 7373, IPFIX text types | 4.4, 4.7, 4.8, 4.10; the text form of every value |
 | sFlow Version 5 | section 5, every structure the parser reads, extended structures |
 | sFlow Dropped Packet Notification Structures | section 2 |
 
 Left out, because a capture cannot show them:
 
-- SCTP and TCP transport (RFC 7011 sections 8.2, 8.3, 9.2 and 10): the
+- SCTP and TCP transport (RFC 7011 sections 8.3, 9.2, 10.2 and 10.4): the
   collector reads UDP.
+- Sequence numbers, and what an option changes: a capture is replayed
+  without them. They are tested against a running collector in
+  `tests/test_sequence.py` (RFC 7011 sections 3.1, 10.3.2 and 11.6),
+  `tests/test_netflow_v9.py` (RFC 3954 section 5.1) and
+  `tests/test_type_information.py`.
 
 Left out, because rustflow does not read it: common properties scoped to
 several commonPropertiesIds at once (RFC 5473 figure 7).

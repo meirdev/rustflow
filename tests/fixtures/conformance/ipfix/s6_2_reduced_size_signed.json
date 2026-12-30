@@ -1,0 +1,238 @@
+{
+  "reference": "RFC 7011 section 6.2; RFC 5610 section 3",
+  "description": "Reduced-size encoding of signed64 and signed16, the two integer types IANA has no element of: an exporter describes its own in type records, a signed64 for each length from 1 to 8 octets and a signed16 in 1 and in 2. Three records: the lowest value each length holds, -1 and the highest. Only leading octets of the sign are dropped, so each value is read with its sign.",
+  "datagrams": 2,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 128,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "scope_fields": [
+                  { "information_element_id": 303, "field_length": 2 },
+                  { "information_element_id": 346, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 339, "field_length": 1 },
+                  { "information_element_id": 344, "field_length": 1 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 256,
+            "records": [
+              {
+                "informationElementId": 11,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 8,
+                "informationElementSemantics": 1
+              },
+              {
+                "informationElementId": 12,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 8,
+                "informationElementSemantics": 1
+              },
+              {
+                "informationElementId": 13,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 8,
+                "informationElementSemantics": 1
+              },
+              {
+                "informationElementId": 14,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 8,
+                "informationElementSemantics": 1
+              },
+              {
+                "informationElementId": 15,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 8,
+                "informationElementSemantics": 1
+              },
+              {
+                "informationElementId": 16,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 8,
+                "informationElementSemantics": 1
+              },
+              {
+                "informationElementId": 17,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 8,
+                "informationElementSemantics": 1
+              },
+              {
+                "informationElementId": 18,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 8,
+                "informationElementSemantics": 1
+              },
+              {
+                "informationElementId": 21,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 6,
+                "informationElementSemantics": 1
+              },
+              {
+                "informationElementId": 22,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 6,
+                "informationElementSemantics": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 225,
+        "export_time": 1700000000,
+        "sequence_number": 10,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 257,
+                "fields": [
+                  {
+                    "information_element_id": 11,
+                    "field_length": 1,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 12,
+                    "field_length": 2,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 13,
+                    "field_length": 3,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 14,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 15,
+                    "field_length": 5,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 16,
+                    "field_length": 6,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 17,
+                    "field_length": 7,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 18,
+                    "field_length": 8,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 21,
+                    "field_length": 1,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 22,
+                    "field_length": 2,
+                    "enterprise_number": 32473
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "32473/11": -128,
+                "32473/12": -32768,
+                "32473/13": -8388608,
+                "32473/14": -2147483648,
+                "32473/15": -549755813888,
+                "32473/16": -140737488355328,
+                "32473/17": -36028797018963968,
+                "32473/18": -9223372036854775808,
+                "32473/21": -128,
+                "32473/22": -32768
+              },
+              {
+                "32473/11": -1,
+                "32473/12": -1,
+                "32473/13": -1,
+                "32473/14": -1,
+                "32473/15": -1,
+                "32473/16": -1,
+                "32473/17": -1,
+                "32473/18": -1,
+                "32473/21": -1,
+                "32473/22": -1
+              },
+              {
+                "32473/11": 127,
+                "32473/12": 32767,
+                "32473/13": 8388607,
+                "32473/14": 2147483647,
+                "32473/15": 549755813887,
+                "32473/16": 140737488355327,
+                "32473/17": 36028797018963967,
+                "32473/18": 9223372036854775807,
+                "32473/21": 127,
+                "32473/22": 32767
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 10,
+      "observation_domain_id": 0
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 10,
+      "observation_domain_id": 0
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 10,
+      "observation_domain_id": 0
+    }
+  ]
+}

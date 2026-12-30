@@ -1,0 +1,99 @@
+{
+  "reference": "RFC 5610 sections 3.6 and 3.10",
+  "description": "Only the semantics default is valid for an ipv4Address. Element 61 is described as one with the semantics 99, which is not default and not a value of table 2: the record is ignored and the element keeps its octets. Element 62, described with default, is read as an address.",
+  "datagrams": 2,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 64,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "scope_fields": [
+                  { "information_element_id": 303, "field_length": 2 },
+                  { "information_element_id": 346, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 339, "field_length": 1 },
+                  { "information_element_id": 344, "field_length": 1 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 256,
+            "records": [
+              {
+                "informationElementId": 61,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 18,
+                "informationElementSemantics": 99
+              },
+              {
+                "informationElementId": 62,
+                "privateEnterpriseNumber": 32473,
+                "informationElementDataType": 18,
+                "informationElementSemantics": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 52,
+        "export_time": 1700000000,
+        "sequence_number": 2,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 257,
+                "fields": [
+                  {
+                    "information_element_id": 61,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  },
+                  {
+                    "information_element_id": 62,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [{ "32473/61": "c0000205", "32473/62": "192.0.2.6" }]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 2,
+      "observation_domain_id": 0
+    }
+  ]
+}

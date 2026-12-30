@@ -1,69 +1,77 @@
 # Output
 
-RustFlow supports two flow representations:
+Use `--format` (`-f`) to choose what a record contains and `--serialization`
+(`-s`) to choose how RustFlow writes it.
 
-- **Raw** - preserves the original protocol-specific flow structure.
-- **Common** - normalizes NetFlow, IPFIX, and sFlow into a common schema.
+- **Raw** (the default) keeps each decoded packet in its original protocol
+  structure. RustFlow writes one JSON object per line.
+- **Common** gives each flow the same schema across NetFlow, IPFIX, and
+  sFlow. Choose NDJSON, CSV, Protobuf, Parquet, or Arrow IPC.
 
-The common format can be serialized as **NDJSON, CSV, Protobuf, Parquet, or Arrow IPC**, or discarded entirely for load testing.
+To measure collection throughput without writing records, use
+[`-s discard`](#discard) with either format.
 
-## Common Flow
+## Common flow
 
-The common flow format provides a consistent schema across the supported flow protocols.
+With `-f common`, every flow includes the protocol, receive time, exporter
+address, and sequence number. The other fields depend on what the exporter
+sent. RustFlow leaves missing values unset.
 
-| Field                   | Type      | Optional | Description                                                                                                                                            |
-| ----------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `flow_type`             | string    | No       | Source flow protocol/type                                                                                                                              |
-| `time_received_ns`      | timestamp | No       | Time the flow was received                                                                                                                             |
-| `sampler_address`       | string    | No       | Address of the flow exporter/sampler                                                                                                                   |
-| `sequence_num`          | uint32    | No       | Export packet sequence number                                                                                                                          |
-| `sampling_rate`         | uint32    | Yes      | Sampling rate reported by the exporter                                                                                                                 |
-| `time_flow_start_ns`    | timestamp | Yes      | Flow start time                                                                                                                                        |
-| `time_flow_end_ns`      | timestamp | Yes      | Flow end time                                                                                                                                          |
-| `bytes`                 | uint64    | Yes      | Number of bytes in the flow                                                                                                                            |
-| `packets`               | uint64    | Yes      | Number of packets in the flow                                                                                                                          |
-| `src_addr`              | string    | Yes      | Source IPv4 or IPv6 address                                                                                                                            |
-| `dst_addr`              | string    | Yes      | Destination IPv4 or IPv6 address                                                                                                                       |
-| `src_mac`               | string    | Yes      | Source MAC address                                                                                                                                     |
-| `dst_mac`               | string    | Yes      | Destination MAC address                                                                                                                                |
-| `etype`                 | uint16    | Yes      | Ethernet EtherType                                                                                                                                     |
-| `proto`                 | uint8     | Yes      | IP protocol number                                                                                                                                     |
-| `src_port`              | uint16    | Yes      | Source transport port                                                                                                                                  |
-| `dst_port`              | uint16    | Yes      | Destination transport port                                                                                                                             |
-| `in_if`                 | uint32    | Yes      | Input interface index                                                                                                                                  |
-| `out_if`                | uint32    | Yes      | Output interface index                                                                                                                                 |
-| `ip_tos`                | uint8     | Yes      | IP Type of Service / traffic class                                                                                                                     |
-| `ip_ttl`                | uint8     | Yes      | IP TTL / hop limit                                                                                                                                     |
-| `tcp_flags`             | uint16    | Yes      | TCP flags bitmask                                                                                                                                      |
-| `icmp_type`             | uint8     | Yes      | ICMP type                                                                                                                                              |
-| `icmp_code`             | uint8     | Yes      | ICMP code                                                                                                                                              |
-| `ipv6_flow_label`       | uint32    | Yes      | IPv6 flow label                                                                                                                                        |
-| `fragment_id`           | uint32    | Yes      | IP fragment identifier                                                                                                                                 |
-| `fragment_offset`       | uint16    | Yes      | IP fragment offset                                                                                                                                     |
-| `src_as`                | uint32    | Yes      | Source autonomous system number                                                                                                                        |
-| `dst_as`                | uint32    | Yes      | Destination autonomous system number                                                                                                                   |
-| `next_hop`              | string    | Yes      | IP next-hop address                                                                                                                                    |
-| `src_net`               | uint8     | Yes      | Source prefix length                                                                                                                                   |
-| `dst_net`               | uint8     | Yes      | Destination prefix length                                                                                                                              |
-| `bgp_next_hop`          | string    | Yes      | BGP next-hop address                                                                                                                                   |
-| `src_vlan`              | uint16    | Yes      | Source VLAN ID                                                                                                                                         |
-| `dst_vlan`              | uint16    | Yes      | Destination VLAN ID                                                                                                                                    |
-| `observation_domain_id` | uint32    | Yes      | IPFIX observation domain ID                                                                                                                            |
-| `forwarding_status`     | uint32    | Yes      | NetFlow v9 / IPFIX forwarding status. In its low byte, the top two bits are forwarded (1), dropped (2) or consumed (3) and the low six bits the reason |
-
-Fields that are unavailable in the original flow record are left unset.
+| Field                   | Type      | Optional | Description                                      |
+| ----------------------- | --------- | -------- | ------------------------------------------------ |
+| `flow_type`             | string    | No       | Source protocol and version                      |
+| `time_received_ns`      | timestamp | No       | Time the collector received the flow             |
+| `sampler_address`       | string    | No       | IP address of the exporter or sampler            |
+| `sequence_num`          | uint32    | No       | Export packet sequence number                    |
+| `sampling_rate`         | uint32    | Yes      | Sampling rate reported by the exporter           |
+| `time_flow_start_ns`    | timestamp | Yes      | Flow start time                                  |
+| `time_flow_end_ns`      | timestamp | Yes      | Flow end time                                    |
+| `bytes`                 | uint64    | Yes      | Number of bytes in the flow                      |
+| `packets`               | uint64    | Yes      | Number of packets in the flow                    |
+| `src_addr`              | string    | Yes      | Source IPv4 or IPv6 address                      |
+| `dst_addr`              | string    | Yes      | Destination IPv4 or IPv6 address                 |
+| `src_mac`               | string    | Yes      | Source MAC address                               |
+| `dst_mac`               | string    | Yes      | Destination MAC address                          |
+| `etype`                 | uint16    | Yes      | EtherType                                        |
+| `proto`                 | uint8     | Yes      | IP protocol number                               |
+| `src_port`              | uint16    | Yes      | Source transport port                            |
+| `dst_port`              | uint16    | Yes      | Destination transport port                       |
+| `in_if`                 | uint32    | Yes      | Input interface index                            |
+| `out_if`                | uint32    | Yes      | Output interface index                           |
+| `ip_tos`                | uint8     | Yes      | IPv4 type of service or IPv6 traffic class       |
+| `ip_ttl`                | uint8     | Yes      | IPv4 time to live or IPv6 hop limit              |
+| `tcp_flags`             | uint16    | Yes      | TCP flags bitmask                                |
+| `icmp_type`             | uint8     | Yes      | ICMP type                                        |
+| `icmp_code`             | uint8     | Yes      | ICMP code                                        |
+| `ipv6_flow_label`       | uint32    | Yes      | IPv6 flow label                                  |
+| `fragment_id`           | uint32    | Yes      | IP fragment identifier                           |
+| `fragment_offset`       | uint16    | Yes      | IP fragment offset                               |
+| `src_as`                | uint32    | Yes      | Source autonomous system number                  |
+| `dst_as`                | uint32    | Yes      | Destination autonomous system number             |
+| `next_hop`              | string    | Yes      | IP next-hop address                              |
+| `src_net`               | uint8     | Yes      | Source prefix length                             |
+| `dst_net`               | uint8     | Yes      | Destination prefix length                        |
+| `bgp_next_hop`          | string    | Yes      | BGP next-hop address                             |
+| `src_vlan`              | uint16    | Yes      | Source VLAN ID                                   |
+| `dst_vlan`              | uint16    | Yes      | Destination VLAN ID                              |
+| `observation_domain_id` | uint32    | Yes      | IPFIX observation domain ID                      |
+| `forwarding_status`     | uint32    | Yes      | NetFlow v9 or IPFIX forwarding status and reason |
 
 `flow_type` is one of `NETFLOW_V5`, `NETFLOW_V9`, `IPFIX`, or `SFLOW_V5`.
 
-After the flow's fields come the [extra fields](collector.md#extra-fields), then the
-[enrichment](enrichment.md) fields, each a column of its own in every serialization.
-[`--fields`](collector.md#selecting-fields) writes only the columns it lists.
+For `forwarding_status`, read the low byte. The top two bits indicate
+forwarded (1), dropped (2), or consumed (3). The remaining six bits give
+the reason.
+
+[Extra fields](collector.md#extra-fields) follow the standard fields, then
+come the [enrichment fields](enrichment.md). Use
+[`--fields`](collector.md#selecting-fields) to write a subset of columns.
 
 ## NDJSON
 
-Each flow is serialized as a single JSON object per line.
-
-Optional fields that do not have a value are omitted.
+With `-f common -s ndjson`, each line contains one flow. RustFlow skips
+fields that have no value. Here's one record, split across lines for
+readability.
 
 ```json
 {
@@ -83,27 +91,24 @@ Optional fields that do not have a value are omitted.
 
 ## CSV
 
-CSV output has a column for each common flow field, then one for each extra and enrichment field.
+With `-s csv`, the first row lists the column names. Each subsequent row
+contains one flow, with empty cells for missing values. Here's an abbreviated
+header.
 
 ```text
 flow_type,time_received_ns,sampler_address,sequence_num,sampling_rate,...,forwarding_status
 ```
 
-Fields without a value are represented as empty CSV values.
-
 ## Parquet
 
-Parquet output uses the same common flow schema with native Arrow data types.
+Parquet files use the common schema and Snappy compression. RustFlow stores
+IP and MAC addresses as UTF-8 strings, timestamps as Arrow timestamps, and
+integer fields with the widths and signedness shown in the schema.
 
-String-based fields such as IP and MAC addresses are stored as UTF-8 strings, while numeric fields use their corresponding unsigned integer types.
+## File output
 
-Timestamp fields are stored using the Parquet/Arrow timestamp representation.
-
-## File Output
-
-By default, RustFlow writes output to stdout.
-
-Use `--output` (`-o`) to write flows to a file:
+By default, RustFlow writes to stdout. Pass a file path to `--output`
+(`-o`) to save the stream in a single file.
 
 ```bash
 rustflow collect \
@@ -113,9 +118,7 @@ rustflow collect \
   -o flows.ndjson
 ```
 
-Without `--interval`, `--output` refers to a single file.
-
-> Parquet output requires `--format common`. A Parquet file is only readable once its footer is written, so it cannot stream; with `-s parquet` and no `--output`, RustFlow writes an Arrow IPC stream to stdout instead.
+For a Parquet file, use `-f common -s parquet` and supply an output path.
 
 ```bash
 rustflow collect \
@@ -125,13 +128,15 @@ rustflow collect \
   -o flows.parquet
 ```
 
-Parquet output is compressed using Snappy.
+A Parquet reader needs the footer that RustFlow writes when it closes the
+file. If you use `-s parquet` without `-o`, RustFlow streams Arrow IPC to
+stdout. You can also request that stream directly with `-s arrow-ipc`.
 
 ## Protobuf
 
-`-s protobuf` writes a stream of protobuf messages using the schema in
-[`crates/rustflow_collect/proto/rustflow.proto`](../crates/rustflow_collect/proto/rustflow.proto).
-It requires `--format common`, and files use the `.pb` extension.
+With `-f common -s protobuf`, RustFlow writes a stream of `CommonFlow`
+messages using the [Protobuf schema](../crates/rustflow_collect/proto/rustflow.proto).
+Each message starts with its length in bytes, encoded as a varint.
 
 ```bash
 rustflow collect \
@@ -141,30 +146,40 @@ rustflow collect \
   -o flows.pb
 ```
 
-Protobuf messages are **length-delimited**: each message is prefixed with its size as a varint.
+RustFlow assigns each extra or enrichment field a unique field number
+starting at 1000. You can [assign numbers to extra fields](collector.md#extra-fields)
+and [enrichment outputs](enrichment.md#types) yourself. Otherwise, RustFlow
+takes the next available number in column order.
 
-Each extra field and enrichment field is a field of the message, with a number of its own
-from 1000 up: the number given with the field, or else the next free one in the order of the
-columns. Give the numbers yourself when files must stay readable after the fields change,
-since adding or removing a field moves the automatic ones.
+**Assign numbers explicitly if you need to read old files after changing
+the schema.** Adding or removing a column can shift automatic field numbers.
 
-To read these fields, add them to the `CommonFlow` message in your copy of the schema. The
-collector logs the lines when it starts:
+To decode the added fields, copy the declarations from the collector's
+startup log into `CommonFlow` in your copy of `rustflow.proto`.
 
 ```text
 Add to CommonFlow in rustflow.proto: optional uint64 vrf = 1000;
 Add to CommonFlow in rustflow.proto: optional string src_country = 1001;
 ```
 
-A reader without them still reads the flow's own fields. Unsigned values are `uint64`, signed
-`sint64`, floats `double`, booleans `bool`, timestamps `int64`, strings `string`, and addresses,
-MAC addresses and octet arrays `bytes`.
+Readers with the original schema can still decode the standard fields.
+For added fields, use these Protobuf types.
+
+| Value                                   | Protobuf type |
+| --------------------------------------- | ------------- |
+| Unsigned integer                        | `uint64`      |
+| Signed integer                          | `sint64`      |
+| Floating-point number                   | `double`      |
+| Boolean                                 | `bool`        |
+| Timestamp                               | `int64`       |
+| String                                  | `string`      |
+| IP address, MAC address, or octet array | `bytes`       |
 
 ## Discard
 
-`-s discard` decodes and counts flows without writing them anywhere. Flows are still
-parsed and reported through the Prometheus metrics, which makes it useful for measuring
-ingest throughput without paying for serialization or disk:
+Use `-s discard` to test how quickly the collector can decode flows.
+RustFlow still counts them in [Prometheus metrics](collector.md#prometheus-metrics)
+while skipping serialization and disk writes.
 
 ```bash
 rustflow collect \
@@ -173,13 +188,11 @@ rustflow collect \
   -s discard
 ```
 
-## File Rotation
+## File rotation
 
-Use `--interval` (`-i`) to start a new output file at a fixed interval.
-
-When `--interval` is used, `--output` refers to the root directory of the output tree instead of a single file.
-
-For example:
+With `--interval` (`-i`), `--output` names a directory. This command starts
+a new Parquet file under `flows/` every ten minutes. If no flows arrive
+during an interval, RustFlow skips that file.
 
 ```bash
 rustflow collect \
@@ -190,9 +203,8 @@ rustflow collect \
   --interval 10m
 ```
 
-This creates a new output file every 10 minutes. An interval in which no flows arrive produces no file.
-
-A custom file name prefix can be specified with `--prefix`:
+File names start with `flows` by default. Set `--prefix` to change that
+part of the name to `netflow`.
 
 ```bash
 rustflow collect \
@@ -204,7 +216,7 @@ rustflow collect \
   --prefix netflow
 ```
 
-Files are named using the prefix and timestamp, for example:
+The timestamp in the file name marks the start of the interval in UTC.
 
 ```text
 netflow-20260820T120000Z.parquet
@@ -212,7 +224,9 @@ netflow-20260820T120000Z.parquet
 
 ## Running a command per file
 
-Use `-x` to run a command after each rotated file is complete:
+Use `-x` with `--interval` to run a command each time RustFlow finishes a
+file. This example copies each file to S3 and preserves the directory
+structure under `flows/`.
 
 ```bash
 rustflow collect \
@@ -225,21 +239,22 @@ rustflow collect \
   -x "aws s3 cp %f s3://bucket/flows/%p"
 ```
 
-Placeholders in the command are replaced for each file:
+RustFlow substitutes the following placeholders for each file. If you omit
+placeholders, it appends the file path to the command.
 
 | Placeholder | Value                                                                                                 |
 | ----------- | ----------------------------------------------------------------------------------------------------- |
-| `%f`        | The file's path                                                                                       |
-| `%p`        | The file's path below the output directory, `2026/08/20/12/flows-20260820T120000Z.parquet` at level 2 |
-| `%t`        | The window start as in the file name, `20260820T120000Z`                                              |
-| `%u`        | The window start as a Unix timestamp                                                                  |
-| `%%`        | A percent sign                                                                                        |
-
-`-x` requires `--interval`.
+| `%f`        | File path                                                                                             |
+| `%p`        | Path relative to the output directory, e.g. `2026/08/20/12/flows-20260820T120000Z.parquet` at level 2 |
+| `%t`        | Interval start as it appears in the file name, e.g. `20260820T120000Z`                                |
+| `%u`        | Interval start as a Unix timestamp                                                                    |
+| `%%`        | Literal percent sign                                                                                  |
 
 ## Expiring old files
 
-Use `--expire` to remove rotated files once they are older than a given age:
+Use `--expire` with `--interval` to set how long to keep rotated files.
+The retention period must be at least as long as the rotation interval.
+This example keeps 30 days of data.
 
 ```bash
 rustflow collect \
@@ -251,16 +266,16 @@ rustflow collect \
   --expire 30d
 ```
 
-A file's age is taken from the window stamp in its name. The check runs at
-startup and then every hour, or more often for a short retention, so a file may
-be removed a little after it reaches the age. It only touches files of the
-collector's own prefix and serialization, and removes partition directories it
-leaves empty.
+RustFlow calculates each file's age from the timestamp in its name. It
+checks at startup and periodically afterward, typically once an hour or
+more often for short retention periods. A file can stay on disk until the
+next check.
 
-`--expire` requires `--interval` and must be at least as long.
+Cleanup only removes files that match the collector's prefix and output
+format. It also removes any partition directories it leaves empty.
 
-Use `--expire-exec` to run a command after each removal, with the same
-placeholders as `-x`:
+To log each deletion, add `--expire-exec`. It accepts the same placeholders
+as [`-x`](#running-a-command-per-file).
 
 ```bash
 rustflow collect \
@@ -273,12 +288,12 @@ rustflow collect \
   --expire-exec "logger expired %p"
 ```
 
-The file is already removed when the command runs. A command that fails is
-counted in `output_hook_errors`.
+The file is already gone when the command runs. If the command fails,
+RustFlow increments `output_hook_errors`.
 
 ## Partitioning
 
-Rotated output can be organized into time-based directory partitions using `--level` (`-l`).
+Use `--level` (`-l`) with `--interval` to group rotated files by time.
 
 | Level  | Directory layout                                 |
 | ------ | ------------------------------------------------ |
@@ -287,12 +302,12 @@ Rotated output can be organized into time-based directory partitions using `--le
 | `2`    | `%Y/%m/%d/%H`                                    |
 | `3`    | `%Y/%m/%d/%H` with an additional 5-minute bucket |
 
-`--level` requires `--interval`, and the interval must divide the directory's
-period, a day, an hour or 5 minutes, so that every file in a directory holds
-flows received in that period. Windows are aligned to the clock, so a 5-minute
-interval gives files at 13:55, 14:00, 14:05 and so on.
+Choose an interval that divides evenly into the partition length. That's
+one day at level 1, one hour at level 2, and five minutes at level 3.
+RustFlow aligns intervals to the clock, so a five-minute interval starts
+at 13:55, 14:00, 14:05, and so on.
 
-For example:
+For example, to put five-minute files in hourly directories, use level 2.
 
 ```bash
 rustflow collect \
@@ -304,7 +319,7 @@ rustflow collect \
   --level 2
 ```
 
-This produces an output tree similar to:
+The first three files for the noon hour would look like this.
 
 ```text
 flows/
@@ -317,12 +332,10 @@ flows/
                 └── flows-20260820T121000Z.parquet
 ```
 
-For level `3`, files are additionally grouped into 5-minute buckets below the hour directory.
-
 ### Hive partitioning
 
-With `--hive`, the directories are named the way query engines expect, as
-`key=value`:
+Add `--hive` to `--level` to name partition directories with `key=value`
+pairs.
 
 | Level | Directory layout                                     |
 | ----- | ---------------------------------------------------- |
@@ -330,18 +343,22 @@ With `--hive`, the directories are named the way query engines expect, as
 | `2`   | `date=%Y-%m-%d/hour=%H`                              |
 | `3`   | `date=%Y-%m-%d/hour=%H/minute=%M`, in 5-minute steps |
 
-DuckDB, Spark, DataFusion and the like then read `date`, `hour` and `minute`
-as columns and skip the directories a query rules out, without opening a
-file. With a 10-second interval and 30 days kept, that is the difference
-between reading 360 files and 260,000:
+Query engines such as DuckDB, Spark, and DataFusion can read `date`, `hour`,
+and `minute` as columns. A filter on those columns lets the engine skip
+entire directories.
+
+For example, this DuckDB query calculates the average bit rate for each
+of two hours. With one file every ten seconds, the query needs 720 files
+out of the 259,200 in a full 30 days.
 
 ```sql
-SELECT hour, sum(bytes * sampling_rate) * 8 / 3600 AS bits_per_second
+SELECT hour, sum(bytes * coalesce(sampling_rate, 1)) * 8 / 3600 AS bits_per_second
 FROM read_parquet('flows/**/*.parquet', hive_partitioning = true)
 WHERE date = '2026-08-27' AND hour BETWEEN 12 AND 13
 GROUP BY hour ORDER BY hour;
 ```
 
-Filter on the partition columns: a filter on `time_received_ns` alone still
-reads every file. On a very large tree, narrowing the glob to the day,
-`flows/date=2026-08-27/**/*.parquet`, also spares listing the rest.
+Filter on the partition columns even if you also filter on
+`time_received_ns`. The timestamp alone doesn't tell the engine which
+directories it can skip. On a large directory tree, you can also limit
+the file search to a single day with `flows/date=2026-08-27/**/*.parquet`.

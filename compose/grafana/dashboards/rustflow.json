@@ -116,7 +116,7 @@
           "meta": {},
           "pluginVersion": "4.20.0",
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(time_received_ns) AS time,\n       sum(bytes) * 8 / $__interval_s AS bps\nFROM rustflow.flows\nWHERE $__timeFilter(time_received_ns)\nGROUP BY time ORDER BY time",
+          "rawSql": "SELECT $__timeInterval(time_received_ns) AS time,\n       sum(bytes * ifNull(sampling_rate, 1)) * 8 / $__interval_s AS bps\nFROM rustflow.flows\nWHERE $__timeFilter(time_received_ns)\nGROUP BY time ORDER BY time",
           "refId": "A"
         }
       ],
@@ -218,7 +218,7 @@
           "meta": {},
           "pluginVersion": "4.20.0",
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(time_received_ns) AS time,\n       sum(packets) / $__interval_s AS pps\nFROM rustflow.flows\nWHERE $__timeFilter(time_received_ns)\nGROUP BY time ORDER BY time",
+          "rawSql": "SELECT $__timeInterval(time_received_ns) AS time,\n       sum(packets * ifNull(sampling_rate, 1)) / $__interval_s AS pps\nFROM rustflow.flows\nWHERE $__timeFilter(time_received_ns)\nGROUP BY time ORDER BY time",
           "refId": "A"
         }
       ],

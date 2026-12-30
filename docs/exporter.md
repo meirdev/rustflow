@@ -1,22 +1,25 @@
 # Exporter
 
-RustFlow can capture packets from a network interface, aggregate them into flows, and export them as IPFIX to a collector.
+`rustflow export` captures packets on a network interface, groups them into
+flows, and sends IPFIX records to a [collector](collector.md).
 
-## Basic Usage
+## Basic usage
 
-By default, the exporter captures from the loopback interface and sends IPFIX to `127.0.0.1:4739`.
+Run the exporter without arguments to capture loopback traffic and send
+the records to a local collector at `127.0.0.1:4739`.
 
 ```bash
 rustflow export
 ```
 
-To capture from a specific interface:
+To capture traffic on another interface, pass its name with `-i`.
 
 ```bash
 rustflow export -i eth0
 ```
 
-To send flows to a remote collector:
+If your collector runs on another machine, set its host with `-H` and
+its UDP port with `-p`.
 
 ```bash
 rustflow export \
@@ -25,9 +28,11 @@ rustflow export \
   -p 4739
 ```
 
-## Observation Domain
+## Observation domain
 
-The IPFIX observation domain ID can be configured with `--observation-domain-id`.
+The collector uses the IPFIX observation domain ID to distinguish streams
+from the same exporter. Use `--observation-domain-id` to change the
+default ID of `1`.
 
 ```bash
 rustflow export \
@@ -35,18 +40,15 @@ rustflow export \
   --observation-domain-id 100
 ```
 
-The default observation domain ID is `1`.
+## Flow timeouts
 
-## Flow Timeouts
+Two timers determine when the exporter sends a flow record. You can give
+either timeout in seconds or include a unit, as in `90s` or `2m`.
 
-The exporter uses active and inactive timeouts to determine when flows are exported. They are
-given in seconds, or with a unit such as `90s` or `2m`.
+### Active timeout
 
-### Active Timeout
-
-`--active-timeout` controls how long an active flow can remain in the flow table before it is exported.
-
-The default is `60` seconds.
+By default, the exporter reports on long-running flows every 60 seconds.
+Set `--active-timeout` to `120` to report every two minutes.
 
 ```bash
 rustflow export \
@@ -54,11 +56,11 @@ rustflow export \
   --active-timeout 120
 ```
 
-### Inactive Timeout
+### Inactive timeout
 
-`--inactive-timeout` controls how long an inactive flow remains in the flow table before it is exported.
-
-The default is `15` seconds.
+Once packets stop arriving for a flow, the exporter waits 15 seconds by
+default before sending the record. Increase `--inactive-timeout` if you
+want to keep a flow open across longer pauses.
 
 ```bash
 rustflow export \
@@ -66,20 +68,22 @@ rustflow export \
   --inactive-timeout 30
 ```
 
-### Flow Table Size
+### Flow table size
 
-`--max-flows` limits how many flows the flow table holds at once, so a scan or flood of new
-flows cannot use unbounded memory. When the table is full, the flows idle longest are exported
-early, an eighth of the table at a time, with the flow end reason `lackOfResources` (5).
+`--max-flows` limits the number of flows the exporter keeps in memory.
+The default is 262,144. If a scan or flood fills the table, the exporter
+makes room by exporting the flows that have been idle the longest.
+It frees an eighth of the table at a time and marks those records with
+the flow end reason `lackOfResources` (5).
 
-The default is `262144` flows.
+## Template refresh
 
-## Template Refresh
+The exporter resends its IPFIX templates and sampling rate every 60 seconds.
+If a collector starts midway through a stream, it may have to wait for
+the next refresh before it can decode records.
 
-IPFIX templates, and the sampling rate with them, are periodically re-exported using
-`--template-interval`.
-
-The default refresh interval is `60` seconds. It takes a unit too, such as `5m`.
+Set `--template-interval` in seconds or include a unit such as `5m`.
+This example shortens the wait to 30 seconds.
 
 ```bash
 rustflow export \
@@ -89,11 +93,8 @@ rustflow export \
 
 ## Sampling
 
-Packet sampling can be configured using `--sampling-packet-interval`.
-
-The default value is `1`, which processes every packet.
-
-For example, to sample one out of every 100 packets:
+By default, the exporter processes every packet (`--sampling-packet-interval 1`).
+To sample one packet out of every 100, set the interval to `100`.
 
 ```bash
 rustflow export \
@@ -101,9 +102,11 @@ rustflow export \
   --sampling-packet-interval 100
 ```
 
-## Packet Export
+## Packet export
 
-By default the exporter aggregates the sampled packets into flows. With `--mode packet` it exports every sampled packet instead:
+In the default flow mode, the exporter groups sampled packets into flows.
+Use `--mode packet` to export the beginning of each sampled packet.
+This example samples one packet in 1,000 and keeps up to 128 bytes of each.
 
 ```bash
 rustflow export \
@@ -113,9 +116,10 @@ rustflow export \
   --clip-length 128
 ```
 
-## Promiscuous Mode
+## Promiscuous mode
 
-Use `--promiscuous` to enable promiscuous mode on the capture interface:
+If you're capturing traffic on a mirror port, use `--promiscuous` so the
+interface can receive frames addressed to other devices.
 
 ```bash
 rustflow export \
@@ -123,51 +127,50 @@ rustflow export \
   --promiscuous
 ```
 
-## Capture Backends
+## Capture backends
 
-`--capture` selects how packets are captured:
+Use `--capture` to choose a backend or leave it at `auto` to use the
+platform default.
 
-| Backend     | Platforms                  | Notes                                               |
-| ----------- | -------------------------- | --------------------------------------------------- |
-| `auto`      | all                        | The default: `af-packet` on Linux, `pcap` elsewhere |
-| `af-packet` | Linux                      | `AF_PACKET` mmap ring                               |
-| `pcap`      | Linux, macOS, BSD, Windows | libpcap, or Npcap on Windows                        |
+| Backend     | Platforms                  | Notes                                     |
+| ----------- | -------------------------- | ----------------------------------------- |
+| `auto`      | all                        | `af-packet` on Linux and `pcap` elsewhere |
+| `af-packet` | Linux                      | Memory-mapped `AF_PACKET` ring buffer     |
+| `pcap`      | Linux, macOS, BSD, Windows | libpcap, or Npcap on Windows              |
 
-> The `pcap` backend is compiled in with the `pcap` cargo feature, which links against libpcap.
+The `pcap` Cargo feature links RustFlow against libpcap. On macOS the
+exporter includes libpcap support by default.
 
-When packets arrive faster than the exporter reads them, the kernel drops them. The exporter
-logs a warning with their number, at most every 10 seconds and once more when it stops.
+If packets arrive faster than the exporter can read them, the kernel
+drops some of them. The exporter logs the drop count at most once every
+10 seconds and reports any remaining drops when it stops.
 
 ## Filtering
 
-`--filter` takes a tcpdump expression and captures only the packets that
-match it:
+Pass a tcpdump expression to `--filter` to limit which packets the exporter
+captures. For example, if IPFIX leaves on the interface you're monitoring,
+you can exclude port 4739 to keep those reports out of the IPv4 capture.
 
 ```bash
 rustflow export -i eth0 --filter "ip and not port 4739"
 ```
 
-The expression is compiled by libpcap, so the option exists in builds with the
-`pcap` feature.
+RustFlow uses libpcap to compile the filter. The `--filter` option is
+available in builds with the `pcap` feature.
 
 ## Permissions
 
-Capturing packets from a network interface requires sufficient privileges.
-
-The exporter can be run as root:
+The exporter needs permission to capture packets on the interface. You can
+run it as root or grant the binary the necessary Linux capabilities.
 
 ```bash
 sudo rustflow export -i eth0
 ```
 
-Alternatively, appropriate Linux capabilities can be granted to the RustFlow binary.
+## CLI options
 
-## CLI Options
-
-Run:
+Check `--help` for the options available in your build.
 
 ```bash
 rustflow export --help
 ```
-
-for the complete list of exporter options.

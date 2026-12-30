@@ -1,13 +1,14 @@
-# Supported Protocols
+# Supported protocols
 
-RustFlow supports the following flow protocols:
+Choose the [collector input](collector.md#network-input) that matches your
+exporter. The same `netflow://` input accepts both NetFlow versions and IPFIX.
 
-| Protocol | Version |
-| -------- | ------- |
-| NetFlow  | v5      |
-| NetFlow  | v9      |
-| IPFIX    | v10     |
-| sFlow    | v5      |
+| Protocol | Version | Input        |
+| -------- | ------- | ------------ |
+| NetFlow  | v5      | `netflow://` |
+| NetFlow  | v9      | `netflow://` |
+| IPFIX    | v10     | `netflow://` |
+| sFlow    | v5      | `sflow://`   |
 
 ## NetFlow v5
 
@@ -19,7 +20,8 @@ RustFlow supports the following flow protocols:
 
 ## IPFIX
 
-**Note:** IPFIX collection is currently supported over UDP only.
+For live IPFIX collection, configure your exporter to send over UDP.
+RustFlow can also [read IPFIX datagrams from a capture](collector.md#pcap-input).
 
 - [RFC 7011 — Specification of the IP Flow Information Export (IPFIX) Protocol](https://datatracker.ietf.org/doc/html/rfc7011)
 - [RFC 7012 — Information Model for IP Flow Information Export](https://datatracker.ietf.org/doc/html/rfc7012)

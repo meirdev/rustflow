@@ -1,0 +1,198 @@
+{
+  "reference": "RFC 6313 sections 4.4 and 11.4",
+  "description": "The semantics noneOf (0), exactlyOneOf (1), oneOrMoreOf (2), allOf (3) and ordered (4), each as the semantic of a basicList, of a subTemplateList and of a subTemplateMultiList. Each list is reported under the name of its semantic.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 184,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 301,
+                "fields": [{ "information_element_id": 7, "field_length": 2 }]
+              },
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 10, "field_length": 4 },
+                  { "information_element_id": 291, "field_length": 65535 },
+                  { "information_element_id": 292, "field_length": 65535 },
+                  { "information_element_id": 293, "field_length": 65535 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "ingressInterface": 0,
+                "basicList": {
+                  "semantic": "noneOf",
+                  "field": { "information_element_id": 7, "field_length": 2 },
+                  "values": [80]
+                },
+                "subTemplateList": {
+                  "semantic": "noneOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "subTemplateMultiList": {
+                  "semantic": "noneOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                }
+              },
+              {
+                "ingressInterface": 1,
+                "basicList": {
+                  "semantic": "exactlyOneOf",
+                  "field": { "information_element_id": 7, "field_length": 2 },
+                  "values": [80]
+                },
+                "subTemplateList": {
+                  "semantic": "exactlyOneOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "subTemplateMultiList": {
+                  "semantic": "exactlyOneOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                }
+              },
+              {
+                "ingressInterface": 2,
+                "basicList": {
+                  "semantic": "oneOrMoreOf",
+                  "field": { "information_element_id": 7, "field_length": 2 },
+                  "values": [80]
+                },
+                "subTemplateList": {
+                  "semantic": "oneOrMoreOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "subTemplateMultiList": {
+                  "semantic": "oneOrMoreOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                }
+              },
+              {
+                "ingressInterface": 3,
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 7, "field_length": 2 },
+                  "values": [80]
+                },
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                }
+              },
+              {
+                "ingressInterface": 4,
+                "basicList": {
+                  "semantic": "ordered",
+                  "field": { "information_element_id": 7, "field_length": 2 },
+                  "values": [80]
+                },
+                "subTemplateList": {
+                  "semantic": "ordered",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 443 }]
+                },
+                "subTemplateMultiList": {
+                  "semantic": "ordered",
+                  "groups": [
+                    {
+                      "template_id": 301,
+                      "records": [{ "sourceTransportPort": 8080 }]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 0
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 1
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 2
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 3
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 4
+    }
+  ],
+  "tshark": {
+    "cflow.inputint": ["0", "1", "2", "3", "4"]
+  }
+}

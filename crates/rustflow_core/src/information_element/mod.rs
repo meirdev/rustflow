@@ -39,7 +39,7 @@ pub enum DataType {
     Unsigned256 = 23,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, num_enum::TryFromPrimitive)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, num_enum::FromPrimitive)]
 #[strum(serialize_all = "camelCase")]
 #[repr(u8)]
 #[non_exhaustive]
@@ -53,6 +53,9 @@ pub enum Semantic {
     List = 6,
     SnmpCounter = 7,
     SnmpGauge = 8,
+    /// A value IANA has not assigned.
+    #[num_enum(catch_all)]
+    Unassigned(u8),
 }
 
 #[derive(
@@ -100,6 +103,13 @@ pub enum FlowEndReason {
 }
 
 impl DataType {
+    pub(crate) const fn is_list(self) -> bool {
+        matches!(
+            self,
+            Self::BasicList | Self::SubTemplateList | Self::SubTemplateMultiList
+        )
+    }
+
     /// Whether an element of this type can have `semantic` (RFC 5610 §3.10).
     pub const fn supports_semantic(self, semantic: Semantic) -> bool {
         match self {

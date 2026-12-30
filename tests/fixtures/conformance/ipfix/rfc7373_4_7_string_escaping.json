@@ -1,0 +1,123 @@
+{
+  "reference": "RFC 7373 section 4.7",
+  "description": "A string holding characters the enclosing context reserves must be escaped by that context's rules: for JSON a quote, a backslash and the control characters, NUL among them. Each string must read back from the output as it was sent; DEL, a line separator and a character outside the basic plane need no escape, and the empty string is itself.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 184,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 82, "field_length": 65535 },
+                  { "information_element_id": 10, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "interfaceName": "quote \" backslash \\ slash /",
+                "ingressInterface": 1
+              },
+              { "interfaceName": "tab\there", "ingressInterface": 2 },
+              {
+                "interfaceName": "line\nfeed and\rreturn",
+                "ingressInterface": 3
+              },
+              { "interfaceName": "nul\u0000inside", "ingressInterface": 4 },
+              { "interfaceName": "\u0001\u001f", "ingressInterface": 5 },
+              { "interfaceName": " 😀", "ingressInterface": 6 },
+              {
+                "interfaceName": "comma, \"quotes\" and\na line feed",
+                "ingressInterface": 7
+              },
+              { "interfaceName": "", "ingressInterface": 8 }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 1
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 2
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 3
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 4
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 5
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 6
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 7
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 8
+    }
+  ],
+  "tshark": {
+    "cflow.inputint": ["1", "2", "3", "4", "5", "6", "7", "8"]
+  }
+}

@@ -1,0 +1,120 @@
+{
+  "reference": "RFC 6313 section 9.4",
+  "description": "Figures 18 to 21, value for value: the templates of the filtering attributes (a Template Set of 16 octets), of the sampling attributes (24 octets; selectorAlgorithm, samplingPacketInterval and samplingPacketSpace in one octet each) and of the IPv6 flow (40 octets), and the Data Set of 73 octets. Its subTemplateMultiList of 21 octets holds a group of template 259, 9 octets, and one of template 260, 11 octets.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 169,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 259,
+                "fields": [
+                  { "information_element_id": 302, "field_length": 4 },
+                  { "information_element_id": 304, "field_length": 1 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 260,
+                "fields": [
+                  { "information_element_id": 302, "field_length": 4 },
+                  { "information_element_id": 304, "field_length": 1 },
+                  { "information_element_id": 305, "field_length": 1 },
+                  { "information_element_id": 306, "field_length": 1 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 261,
+                "fields": [
+                  { "information_element_id": 27, "field_length": 16 },
+                  { "information_element_id": 28, "field_length": 16 },
+                  { "information_element_id": 7, "field_length": 2 },
+                  { "information_element_id": 11, "field_length": 2 },
+                  { "information_element_id": 4, "field_length": 1 },
+                  { "information_element_id": 85, "field_length": 4 },
+                  { "information_element_id": 86, "field_length": 4 },
+                  { "information_element_id": 293, "field_length": 65535 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 261,
+            "records": [
+              {
+                "sourceIPv6Address": "2001:db8::1",
+                "destinationIPv6Address": "2001:db8::2",
+                "sourceTransportPort": 1025,
+                "destinationTransportPort": 80,
+                "protocolIdentifier": 6,
+                "octetTotalCount": 108000,
+                "packetTotalCount": 120,
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 259,
+                      "records": [{ "selectorId": 100, "selectorAlgorithm": 5 }]
+                    },
+                    {
+                      "template_id": 260,
+                      "records": [
+                        {
+                          "selectorId": 15,
+                          "selectorAlgorithm": 1,
+                          "samplingPacketInterval": 1,
+                          "samplingPacketSpace": 99
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "2001:db8::1",
+      "dst_addr": "2001:db8::2",
+      "src_port": 1025,
+      "dst_port": 80,
+      "proto": 6,
+      "bytes": 108000,
+      "packets": 120,
+      "etype": 34525
+    }
+  ],
+  "tshark": {
+    "cflow.flowset_length": ["16", "24", "40", "73"],
+    "cflow.srcport": ["1025"],
+    "cflow.dstport": ["80"]
+  }
+}

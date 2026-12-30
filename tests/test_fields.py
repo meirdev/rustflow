@@ -12,6 +12,7 @@ import json
 import re
 import socket
 import subprocess
+import sys
 from pathlib import Path
 
 import pyarrow as pa
@@ -21,6 +22,12 @@ from google.protobuf import descriptor_pb2, descriptor_pool, message_factory, pr
 from grpc_tools import protoc
 
 from conftest import REPO_DIR
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "conformance"))
+
+import ipfix
+from values import F32, F64, HEX, IP, MAC, STR, S, U
+from wire import Pair, u32, write_pcap
 
 # pcap name -> input protocol
 PCAPS = {
@@ -194,6 +201,40 @@ def test_an_extra_field_is_found_among_the_common_properties(collect):
         (80, 101, 60),
         (1932, 102, 54),
     ]
+
+
+def test_an_extra_field_leaves_out_a_string_that_is_not_utf8(collect):
+    """RFC 7011 section 6.1.6 has a collector ignore such a value."""
+    pcap = REPO_DIR / "tests/fixtures/conformance/ipfix/s6_1_6_ill_formed_utf8.pcap"
+    flows = ndjson_rows(
+        collect(
+            pcap, "netflow", "-f", "common",
+            "--extra-field", "name=interfaceName",
+            "--extra-field", "description=interfaceDescription",
+        )
+    )  # fmt: skip
+    assert [(f.get("name"), f.get("description")) for f in flows] == [
+        (None, None),
+        ("eth1", "café → 東京"),
+        ("eth2", None),
+    ]
+
+
+@pytest.mark.parametrize("serialization", ["ndjson", "csv"])
+def test_a_string_reads_back_from_the_text_serializations(collect, serialization):
+    pcap = (
+        REPO_DIR / "tests/fixtures/conformance/ipfix/rfc7373_4_7_string_escaping.pcap"
+    )
+    records = raw_records(collect(pcap, "netflow", "--format", "raw"))
+    sent = [record["interfaceName"] for record in records]
+    assert 'comma, "quotes" and\na line feed' in sent
+
+    out = collect(
+        pcap, "netflow", "--format", "common", "--serialization", serialization,
+        "--extra-field", "name=interfaceName",
+    )  # fmt: skip
+    flows = csv_rows(out) if serialization == "csv" else ndjson_rows(out)
+    assert [flow.get("name", "") for flow in flows] == sent
 
 
 def test_extra_fields_are_columns_after_the_flow_fields(common):
@@ -379,6 +420,84 @@ def test_bad_fields_stop_the_collector(rustflow_bin, pcap_dir, tmp_path, args, m
     assert result.returncode != 0
     assert message in result.stderr.decode()
     assert not output.exists()
+
+
+def test_ie_mapping_takes_every_abstract_data_type(collect, tmp_path):
+    """RFC 7012 section 3.1: an element of enterprise 32473 for each type,
+    sent at the ends of the type's range, is read by the type its mapping
+    names. The three list types (RFC 6313) are named and not sent."""
+    seconds = 951_782_400
+    types = [
+        ("unsigned8", 1, U(0, 1), U(2**8 - 1, 1)),
+        ("unsigned16", 2, U(0, 2), U(2**16 - 1, 2)),
+        ("unsigned32", 4, U(0, 4), U(2**32 - 1, 4)),
+        ("unsigned64", 8, U(0, 8), U(2**64 - 1, 8)),
+        ("signed8", 1, S(-(2**7), 1), S(2**7 - 1, 1)),
+        ("signed16", 2, S(-(2**15), 2), S(2**15 - 1, 2)),
+        ("signed32", 4, S(-(2**31), 4), S(2**31 - 1, 4)),
+        ("signed64", 8, S(-(2**63), 8), S(2**63 - 1, 8)),
+        ("float32", 4, F32(-0.5), F32(1.5)),
+        ("float64", 8, F64(-2.5), F64(1e300)),
+        ("boolean", 1, Pair(b"\x02", False), Pair(b"\x01", True)),
+        ("macAddress", 6, MAC("00:00:00:00:00:00"), MAC("ff:ff:ff:ff:ff:ff")),
+        ("octetArray", 3, HEX("000000"), HEX("00ff10")),
+        ("string", 6, STR("abcdef"), STR("na\u00efve")),
+        (
+            "dateTimeSeconds",
+            4,
+            Pair(u32(0), "1970-01-01T00:00:00"),
+            Pair(u32(seconds), "2000-02-29T00:00:00"),
+        ),
+        (
+            "dateTimeMilliseconds",
+            8,
+            Pair(bytes(8), "1970-01-01T00:00:00.000"),
+            Pair((seconds * 1000 + 999).to_bytes(8, "big"), "2000-02-29T00:00:00.999"),
+        ),
+        (
+            "dateTimeMicroseconds",
+            8,
+            ipfix.ntp(0, 0, "1970-01-01T00:00:00.000000"),
+            ipfix.ntp(seconds, 0xC000_0000, "2000-02-29T00:00:00.750000"),
+        ),
+        (
+            "dateTimeNanoseconds",
+            8,
+            ipfix.ntp(0, 0, "1970-01-01T00:00:00.000000000"),
+            ipfix.ntp(seconds, 0x2000_0000, "2000-02-29T00:00:00.125000000"),
+        ),
+        ("ipv4Address", 4, IP("0.0.0.0"), IP("255.255.255.255")),
+        ("ipv6Address", 16, IP("::"), IP("2001:db8::1")),
+    ]
+    lists = ["basicList", "subTemplateList", "subTemplateMultiList"]
+    mapping = tmp_path / "mapping.csv"
+    mapping.write_text(
+        "id,enterprise_number,name,data_type\n"
+        + "".join(
+            f"{i},{ipfix.PEN},example{i},{data_type}\n"
+            for i, data_type in enumerate([t[0] for t in types] + lists, 1)
+        )
+    )
+    specs = [(i, length, ipfix.PEN) for i, (_, length, _, _) in enumerate(types, 1)]
+    rows = [[low for *_, low, _ in types], [high for *_, high in types]]
+    datagram, expected = ipfix.message(
+        [
+            ipfix.templates(ipfix.template(256, specs)),
+            ipfix.data(256, ipfix.names(specs), rows),
+        ]
+    )
+    pcap = tmp_path / "capture.pcap"
+    write_pcap(pcap, [datagram])
+
+    def records(*args: str) -> list[dict]:
+        return raw_records(collect(pcap, "netflow", "--format", "raw", *args))
+
+    assert records("--ie-mapping", mapping) == expected["packet"]["sets"][1]["records"]
+    # Without the mapping the elements have no type and keep their octets.
+    assert records() == [
+        {name: value.wire.hex() for name, value in zip(ipfix.names(specs), row)}
+        for row in rows
+    ]
 
 
 def test_a_name_of_several_elements_needs_an_id(rustflow_bin, pcap_dir, tmp_path):

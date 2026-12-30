@@ -1,0 +1,2188 @@
+{
+  "reference": "RFC 7011 section 3.4.2.1",
+  "description": "The eight elements a collector should support as scope, each the scope of an options record that states a sampling interval, 100 under the first to 107 under the last. After each, a flow of template 256 and one of 257 in the same domain, and a flow in domain 9. Sent in domain 5: under observationDomainId (naming 5), exportingProcessId, meteringProcessId and the exporter's IPv4 and IPv6 address the rate is the domain's; under templateId (naming 256) it is that of the flows of template 256 alone; lineCardId and ingressInterface are part of a domain, so no flow takes theirs; domain 9 takes none. Then the same in domain 0, which stands for no domain in particular: the record naming domain 5 is about domain 5, the exporting process and the exporter's addresses are the whole exporter, so domain 9 takes their rates, and a metering process is of the domain it is sent in.",
+  "datagrams": 34,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 5,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              },
+              {
+                "template_id": 257,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 88,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 5,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 300,
+                "scope_fields": [
+                  { "information_element_id": 149, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 34, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 300,
+            "records": [{ "observationDomainId": 5, "samplingInterval": 100 }]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 257
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 88,
+        "export_time": 1700000000,
+        "sequence_number": 3,
+        "observation_domain_id": 5,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 301,
+                "scope_fields": [
+                  { "information_element_id": 144, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 34, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 301,
+            "records": [{ "exportingProcessId": 6, "samplingInterval": 101 }]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 257
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 1,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 88,
+        "export_time": 1700000000,
+        "sequence_number": 6,
+        "observation_domain_id": 5,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 302,
+                "scope_fields": [
+                  { "information_element_id": 143, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 34, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 302,
+            "records": [{ "meteringProcessId": 7, "samplingInterval": 102 }]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 257
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 2,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 86,
+        "export_time": 1700000000,
+        "sequence_number": 9,
+        "observation_domain_id": 5,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 303,
+                "scope_fields": [
+                  { "information_element_id": 145, "field_length": 2 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 34, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 303,
+            "records": [{ "templateId": 256, "samplingInterval": 103 }]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 257
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 3,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 88,
+        "export_time": 1700000000,
+        "sequence_number": 12,
+        "observation_domain_id": 5,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 304,
+                "scope_fields": [
+                  { "information_element_id": 141, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 34, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 304,
+            "records": [{ "lineCardId": 9, "samplingInterval": 104 }]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 257
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 4,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 88,
+        "export_time": 1700000000,
+        "sequence_number": 15,
+        "observation_domain_id": 5,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 305,
+                "scope_fields": [
+                  { "information_element_id": 130, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 34, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 305,
+            "records": [
+              { "exporterIPv4Address": "192.0.2.1", "samplingInterval": 105 }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 257
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 5,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 100,
+        "export_time": 1700000000,
+        "sequence_number": 18,
+        "observation_domain_id": 5,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 306,
+                "scope_fields": [
+                  { "information_element_id": 131, "field_length": 16 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 34, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 306,
+            "records": [
+              { "exporterIPv6Address": "2001:db8::1", "samplingInterval": 106 }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 257
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 6,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 88,
+        "export_time": 1700000000,
+        "sequence_number": 21,
+        "observation_domain_id": 5,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 307,
+                "scope_fields": [
+                  { "information_element_id": 10, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 34, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 307,
+            "records": [{ "ingressInterface": 3, "samplingInterval": 107 }]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 257
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 7,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              },
+              {
+                "template_id": 257,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 88,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 300,
+                "scope_fields": [
+                  { "information_element_id": 149, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 34, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 300,
+            "records": [{ "observationDomainId": 5, "samplingInterval": 100 }]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 257
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 8,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 88,
+        "export_time": 1700000000,
+        "sequence_number": 3,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 301,
+                "scope_fields": [
+                  { "information_element_id": 144, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 34, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 301,
+            "records": [{ "exportingProcessId": 6, "samplingInterval": 101 }]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 257
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 9,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 88,
+        "export_time": 1700000000,
+        "sequence_number": 6,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 302,
+                "scope_fields": [
+                  { "information_element_id": 143, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 34, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 302,
+            "records": [{ "meteringProcessId": 7, "samplingInterval": 102 }]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 257
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 10,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 86,
+        "export_time": 1700000000,
+        "sequence_number": 9,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 303,
+                "scope_fields": [
+                  { "information_element_id": 145, "field_length": 2 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 34, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 303,
+            "records": [{ "templateId": 256, "samplingInterval": 103 }]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 257
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 11,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 88,
+        "export_time": 1700000000,
+        "sequence_number": 12,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 304,
+                "scope_fields": [
+                  { "information_element_id": 141, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 34, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 304,
+            "records": [{ "lineCardId": 9, "samplingInterval": 104 }]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 257
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 12,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 88,
+        "export_time": 1700000000,
+        "sequence_number": 15,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 305,
+                "scope_fields": [
+                  { "information_element_id": 130, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 34, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 305,
+            "records": [
+              { "exporterIPv4Address": "192.0.2.1", "samplingInterval": 105 }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 257
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 13,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 100,
+        "export_time": 1700000000,
+        "sequence_number": 18,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 306,
+                "scope_fields": [
+                  { "information_element_id": 131, "field_length": 16 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 34, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 306,
+            "records": [
+              { "exporterIPv6Address": "2001:db8::1", "samplingInterval": 106 }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 257
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 14,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 88,
+        "export_time": 1700000000,
+        "sequence_number": 21,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 307,
+                "scope_fields": [
+                  { "information_element_id": 10, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 34, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 307,
+            "records": [{ "ingressInterface": 3, "samplingInterval": 107 }]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 257
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 15,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 2, "field_length": 4 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.10",
+                "destinationIPv4Address": "198.51.100.20",
+                "packetDeltaCount": 1,
+                "octetDeltaCount": 256
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 5,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 100,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 5,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 257,
+      "sampling_rate": 100,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000002000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 9,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000003000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 3,
+      "observation_domain_id": 5,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 101,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000003000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 3,
+      "observation_domain_id": 5,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 257,
+      "sampling_rate": 101,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000004000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "observation_domain_id": 9,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000005000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 6,
+      "observation_domain_id": 5,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 102,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000005000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 6,
+      "observation_domain_id": 5,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 257,
+      "sampling_rate": 102,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000006000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 2,
+      "observation_domain_id": 9,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000007000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 9,
+      "observation_domain_id": 5,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 103,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000007000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 9,
+      "observation_domain_id": 5,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 257,
+      "sampling_rate": 102,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000008000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 3,
+      "observation_domain_id": 9,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000009000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 12,
+      "observation_domain_id": 5,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 103,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000009000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 12,
+      "observation_domain_id": 5,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 257,
+      "sampling_rate": 102,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000010000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 4,
+      "observation_domain_id": 9,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000011000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 15,
+      "observation_domain_id": 5,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 103,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000011000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 15,
+      "observation_domain_id": 5,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 257,
+      "sampling_rate": 105,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000012000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 5,
+      "observation_domain_id": 9,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000013000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 18,
+      "observation_domain_id": 5,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 103,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000013000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 18,
+      "observation_domain_id": 5,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 257,
+      "sampling_rate": 106,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000014000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 6,
+      "observation_domain_id": 9,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000015000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 21,
+      "observation_domain_id": 5,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 103,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000015000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 21,
+      "observation_domain_id": 5,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 257,
+      "sampling_rate": 106,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000016000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 7,
+      "observation_domain_id": 9,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000018000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000018000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 257,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000019000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 8,
+      "observation_domain_id": 9,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000020000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 3,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 101,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000020000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 3,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 257,
+      "sampling_rate": 101,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000021000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 9,
+      "observation_domain_id": 9,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 101,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000022000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 6,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 102,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000022000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 6,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 257,
+      "sampling_rate": 102,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000023000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 10,
+      "observation_domain_id": 9,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 101,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000024000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 9,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 103,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000024000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 9,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 257,
+      "sampling_rate": 102,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000025000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 11,
+      "observation_domain_id": 9,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 101,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000026000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 12,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 103,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000026000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 12,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 257,
+      "sampling_rate": 102,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000027000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 12,
+      "observation_domain_id": 9,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 101,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000028000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 15,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 103,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000028000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 15,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 257,
+      "sampling_rate": 105,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000029000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 13,
+      "observation_domain_id": 9,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 105,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000030000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 18,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 103,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000030000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 18,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 257,
+      "sampling_rate": 106,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000031000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 14,
+      "observation_domain_id": 9,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 106,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000032000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 21,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 103,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000032000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 21,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 257,
+      "sampling_rate": 106,
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000033000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 15,
+      "observation_domain_id": 9,
+      "src_addr": "192.0.2.10",
+      "dst_addr": "198.51.100.20",
+      "packets": 1,
+      "bytes": 256,
+      "sampling_rate": 106,
+      "etype": 2048
+    }
+  ]
+}

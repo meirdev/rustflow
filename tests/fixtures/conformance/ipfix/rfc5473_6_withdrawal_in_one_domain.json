@@ -1,0 +1,165 @@
+{
+  "reference": "RFC 5473 sections 5 and 6",
+  "description": "A withdrawal counts for the observation domain it is sent in. Domains 0 and 9 each define a set 1, and domain 0 withdraws its own with the record of figure 18. A flow of domain 9 that names set 1 still has its ports.",
+  "datagrams": 4,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 70,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 257,
+                "fields": [
+                  { "information_element_id": 137, "field_length": 8 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "scope_fields": [
+                  { "information_element_id": 137, "field_length": 8 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 7, "field_length": 2 },
+                  { "information_element_id": 11, "field_length": 2 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 256,
+            "records": [
+              {
+                "commonPropertiesId": 1,
+                "sourceTransportPort": 1001,
+                "destinationTransportPort": 80
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 70,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 257,
+                "fields": [
+                  { "information_element_id": 137, "field_length": 8 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "scope_fields": [
+                  { "information_element_id": 137, "field_length": 8 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 7, "field_length": 2 },
+                  { "information_element_id": 11, "field_length": 2 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 256,
+            "records": [
+              {
+                "commonPropertiesId": 1,
+                "sourceTransportPort": 1004,
+                "destinationTransportPort": 53
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 42,
+        "export_time": 1700000000,
+        "sequence_number": 1,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 259,
+                "scope_fields": [
+                  { "information_element_id": 137, "field_length": 8 }
+                ],
+                "option_fields": []
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 259,
+            "records": [{ "commonPropertiesId": 1 }]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 32,
+        "export_time": 1700000000,
+        "sequence_number": 1,
+        "observation_domain_id": 9,
+        "sets": [
+          {
+            "type": "data",
+            "template_id": 257,
+            "records": [{ "commonPropertiesId": 1, "octetDeltaCount": 100 }]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000003000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "observation_domain_id": 9,
+      "src_port": 1004,
+      "dst_port": 53,
+      "bytes": 100
+    }
+  ]
+}

@@ -1,23 +1,30 @@
 # Detection
 
-RustFlow can raise an alert when the traffic matching a rule crosses a threshold, such as
-UDP traffic to a DNS server above 20,000 packets per second. Detection runs inside
-`collect`, on the same flows it writes, so the flows behind an alert are in its output.
+`rustflow collect` can alert you when traffic reaches a threshold. For
+example, you can watch for a surge in UDP traffic to your DNS server
+without counting requests to other hosts on the same network.
 
-Use `-f common`, a rules file, and where alerts should go:
+Save the [rules below](#rules) as `rules.yaml`. The following command
+checks them while saving flows to Parquet for later investigation.
 
 ```bash
 rustflow collect -I netflow://:2055 -f common -s parquet -o /var/lib/flows -i 5m \
   --detect rules.yaml --alert-exec /etc/rustflow/on-alert.sh
 ```
 
-Alerts are always logged. `--alert-exec COMMAND` sends them on as well: it runs a command
-for each event of an alert, with the event as JSON on standard input (see
-[Alert commands](#alert-commands)).
+Detection requires `-f common`. The collector always logs alerts. Omit
+`--alert-exec` and its path unless you've set up an
+[alert script](#alert-commands) to receive events as JSON.
 
-Use `-s discard` to detect without writing flows.
+To run detection without saving flows, use `-s discard` and omit the
+output path and rotation interval.
 
 ## Rules
+
+The `acme-dns-udp` rule watches UDP port 53 on `192.0.2.53`. It fires when
+the 60-second average reaches 20,000 packets per second and stays at or
+above that rate for three consecutive seconds. The rate must then stay
+below the threshold for two minutes before the alert clears.
 
 ```yaml
 defaults:
@@ -45,37 +52,48 @@ rules:
     threshold: { pps: 10k }
 ```
 
-Each rule has a unique `name`, a `match`, and a `threshold`. It may also set its own
-`window`, `raise` and `clear`; see [Timing](#timing).
+Give each rule a unique `name` and at least one `threshold`. Use `match` to
+narrow the traffic it counts. Each rule can override `window`, `raise`,
+and `clear`. See [Timing](#timing) for how these settings work together.
 
-A rule's `labels` are added to its [alerts](#alerts) and [metrics](#metrics), to route
-alerts and to group rules by: a customer, a service, a severity. Their names are letters, digits and underscores, starting
-with a letter; `rule` and `rate` are taken.
+Use `labels` to route [alerts](#alerts) or group [metrics](#metrics) by
+customer, service, or severity. Label names must start with a letter and
+can contain letters, digits, and underscores. RustFlow reserves `rule`
+and `rate`.
 
 ### Match
 
-A flow matches a rule when it matches every field of the rule's `match`. A field takes one
-value or a list, `[53, 853]`, and matches any of them; only `tcp_flags` asks for all of its
-list. A flow without the field does not match. A rule with no `match` counts all traffic; a
-field left empty is an error.
+A flow must match every field you specify. For example, the DNS rule
+requires the right destination address, protocol, and port. If a flow
+lacks any of those fields, the rule skips it.
 
-| Field                  | Values                                                                    |
-| ---------------------- | ------------------------------------------------------------------------- |
-| `dst_addr`, `src_addr` | A prefix, `192.0.2.0/24`, or an address                                   |
-| `proto`                | A number, or `tcp`, `udp`, `icmp`, `icmp6`, `gre`, `esp`, `ah`, `sctp`    |
-| `dst_port`, `src_port` | A port, or a range: `1024-65535`                                          |
-| `tcp_flags`            | Flags that must be set, and with `!` flags that must be clear: `syn !ack` |
-| `icmp_type`            | A number                                                                  |
-| `in_if`, `out_if`      | An interface index                                                        |
-| `src_as`, `dst_as`     | An AS number                                                              |
-| `sampler_address`      | The exporter's address or prefix                                          |
+Within a field, a list like `dst_port: [53, 853]` matches either port.
+The exception is `tcp_flags`, where every condition must hold. Omit
+`match` to count all traffic. An empty field is an error.
 
-The flags are `fin`, `syn`, `rst`, `psh`, `ack`, `urg`, `ece`, `cwr` and `ns`, in either case.
-TCP flags in a flow record are those of all its packets together, so every flow of an
-ordinary connection has SYN set. A SYN flood is `syn !ack`: SYN without ACK. In YAML, a
-value starting with `!` has to be quoted: `tcp_flags: "!ack"`.
+| Field                  | Values                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------ |
+| `dst_addr`, `src_addr` | An IP address or CIDR prefix such as `192.0.2.0/24`                            |
+| `proto`                | A protocol number or `tcp`, `udp`, `icmp`, `icmp6`, `gre`, `esp`, `ah`, `sctp` |
+| `dst_port`, `src_port` | A port or an inclusive range such as `1024-65535`                              |
+| `tcp_flags`            | Flags to require (`syn`) or exclude (`!ack`)                                   |
+| `icmp_type`            | An ICMP type number                                                            |
+| `in_if`, `out_if`      | An interface index                                                             |
+| `src_as`, `dst_as`     | An AS number                                                                   |
+| `sampler_address`      | The exporter's address or prefix                                               |
+
+Flag names are case-insensitive. RustFlow recognizes `fin`, `syn`, `rst`,
+`psh`, `ack`, `urg`, `ece`, `cwr`, and `ns`.
+
+A flow record can combine flags from many packets. An ordinary TCP
+connection may therefore have both SYN and ACK set. To look for a SYN
+flood, use `syn !ack` to require SYN and exclude ACK. In YAML, quote a
+value that starts with `!`, as in `tcp_flags: "!ack"`.
 
 ### Threshold
+
+A rule can track several rates. Reaching any one of the configured
+thresholds starts the `raise` timer.
 
 | Field | Rate                    |
 | ----- | ----------------------- |
@@ -83,24 +101,28 @@ value starting with `!` has to be quoted: `tcp_flags: "!ack"`.
 | `pps` | Packets per second      |
 | `fps` | Flow records per second |
 
-A rate is a whole number per second, with an optional decimal unit, `k`, `m`, `g` or `t`:
-`300k`, `2g`. Fractions such as `1.5g` or `0.5` are refused: write `1500m`. For a rule that
-fires on a single packet, use `pps: 1` with `window: 1s`.
-Give one or more; the alert is raised when any of them is reached. Bytes and packets are
-multiplied by each flow's [sampling rate](#sampling).
+Use whole numbers with an optional decimal suffix (`k`, `m`, `g`, or `t`).
+For example, `300k` means 300,000 per second. For 1.5 billion, write
+`1500m` because fractional values like `1.5g` are invalid. To trigger an
+alert on a single packet, set `threshold: { pps: 1 }`, `window: 1s`,
+and `raise: 1s`.
 
-A long flow is reported again at every active timeout, so `fps` counts flow records, not
-distinct flows.
+RustFlow adjusts byte and packet counts for [sampling](#sampling).
+Each record contributes one to the flow record count. A long flow can
+produce a new record at every active timeout, so it may contribute
+several times to `fps`.
 
 ### Sampling
 
-A flow record's bytes and packets are multiplied by its sampling rate. A record may carry
-none: NetFlow v9 and IPFIX exporters send their rate apart from the flows, every few
-minutes, so the first records after `collect` starts have none, and some exporters never
-send it. Such a record counts as unsampled, which reads a 1-in-1,000 exporter at a
-thousandth of its traffic.
+If an exporter samples one packet in 1,000, RustFlow multiplies the
+reported packet and byte counts by 1,000 to estimate the traffic volume.
+Without a sampling rate, it counts only what the record reports. In this
+example, that would give you just 0.1% of the traffic.
 
-Give the rate to count those records by, for every exporter or for some:
+NetFlow v9 and IPFIX exporters often send the sampling rate separately,
+sometimes minutes apart. You may see flows before the first rate arrives,
+and some exporters never send one. Set a fallback rate for those records
+in `rules.yaml`.
 
 ```yaml
 defaults:
@@ -113,78 +135,101 @@ exporters:
     sampling: 500
 ```
 
-An exporter takes the rate of the longest prefix holding its address, and `defaults:
-sampling` when none does. An address or prefix may be listed only once. A record that
-carries a rate always counts by its own. The rate is for detection only: the flows
-`collect` writes are not changed.
+RustFlow uses the first available rate in this order.
 
-With no rate to go by, `collect` warns once an exporter's records have carried none for 15
-minutes, and [`detect_matches_unscaled_total`](#metrics) counts them from the first.
+1. The sampling rate on the flow record.
+2. The rate for the longest matching exporter address prefix.
+3. The `sampling` value under `defaults`.
+
+List each address or prefix only once. These fallbacks affect detection
+only. The collector writes the original flow values.
+
+If no rate is available, [`detect_matches_unscaled_total`](#metrics)
+counts matches from the first unscaled record. The collector logs a
+warning after 15 minutes without a rate for that exporter.
 
 ## Timing
 
-| Setting  | Default | Meaning                                                                    |
-| -------- | ------- | -------------------------------------------------------------------------- |
-| `window` | `60s`   | Rates are averaged over this span. At least the exporters' active timeout. |
-| `raise`  | `3s`    | Seconds in a row at or over the threshold before an alert is raised.       |
-| `clear`  | `60s`   | Seconds in a row under the threshold before an alert is cleared.           |
+| Setting  | Default | Meaning                                                                      |
+| -------- | ------- | ---------------------------------------------------------------------------- |
+| `window` | `60s`   | How much recent traffic to include in the average.                           |
+| `raise`  | `3s`    | How long at least one threshold must be met before the alert fires.          |
+| `clear`  | `60s`   | How long all rates must stay below their thresholds before the alert clears. |
 
-Each is whole seconds, up to an hour: `60s`, `2m`, or a number of seconds.
+Specify each duration in whole seconds, from one second to one hour.
+For example, `120`, `120s`, and `2m` all mean two minutes.
 
 ### How traffic is counted
 
-Each flow record counts in the second it arrives, and a rule's rate is what arrived over the
-last `window` seconds, divided by `window`. It is a moving average, judged every second: the
-same as summing a minute of flows and dividing by 60, but sliding by a second rather than a
-minute.
+Every second, RustFlow adds up the traffic reported during the last
+`window` seconds and divides by the window length. With a 10-second
+window, 380,000 packets give a moving average of 38,000 packets per
+second. One second later, the oldest second drops out and the newest
+one takes its place.
 
-![Packets arriving each second as columns, and the rule's rate as a line: the sum of the
-last 10 seconds, divided by 10.](images/detect-moving-average.svg)
+![Bars show packet counts for each second. The line shows the average over the last 10 seconds.](images/detect-moving-average.svg)
 
-The flows' own start and end times are not used. They come from the exporter's clock, and
-many exporters keep a long flow's first packet as its start across reports, while its
-counters hold only the traffic since the last one.
+The entire record counts in the second it arrives. Flow start and end
+times come from the exporter's clock and can be misleading. Some
+exporters keep the original start time for a long flow even when each
+report counts only the traffic since the previous one.
 
-An exporter reports a long flow once per active timeout, with that timeout's traffic at
-once. A `window` at least as long as the active timeout averages each report out; a shorter
-one turns it into a spike, and can raise false alerts on ordinary large transfers. Keep
-`window` at the exporters' active timeout or more.
+**Choose a window at least as long as the longest active timeout among
+your exporters.** A steady flow of 10,000 packets per second produces
+a report of 600,000 packets every 60 seconds. A 60-second window gives
+the expected 10,000 pps. A 10-second window gives 60,000 pps just after
+each report and zero between spikes. That can trigger a false alert.
 
-![A steady flow reported every 60 seconds: a flat 10k pps with a 60 second window, and
-spikes of 60k pps over the threshold with a 10 second
-window.](images/detect-window-and-active-timeout.svg)
+![A 60-second window shows steady traffic. A 10-second window produces spikes above the 30,000 pps threshold.](images/detect-window-and-active-timeout.svg)
 
-Detection cannot be faster than the exporters report. A flood of short flows shows up after
-their inactive timeout. Traffic in long flows, such as an amplification attack from a fixed
-set of reflectors, shows up over the first active timeout, as its reports arrive. Short
-exporter timeouts, about 10 to 15 seconds with a `window` to match, detect sooner.
+**Allow for reporting delays.** A flood of short flows may first appear
+after the exporter's inactive timeout. For long flows, such as traffic
+from a fixed set of reflectors, reports may arrive throughout the first
+active timeout. For faster detection, consider shorter exporter timeouts
+of 10 to 15 seconds and a matching window.
 
-![A two-minute flood of short flows: its records arrive 15 seconds later, the rule's rate
-climbs as the window fills, and the alert is raised 46 seconds after the flood starts and
-cleared 104 seconds after it ends.](images/detect-flood-to-alert.svg)
+In the example below, the first reports arrive 15 seconds into a flood.
+The average reaches the threshold 29 seconds later. That counts as the
+first of three consecutive seconds at or above the threshold, so the
+alert fires 46 seconds after the flood starts.
 
-The clock is the time datagrams are received; replaying a capture uses the capture's times.
-A second is judged once every input has passed it, so several inputs are counted together.
-An input more than 2 seconds behind the others, such as a capture replayed next to live
-traffic, is not waited for, and what it brings from before a rule's window is not counted.
+![The flood lasts two minutes. The alert fires 46 seconds after it starts and clears 104 seconds after it ends.](images/detect-flood-to-alert.svg)
 
-If the clock is set back by more than 2 seconds, a warning is logged and rates are counted
-over from the new time. Alerts stay raised, and clear by the new clock.
+**Combining inputs.** For live traffic, RustFlow uses the time it
+receives each datagram. For a capture, it uses the recorded timestamp.
+RustFlow normally evaluates each second once all inputs have passed it.
+If an input falls more than two seconds behind the others, RustFlow
+continues without waiting for it. When you replay an old capture alongside
+live traffic, records older than a rule's current window won't count.
 
-To see what each rule counts, log at debug level for the detector. Every flow record a rule
-matches is logged, with its bytes and packets after sampling and the rule's rates over its
-window, so keep it to troubleshooting:
+If the clock moves back more than two seconds, RustFlow logs a warning
+and starts calculating rates from the new time. Active alerts stay open
+and clear according to the new clock.
+
+**Troubleshooting.** Enable debug logging briefly to see every matching
+record, its packet and byte counts after scaling, and the rule's rates
+over the current window. This can generate a lot of output.
 
 ```bash
-RUST_LOG=info,rustflow_detect=debug rustflow collect ...
+RUST_LOG=info,rustflow_detect=debug rustflow collect \
+  -I netflow://:2055 -f common -s discard --detect rules.yaml
 ```
 
 ## Alerts
 
-An alert is raised and later cleared; every event of an alert carries its `id`. In between,
-it is updated when it reaches a threshold of its rule that it had not reached before: here,
-a rule with `threshold: { pps: 20k, bps: 70m }` is raised by its packets, and reaches its
-bits two seconds later. A rule has one alert at a time, so an update is not a second alert.
+A rule can have one active alert at a time. All events for that alert
+share an `id`.
+
+- `raised` means the rule met at least one threshold for `raise` consecutive
+  seconds.
+- `updated` means the same alert reached another threshold for the first time.
+- `cleared` means all rates stayed below their thresholds for `clear`
+  consecutive seconds. Removing an active rule also clears its alert.
+
+In this example, the DNS rule has two thresholds,
+`threshold: { pps: 20k, bps: 70m }`, and shorter timers (`window: 5s`,
+`raise: 3s`, `clear: 10s`). The packet rate triggers the alert. Two seconds
+later, the bit rate reaches its threshold and RustFlow sends an update.
 
 ```json
 {"event":"raised","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","labels":{"customer":"acme","service":"dns"},"match":{"dst_addr":"192.0.2.53","dst_port":53,"proto":"udp"},"threshold":{"bps":70000000,"pps":20000},"start":"2027-01-15T08:00:26Z","detected":"2027-01-15T08:00:32Z","rates":{"bps":48000000,"pps":60000,"fps":2},"exceeded":["pps"]}
@@ -192,130 +237,145 @@ bits two seconds later. A rule has one alert at a time, so an update is not a se
 {"event":"cleared","id":"acme-dns-udp@2027-01-15T08:00:26Z","rule":"acme-dns-udp","labels":{"customer":"acme","service":"dns"},"match":{"dst_addr":"192.0.2.53","dst_port":53,"proto":"udp"},"threshold":{"bps":70000000,"pps":20000},"start":"2027-01-15T08:00:26Z","end":"2027-01-15T08:01:03Z","detected":"2027-01-15T08:01:13Z","peak":{"bps":80000000,"pps":100000,"fps":4},"exceeded":["bps","pps"]}
 ```
 
-| Field       | Meaning                                                                          |
-| ----------- | -------------------------------------------------------------------------------- |
-| `labels`    | The rule's `labels`; empty when it has none.                                     |
-| `match`     | The rule's `match`, its values as written; empty when it has none.               |
-| `threshold` | The rule's `threshold`, in plain numbers per second; only the rates it sets.     |
-| `start`     | Start of the first window over the threshold.                                    |
-| `end`       | End of the last window over the threshold. Only when cleared.                    |
-| `detected`  | The second the event came at.                                                    |
-| `rates`     | When raised, the highest rates over a window so far; when updated, the window's. |
-| `exceeded`  | The thresholds reached since the alert started.                                  |
-| `peak`      | The highest rates over a window for the whole alert. Only when cleared.          |
+| Field       | Meaning                                                                           |
+| ----------- | --------------------------------------------------------------------------------- |
+| `labels`    | Labels from the rule, or an empty object.                                         |
+| `match`     | Match conditions as written in the rule, or an empty object.                      |
+| `threshold` | Configured thresholds in units per second, with suffixes expanded.                |
+| `start`     | Start of the first window that met a threshold.                                   |
+| `end`       | End of the last window that met a threshold. Only present on `cleared`.           |
+| `detected`  | Time when the detector generated this event.                                      |
+| `rates`     | Peak rates so far on `raised` and current window rates on `updated`.              |
+| `exceeded`  | All thresholds reached since the alert began.                                     |
+| `peak`      | Highest rate for each measure across the entire alert. Only present on `cleared`. |
 
-Times are when flows arrived, as in their `time_received_ns`. The flows behind an alert are
-those received from `start` to `end` that match the rule, in `collect`'s output.
+To investigate a cleared alert, filter the collector's output to records
+that match the rule and whose `time_received_ns` falls between `start` and
+`end`. The `detected` timestamps tell you when RustFlow reported each
+event, which can be later.
 
 ### Alert commands
 
-The command is split on whitespace and run without a shell, so anything more than a
-program and its arguments belongs in a script: `--alert-exec '/usr/local/bin/notify --to ops'`.
-It runs once per event, one at a time, so it sees an alert's `raised` before its
-`cleared`. For example, to post alerts to a
-chat webhook:
+`--alert-exec` runs one command per event, in order. Your script receives
+the `raised` event before the corresponding `cleared` event. It reads a
+single JSON event from standard input.
+
+You can pass arguments, as in `--alert-exec '/usr/local/bin/notify --to ops'`.
+RustFlow splits the command on whitespace and runs it without a shell.
+Put any shell logic in a script. For example, this script posts the event
+to a webhook using the `ALERT_URL` environment variable.
 
 ```sh
 #!/bin/sh
 curl -fsS -m 10 -H 'Content-Type: application/json' --data-binary @- "$ALERT_URL"
 ```
 
-- The program must be there when `collect` starts: one that is missing or not executable
-  is an error then, not at the first alert.
-- Its standard output and standard error go to `collect`'s standard error, never among the
-  flows.
-- A command that exits unsuccessfully is logged; it is not retried.
-- A command still running after 30 seconds is killed, with everything it started, so the
-  alerts after it are not held up.
-- Alerts wait for the command in a queue of 1,024; when it is full, new ones are dropped and
-  an error is logged.
-- With `RUST_LOG=debug`, each run is logged with the JSON the command is given, to check a
-  script against what it receives.
+- The collector checks at startup that the program exists and is executable.
+- Both stdout and stderr from the program go to the collector's stderr,
+  keeping the flow output separate.
+- RustFlow logs failed commands without retrying them. If a command is
+  still running after 30 seconds, RustFlow stops it and its child processes.
+- Up to 1,024 events can wait in the queue. When the queue fills up,
+  RustFlow drops new events and logs an error.
+- Set `RUST_LOG=debug` to see each command invocation and its JSON input.
 
-When `collect` stops, alerts still waiting are given 30 seconds; after that it logs how many
-were not delivered, and exits.
+On shutdown, the collector allows 30 seconds for pending events, then
+logs how many it couldn't deliver.
 
-Stopping does not clear the alerts that are up, since their traffic may go on: they get no
-`cleared`. If it does go on, `collect` raises them again when it is back, as new alerts with
-an `id` of their own. A receiver that keeps alerts open should close them itself after a
-while, or when the same `rule` is raised again.
+Shutting down leaves active alerts open because traffic may still be
+flowing. If the rule triggers again after a restart, the alert gets a new
+`id`. If your receiver tracks open alerts, have it close stale ones after
+a timeout or when the same `rule` fires again.
 
 ## Metrics
 
-`collect` exports what detection is doing with its other [Prometheus
-metrics](collector.md#prometheus-metrics). A rule has series of its own only while it has
-traffic in its window, or once it has raised an alert, so their number follows the traffic
-rather than the size of the rules file.
+Detection metrics appear alongside the collector's other
+[Prometheus metrics](collector.md#prometheus-metrics). A rule gets its
+own series while it has traffic in its window. Once it has triggered an
+alert, its series stays available even when traffic stops.
 
-| Metric                                         | Meaning                                                                    |
-| ---------------------------------------------- | -------------------------------------------------------------------------- |
-| `detect_bits_per_second{rule}`                 | The rule's rate over its window, as last judged.                           |
-| `detect_packets_per_second{rule}`              | The same, in packets.                                                      |
-| `detect_flow_records_per_second{rule}`         | The same, in flow records.                                                 |
-| `detect_threshold_ratio{rule,rate}`            | The rate over its threshold, for each threshold set: 1 or more is over it. |
-| `detect_alert_active{rule}`                    | 1 while the rule's alert is raised.                                        |
-| `detect_alerts_raised_total{rule}`             | Alerts the rule has raised.                                                |
-| `detect_rules`                                 | Rules loaded.                                                              |
-| `detect_rules_reloads_total`                   | Times the rules were reloaded.                                             |
-| `detect_rules_reload_failures_total`           | Reloads that failed and left the rules as they were.                       |
-| `detect_clock_timestamp_seconds`               | The time up to which the traffic has been judged.                          |
-| `detect_clock_set_back_total`                  | Times the clock went back and rates were counted over.                     |
-| `detect_matches_total`                         | Flow records counted for a rule, once per rule matched.                    |
-| `detect_matches_late_total`                    | Matches left out, received before their rule's window.                     |
-| `detect_matches_assumed_rate_total`            | Matches of records without a sampling rate, scaled by the rules file's.    |
-| `detect_matches_unscaled_total`                | Matches of records without one, and none in the rules file: unsampled.     |
-| `detect_alerts_dropped_total`                  | Alerts dropped because the alert command was not keeping up.               |
-| `detect_alerts_failed_total`                   | Alerts the alert command failed on.                                        |
+| Metric                                 | Meaning                                                                    |
+| -------------------------------------- | -------------------------------------------------------------------------- |
+| `detect_bits_per_second{rule}`         | Average bits per second in the last evaluated window.                      |
+| `detect_packets_per_second{rule}`      | Average packets per second in that window.                                 |
+| `detect_flow_records_per_second{rule}` | Average flow records per second in that window.                            |
+| `detect_threshold_ratio{rule,rate}`    | Rate divided by its threshold. A value of 1 or higher meets the threshold. |
+| `detect_alert_active{rule}`            | 1 while an alert is active, otherwise 0.                                   |
+| `detect_alerts_raised_total{rule}`     | Total alerts raised by this rule.                                          |
+| `detect_rules`                         | Number of rules currently loaded.                                          |
+| `detect_rules_reloads_total`           | Successful rule reloads.                                                   |
+| `detect_rules_reload_failures_total`   | Failed reloads that left the previous rules in place.                      |
+| `detect_clock_timestamp_seconds`       | Unix timestamp before which the detector has evaluated all traffic.        |
+| `detect_clock_set_back_total`          | Times the clock moved backward far enough to reset rate calculations.      |
+| `detect_matches_total`                 | Flow records counted once for each rule they match.                        |
+| `detect_matches_late_total`            | Matches that arrived too late for the rule's window.                       |
+| `detect_matches_assumed_rate_total`    | Matches scaled with a fallback sampling rate from the rules file.          |
+| `detect_matches_unscaled_total`        | Matches counted without scaling because no sampling rate was available.    |
+| `detect_alerts_dropped_total`          | Events dropped because the alert command queue was full.                   |
+| `detect_alerts_failed_total`           | Events the alert command failed to deliver.                                |
 
-A rule's `labels` follow `rule` on each of its series:
+Each rule's metrics include its `labels`. For example, the DNS rule
+includes both the customer and the service.
 
 ```text
 detect_packets_per_second{rule="acme-dns-udp",customer="acme",service="dns"} 60000
 ```
 
-The rules closest to a threshold, whatever it is set in:
+To find the ten rules with the highest rate relative to a threshold,
+compare their ratios across all configured rates.
 
 ```promql
 topk(10, max by (rule) (detect_threshold_ratio))
 ```
 
-The alerts raised now, by customer:
+Count active alerts by customer.
 
 ```promql
 sum by (customer) (detect_alert_active)
 ```
 
-Detection that has stopped judging, with live inputs:
+For live inputs, check whether the detector has fallen more than
+30 seconds behind.
 
 ```promql
 time() - detect_clock_timestamp_seconds > 30
 ```
 
-Alerts are raised and cleared by `collect`, every second. A scrape can miss a short one, so
-alert on `detect_alert_active` or `increase(detect_alerts_raised_total[5m])` rather than on
-the rates.
+RustFlow evaluates rules every second. A short alert can start and end
+between Prometheus scrapes. Use `detect_alert_active` for alerts that
+are still open and `increase(detect_alerts_raised_total[5m])` to catch
+alerts raised in the last five minutes.
 
 ## Reloading the rules
 
-`collect` watches the rules file and loads it again whenever it changes, without stopping.
-Rules are known by their `name`:
+The collector watches the rules file and reloads it when you save changes.
+If the file fails to load, the collector logs the error and keeps using the
+previous rules.
 
-- A rule that keeps its name keeps its traffic and its alert, even when its match,
-  threshold or timing changed. A new `window` keeps the seconds both windows hold.
-- A rule that is gone has its active alert cleared right away, with `detected` the second
-  of the reload.
-- A new rule starts with no traffic.
+RustFlow tracks rules by `name`.
 
-A file that fails to load is logged, and the rules in use stay until the file is fixed.
-Renaming a rule is removing it and adding another.
+- **Edit a rule** and it keeps its traffic history and active alert, even
+  if you change the match, thresholds, or timing. If you resize the window,
+  RustFlow keeps the seconds that fall in both windows.
+- **Remove a rule** and RustFlow immediately clears its active alert. The
+  `detected` time is the time of the reload.
+- **Add a rule** and it starts with no traffic history. Renaming a rule
+  removes the old one and adds a new one.
 
 ## Many rules
 
-Rules are filed under their `dst_addr` prefixes, or `src_addr` when they have no
-`dst_addr`, in a hash table per prefix length. A flow is tested only against the rules of
-the prefixes holding its addresses, so matching costs about the same with 100,000 rules as
-with 1,000. It grows with the number of distinct prefix lengths the rules use. Rules with
-neither address are tested against every flow; their number is logged at startup.
+RustFlow indexes rules by `dst_addr` prefix, falling back to `src_addr`
+when a rule has no destination address. Each prefix length has its own
+hash table. For each flow, RustFlow checks only the rules under matching
+prefixes, plus any rules with no address filter.
+
+The number of distinct prefix lengths and the number of rules that match
+the same prefix both affect lookup cost. Rules without an address filter
+run on every flow. The collector logs how many of these rules it found at
+startup.
+
+Run the matcher benchmark from the repository root to measure lookup
+performance.
 
 ```bash
 cargo bench -p rustflow_detect --bench matcher

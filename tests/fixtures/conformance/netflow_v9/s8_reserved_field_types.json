@@ -1,0 +1,97 @@
+{
+  "reference": "RFC 3954 section 8 (robustness)",
+  "description": "Section 8 reserves 25, 26, 43 to 45, 51 to 54 and 65 to 69 \"for proprietary field types\" and gives them no meaning. IANA has since registered Cisco's use of all but 65 to 69, and rustflow reads them as those elements: the lowest TTL (52) and the fragment ID (54) reach the flow. 65 and 69 keep their octets under their number.",
+  "datagrams": 2,
+  "expected": [
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 1,
+        "sys_uptime": 3600000,
+        "unix_secs": 1700000000,
+        "sequence_number": 0,
+        "source_id": 0,
+        "flow_sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 25, "field_length": 2 },
+                  { "information_element_id": 26, "field_length": 2 },
+                  { "information_element_id": 43, "field_length": 4 },
+                  { "information_element_id": 44, "field_length": 4 },
+                  { "information_element_id": 45, "field_length": 4 },
+                  { "information_element_id": 51, "field_length": 1 },
+                  { "information_element_id": 52, "field_length": 1 },
+                  { "information_element_id": 53, "field_length": 1 },
+                  { "information_element_id": 54, "field_length": 4 },
+                  { "information_element_id": 65, "field_length": 4 },
+                  { "information_element_id": 69, "field_length": 2 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "netflow_v9",
+      "packet": {
+        "version": 9,
+        "count": 1,
+        "sys_uptime": 3600000,
+        "unix_secs": 1700000000,
+        "sequence_number": 1,
+        "source_id": 0,
+        "flow_sets": [
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.1",
+                "minimumIpTotalLength": 40,
+                "maximumIpTotalLength": 1500,
+                "ipv4RouterSc": "203.0.113.1",
+                "sourceIPv4Prefix": "192.0.2.0",
+                "destinationIPv4Prefix": "198.51.100.0",
+                "classId": 3,
+                "minimumTTL": 57,
+                "maximumTTL": 64,
+                "fragmentIdentification": 48879,
+                "65": "01020304",
+                "69": "0506",
+                "octetDeltaCount": 100
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "NETFLOW_V9",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.1",
+      "ip_ttl": 57,
+      "fragment_id": 48879,
+      "bytes": 100,
+      "etype": 2048
+    }
+  ],
+  "tshark": {
+    "cflow.length_min": ["40"],
+    "cflow.length_max": ["1500"],
+    "cflow.ttl_min": ["57"],
+    "cflow.ttl_max": ["64"]
+  }
+}

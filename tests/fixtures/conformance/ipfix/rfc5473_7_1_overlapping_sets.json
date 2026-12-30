@@ -1,0 +1,88 @@
+{
+  "reference": "RFC 5473 section 7.1 (robustness)",
+  "description": "The sets a record names must have no element in common. Sets 1 and 2 both hold a source port, 2222 and 3333: rustflow gives a flow the port of the set it names last. The record that names 1 and then 2 has 3333, and the one that names 2 and then 1 has 2222.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 122,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "scope_fields": [
+                  { "information_element_id": 137, "field_length": 8 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 7, "field_length": 2 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 256,
+            "records": [
+              { "commonPropertiesId": 1, "sourceTransportPort": 2222 },
+              { "commonPropertiesId": 2, "sourceTransportPort": 3333 }
+            ]
+          },
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 258,
+                "fields": [
+                  { "information_element_id": 137, "field_length": 8 },
+                  { "information_element_id": 137, "field_length": 8 },
+                  { "information_element_id": 1, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 258,
+            "records": [
+              {
+                "commonPropertiesId": [1, 2],
+                "octetDeltaCount": 300
+              },
+              {
+                "commonPropertiesId": [2, 1],
+                "octetDeltaCount": 400
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_port": 3333,
+      "bytes": 300
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_port": 2222,
+      "bytes": 400
+    }
+  ]
+}

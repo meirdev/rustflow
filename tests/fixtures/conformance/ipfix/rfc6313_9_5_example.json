@@ -1,0 +1,117 @@
+{
+  "reference": "RFC 6313 sections 5.3 and 9.5",
+  "description": "Figures 23 to 27, value for value: the options template of a Selection Sequence Report (an Options Template Set of 26 octets, scope selectionSequenceId), the templates of the three kinds of observation point (16, 16 and 20 octets) and the options record, a Data Set of 68 octets. Its subTemplateMultiList of 49 octets has a group of template 263 (12 octets), one of two records of template 264 (20 octets) and one of template 265 (16 octets); the two selectorId after it are 5 and 10. The figures give the routers' addresses in element 8, which they label exporterIPv4Address; 8 is sourceIPv4Address, sent here as drawn. Line cards A, B and C are sent as 10, 11 and 12.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 162,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 262,
+                "scope_fields": [
+                  { "information_element_id": 301, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 293, "field_length": 65535 },
+                  { "information_element_id": 302, "field_length": 4 },
+                  { "information_element_id": 302, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 263,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 10, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 264,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 141, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 265,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 141, "field_length": 4 },
+                  { "information_element_id": 10, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "options_data",
+            "template_id": 262,
+            "records": [
+              {
+                "selectionSequenceId": 7,
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 263,
+                      "records": [
+                        {
+                          "sourceIPv4Address": "192.0.2.11",
+                          "ingressInterface": 1
+                        }
+                      ]
+                    },
+                    {
+                      "template_id": 264,
+                      "records": [
+                        { "sourceIPv4Address": "192.0.2.12", "lineCardId": 10 },
+                        { "sourceIPv4Address": "192.0.2.13", "lineCardId": 11 }
+                      ]
+                    },
+                    {
+                      "template_id": 265,
+                      "records": [
+                        {
+                          "sourceIPv4Address": "192.0.2.14",
+                          "lineCardId": 12,
+                          "ingressInterface": 2
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "selectorId": [5, 10]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [],
+  "tshark": {
+    "cflow.flowset_length": ["26", "16", "16", "20", "68"]
+  }
+}

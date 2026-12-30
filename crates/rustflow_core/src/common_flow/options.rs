@@ -23,8 +23,11 @@ enum Scope {
     /// sampler, if they agree.
     AnySampler(u32),
     /// The data records of a domain that has no rate of its own: the latest
-    /// rate of a record scoped to the whole exporter.
+    /// rate of a record scoped to the whole exporter that names no sampler.
     Exporter,
+    /// The same, when the exporter's records name samplers: the rate of
+    /// every one of them, if they agree.
+    AnyExporterSampler,
 }
 
 /// What an options record speaks for.
@@ -97,10 +100,10 @@ impl ExporterOptions {
             return;
         };
         let rates = &mut self.sampling_rates;
-        if extent == Extent::Exporter {
-            rates.insert_at(Scope::Exporter, Rate::OneIn(rate), now);
-        }
         let Some(sampler) = params.sampler() else {
+            if extent == Extent::Exporter {
+                rates.insert_at(Scope::Exporter, Rate::OneIn(rate), now);
+            }
             let scope = match params.template() {
                 Some(template) => Scope::Template(domain, template),
                 None => Scope::Domain(domain),
@@ -112,15 +115,22 @@ impl ExporterOptions {
         };
         rates.insert_at(Scope::Sampler(domain, sampler), Rate::OneIn(rate), now);
         rates.insert_at(Scope::ExporterSampler(sampler), Rate::OneIn(rate), now);
+        self.agree(Scope::AnySampler(domain), rate, now);
+        if extent == Extent::Exporter {
+            self.agree(Scope::AnyExporterSampler, rate, now);
+        }
+    }
 
-        let any = match rates.get_at(&Scope::AnySampler(domain), now) {
+    /// Keeps `rate` for `scope` as long as every sampler states the same.
+    fn agree(&mut self, scope: Scope, rate: u32, now: Instant) {
+        let agreed = match self.sampling_rates.get_at(&scope, now) {
             // Not refreshed, so the conflict ends once the sampler that
             // caused it stops being stated.
             Some(Rate::Conflicting) => return,
             Some(&Rate::OneIn(known)) if known != rate => Rate::Conflicting,
             _ => Rate::OneIn(rate),
         };
-        rates.insert_at(Scope::AnySampler(domain), any, now);
+        self.sampling_rates.insert_at(scope, agreed, now);
     }
 
     pub(super) fn sampling_rate(
@@ -143,6 +153,7 @@ impl ExporterOptions {
             .or_else(|| get(Scope::Domain(domain)))
             .or_else(|| get(Scope::AnySampler(domain)))
             .or_else(|| get(Scope::Exporter))
+            .or_else(|| get(Scope::AnyExporterSampler))
     }
 
     pub(super) fn system_init_ms(&self, domain: u32, now: Instant) -> Option<u64> {

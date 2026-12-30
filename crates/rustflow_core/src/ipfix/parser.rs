@@ -16,7 +16,7 @@ use crate::template::{ResolvedTemplate, TemplateRef};
 use crate::timed_map::BoundedTimedMap;
 use crate::value::{BasicList, ListRecords, SubTemplateList, SubTemplateMultiList, Value};
 
-type DomainId = u32;
+pub(super) type DomainId = u32;
 type TemplateId = u16;
 
 #[derive(Debug)]
@@ -94,7 +94,8 @@ impl Parser {
             id if id >= MIN_TEMPLATE_ID => {
                 let set = self.decode_data_set(domain, id, body);
                 if let Set::OptionsData(data_set) = &set {
-                    self.learned.learn(data_set, &self.registry, self.now);
+                    self.learned
+                        .learn(domain, data_set, &self.registry, self.now);
                 }
                 set
             }
@@ -119,12 +120,21 @@ impl Parser {
         self.templates.get_at(&(domain, template_id), self.now)
     }
 
-    fn data_type(&self, field: &FieldSpecifier) -> DataType {
+    fn data_type(&self, domain: DomainId, field: &FieldSpecifier) -> DataType {
         let id = field.element_id();
         self.registry
             .data_type(id)
-            .or_else(|| self.learned.data_type(id, self.now))
+            .or_else(|| self.learned.data_type(domain, id, self.now))
             .unwrap_or(DataType::OctetArray)
+    }
+
+    fn has_variable_length_list(&self, domain: DomainId, template: &ResolvedTemplate) -> bool {
+        (template.template.fields().zip(&template.data_types)).any(|(field, data_type)| {
+            field.field_length == VARIABLE_LENGTH
+                && data_type
+                    .unwrap_or_else(|| self.data_type(domain, field))
+                    .is_list()
+        })
     }
 
     fn decode_data_set(&self, domain: DomainId, set_id: TemplateId, body: &[u8]) -> Set {
@@ -154,13 +164,23 @@ impl Parser {
         // Variable-length fields can make records longer than the least
         // they can be, so this is a guess, and a bounded one.
         let mut records = Vec::with_capacity((body.len() / min_length).min(64));
+        // A record of zeros would hold a list of no octets, and a list is
+        // never shorter than its header (RFC 6313 §4.5): at the end of a set
+        // such records are its padding.
+        let zeros_are_padding = self.has_variable_length_list(domain, resolved);
+        let mut end = 0;
         // Fewer octets than the smallest record are padding (RFC 7011 §3.3.1).
         while input.len() >= min_length {
+            let zeros = zeros_are_padding && input[..min_length].iter().all(|&octet| octet == 0);
             match decoder.parse_record(&mut input, resolved) {
                 Ok(record) => records.push(record),
                 Err(_) => return undecoded(),
             }
+            if !zeros {
+                end = records.len();
+            }
         }
+        records.truncate(end);
 
         match &resolved.template {
             TemplateRef::Data(template) => Set::Data(DataSet {
@@ -189,7 +209,7 @@ impl Decoder<'_> {
         for (field, data_type) in template.template.fields().zip(&template.data_types) {
             let length = parse_field_length(input, field.field_length)?;
             let bytes = take(length).parse_next(input)?;
-            let data_type = data_type.unwrap_or_else(|| self.parser.data_type(field));
+            let data_type = data_type.unwrap_or_else(|| self.parser.data_type(self.domain, field));
             record.push(self.decode_value(data_type, bytes));
         }
         Ok(record)
@@ -231,7 +251,7 @@ impl Decoder<'_> {
     fn parse_basic_list(&self, input: &mut &[u8]) -> Result<BasicList> {
         let semantic = parse_list_semantic(input)?;
         let field = parse_field_specifier(input)?;
-        let data_type = self.parser.data_type(&field);
+        let data_type = self.parser.data_type(self.domain, &field);
         let values = parse_all(input, |input| {
             let length = parse_field_length(input, field.field_length)?;
             let bytes = take(length).parse_next(input)?;

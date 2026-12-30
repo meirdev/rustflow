@@ -1,0 +1,107 @@
+{
+  "reference": "RFC 6313 section 10.2; RFC 5471 section 3.3.3",
+  "description": "Two basicLists, two subTemplateLists and two subTemplateMultiLists in one template. Each element is reported with its two lists, in the order of the template.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 114,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 301,
+                "fields": [{ "information_element_id": 7, "field_length": 2 }]
+              },
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 291, "field_length": 65535 },
+                  { "information_element_id": 292, "field_length": 65535 },
+                  { "information_element_id": 293, "field_length": 65535 },
+                  { "information_element_id": 291, "field_length": 65535 },
+                  { "information_element_id": 292, "field_length": 65535 },
+                  { "information_element_id": 293, "field_length": 65535 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "basicList": [
+                  {
+                    "semantic": "allOf",
+                    "field": { "information_element_id": 7, "field_length": 2 },
+                    "values": [80]
+                  },
+                  {
+                    "semantic": "ordered",
+                    "field": { "information_element_id": 7, "field_length": 2 },
+                    "values": [443, 8080]
+                  }
+                ],
+                "subTemplateList": [
+                  {
+                    "semantic": "allOf",
+                    "template_id": 301,
+                    "records": [{ "sourceTransportPort": 81 }]
+                  },
+                  {
+                    "semantic": "ordered",
+                    "template_id": 301,
+                    "records": [
+                      { "sourceTransportPort": 83 },
+                      { "sourceTransportPort": 84 }
+                    ]
+                  }
+                ],
+                "subTemplateMultiList": [
+                  {
+                    "semantic": "allOf",
+                    "groups": [
+                      {
+                        "template_id": 301,
+                        "records": [{ "sourceTransportPort": 82 }]
+                      }
+                    ]
+                  },
+                  {
+                    "semantic": "ordered",
+                    "groups": [
+                      {
+                        "template_id": 301,
+                        "records": [{ "sourceTransportPort": 85 }]
+                      },
+                      {
+                        "template_id": 301,
+                        "records": [{ "sourceTransportPort": 86 }]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0
+    }
+  ]
+}

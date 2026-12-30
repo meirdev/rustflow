@@ -1,0 +1,106 @@
+{
+  "reference": "RFC 6313 section 9.3",
+  "description": "Figures 15 to 17, value for value: the template of the one-way delay metrics (a Template Set of 16 octets), the template of the flow that lists them (32 octets) and the Data Set of 83 octets, whose subTemplateList of 63 octets holds five records of observationTimeMicroseconds and digestHashValue. The RFC names the times Time1 to Time5 without giving them; here they are half a second past each of five consecutive seconds.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 147,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 257,
+                "fields": [
+                  { "information_element_id": 324, "field_length": 8 },
+                  { "information_element_id": 326, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 258,
+                "fields": [
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 7, "field_length": 2 },
+                  { "information_element_id": 11, "field_length": 2 },
+                  { "information_element_id": 4, "field_length": 1 },
+                  { "information_element_id": 292, "field_length": 65535 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 258,
+            "records": [
+              {
+                "sourceIPv4Address": "192.0.2.1",
+                "destinationIPv4Address": "192.0.2.105",
+                "sourceTransportPort": 1025,
+                "destinationTransportPort": 80,
+                "protocolIdentifier": 6,
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 257,
+                  "records": [
+                    {
+                      "observationTimeMicroseconds": "2023-11-14T22:13:20.500000",
+                      "digestHashValue": 2434991635
+                    },
+                    {
+                      "observationTimeMicroseconds": "2023-11-14T22:13:21.500000",
+                      "digestHashValue": 2434991696
+                    },
+                    {
+                      "observationTimeMicroseconds": "2023-11-14T22:13:22.500000",
+                      "digestHashValue": 2434991909
+                    },
+                    {
+                      "observationTimeMicroseconds": "2023-11-14T22:13:23.500000",
+                      "digestHashValue": 2434992196
+                    },
+                    {
+                      "observationTimeMicroseconds": "2023-11-14T22:13:24.500000",
+                      "digestHashValue": 2434992504
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "src_addr": "192.0.2.1",
+      "dst_addr": "192.0.2.105",
+      "src_port": 1025,
+      "dst_port": 80,
+      "proto": 6,
+      "etype": 2048
+    }
+  ],
+  "tshark": {
+    "cflow.flowset_length": ["16", "32", "83"],
+    "cflow.srcport": ["1025"],
+    "cflow.dstport": ["80"]
+  }
+}

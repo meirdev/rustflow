@@ -345,6 +345,20 @@ mod tests {
     }
 
     #[test]
+    fn a_message_carries_the_time_it_is_sent() {
+        let receiver = receiver();
+        let mut exporter = exporter(&receiver, &[]);
+
+        let before = Timestamp::now().as_second();
+        exporter.send_templates().unwrap();
+        let after = Timestamp::now().as_second();
+
+        let message = parser().parse(&datagrams(&receiver)[0]).unwrap();
+        let export_time = i64::from(message.header.export_time);
+        assert!((before..=after).contains(&export_time));
+    }
+
+    #[test]
     fn options_and_data_records_advance_the_sequence_number() {
         let receiver = receiver();
         let mut exporter = exporter(&receiver, &["--mode", "packet"]);

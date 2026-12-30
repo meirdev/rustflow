@@ -1,0 +1,147 @@
+{
+  "reference": "RFC 6313 sections 9.1 and 9.2",
+  "description": "Figures 11 to 14, value for value: the template of a multicast flow (a Template Set of 24 octets), then the flow three times. Its basicList holds the egress interfaces 1, 4 and 8 with the semantic allOf (figure 12, a Data Set of 36 octets), their names as variable-length strings (figure 13, 44 octets), and the interfaces again with the semantic exactlyOneOf (figure 14). Each list has the three-octet length the figures draw.",
+  "datagrams": 3,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 76,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 10, "field_length": 4 },
+                  { "information_element_id": 8, "field_length": 4 },
+                  { "information_element_id": 12, "field_length": 4 },
+                  { "information_element_id": 291, "field_length": 65535 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "ingressInterface": 9,
+                "sourceIPv4Address": "192.0.2.201",
+                "destinationIPv4Address": "233.252.0.1",
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 14, "field_length": 4 },
+                  "values": [1, 4, 8]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 60,
+        "export_time": 1700000000,
+        "sequence_number": 1,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "ingressInterface": 9,
+                "sourceIPv4Address": "192.0.2.201",
+                "destinationIPv4Address": "233.252.0.1",
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": {
+                    "information_element_id": 82,
+                    "field_length": 65535
+                  },
+                  "values": ["FE0/0", "FE10/10", "FE2/2"]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 52,
+        "export_time": 1700000000,
+        "sequence_number": 2,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "ingressInterface": 9,
+                "sourceIPv4Address": "192.0.2.201",
+                "destinationIPv4Address": "233.252.0.1",
+                "basicList": {
+                  "semantic": "exactlyOneOf",
+                  "field": { "information_element_id": 14, "field_length": 4 },
+                  "values": [1, 4, 8]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 9,
+      "src_addr": "192.0.2.201",
+      "dst_addr": "233.252.0.1",
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 1,
+      "observation_domain_id": 0,
+      "in_if": 9,
+      "src_addr": "192.0.2.201",
+      "dst_addr": "233.252.0.1",
+      "etype": 2048
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000002000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 2,
+      "observation_domain_id": 0,
+      "in_if": 9,
+      "src_addr": "192.0.2.201",
+      "dst_addr": "233.252.0.1",
+      "etype": 2048
+    }
+  ],
+  "tshark": {
+    "cflow.flowset_length": ["24", "36", "44", "36"],
+    "cflow.inputint": ["9", "9", "9"]
+  }
+}

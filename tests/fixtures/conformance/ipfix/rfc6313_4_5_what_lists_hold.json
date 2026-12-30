@@ -1,0 +1,182 @@
+{
+  "reference": "RFC 6313 sections 4.5.1, 4.5.2, 4.5.3, 5.5 and 10.2; RFC 7011 section 6.2",
+  "description": "What the elements and records of a list may be: a basicList of ingressInterface in two octets, the reduced-size encoding; records of a sub template with a variable-length field, under the one- and the three-octet length; records of a sub template that ends in paddingOctets, which are reported like any field; and records of a sub template with an enterprise-specific element, which keeps its octets. Each sub template is used once by a subTemplateList and once by a subTemplateMultiList.",
+  "datagrams": 1,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 220,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 302,
+                "fields": [
+                  { "information_element_id": 82, "field_length": 65535 },
+                  { "information_element_id": 10, "field_length": 4 }
+                ]
+              },
+              {
+                "template_id": 310,
+                "fields": [
+                  { "information_element_id": 7, "field_length": 2 },
+                  { "information_element_id": 210, "field_length": 2 }
+                ]
+              },
+              {
+                "template_id": 303,
+                "fields": [
+                  {
+                    "information_element_id": 5,
+                    "field_length": 4,
+                    "enterprise_number": 32473
+                  },
+                  { "information_element_id": 7, "field_length": 2 }
+                ]
+              },
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 10, "field_length": 4 },
+                  { "information_element_id": 291, "field_length": 65535 },
+                  { "information_element_id": 292, "field_length": 65535 },
+                  { "information_element_id": 293, "field_length": 65535 },
+                  { "information_element_id": 14, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "ingressInterface": 1,
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 10, "field_length": 2 },
+                  "values": [1, 2]
+                },
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 302,
+                  "records": [
+                    { "interfaceName": "eth0", "ingressInterface": 1 },
+                    { "interfaceName": "eth10", "ingressInterface": 2 }
+                  ]
+                },
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 303,
+                      "records": [
+                        { "32473/5": "00000009", "sourceTransportPort": 80 }
+                      ]
+                    }
+                  ]
+                },
+                "egressInterface": 11
+              },
+              {
+                "ingressInterface": 2,
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 10, "field_length": 2 },
+                  "values": []
+                },
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 310,
+                  "records": [
+                    { "sourceTransportPort": 80, "paddingOctets": "0000" },
+                    { "sourceTransportPort": 443, "paddingOctets": "0000" }
+                  ]
+                },
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 302,
+                      "records": [
+                        { "interfaceName": "eth0", "ingressInterface": 1 }
+                      ]
+                    }
+                  ]
+                },
+                "egressInterface": 12
+              },
+              {
+                "ingressInterface": 3,
+                "basicList": {
+                  "semantic": "allOf",
+                  "field": { "information_element_id": 10, "field_length": 2 },
+                  "values": [3]
+                },
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 303,
+                  "records": [
+                    { "32473/5": "00000009", "sourceTransportPort": 80 }
+                  ]
+                },
+                "subTemplateMultiList": {
+                  "semantic": "allOf",
+                  "groups": [
+                    {
+                      "template_id": 310,
+                      "records": [
+                        { "sourceTransportPort": 8080, "paddingOctets": "0000" }
+                      ]
+                    }
+                  ]
+                },
+                "egressInterface": 13
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 1,
+      "out_if": 11
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 2,
+      "out_if": 12
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 3,
+      "out_if": 13
+    }
+  ],
+  "tshark": {
+    "cflow.inputint": ["1", "1", "2", "2", "3"],
+    "cflow.outputint": ["11", "12", "13"],
+    "cflow.srcport": ["80", "443", "80"]
+  }
+}

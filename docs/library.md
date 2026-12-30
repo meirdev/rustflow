@@ -1,21 +1,21 @@
 # Library
 
-The parsing, conversion and readers used by `rustflow collect` are published as the
-`rustflow_core` crate, so NetFlow, IPFIX, and sFlow can be decoded inside your own
-application.
+Use `rustflow_core` to decode NetFlow, IPFIX, and sFlow in your own application.
+It includes the same parsers, readers, and flow conversions as `rustflow collect`.
 
 ```toml
 [dependencies]
 rustflow_core = "0.26"
 ```
 
-Heavier dependencies are behind features: `pcap` for reading capture files, `tokio` for
-the async reader, and `serde` for serializing packets and flows.
+Enable the `pcap` feature to read capture files, `tokio` for async I/O, or `serde`
+to serialize packets and flows.
 
-## Reading Flows From the Network
+## Reading flows from the network
 
-`NetflowReader` and `SflowReader` bind a UDP socket. `flows` turns a reader into an
-iterator of normalized [common flows](output.md#common-flow):
+Bind a UDP socket and call `flows()` to iterate over normalized
+[common flows](output.md#common-flow). This example prints the addresses and
+byte count for each flow received on port 9995.
 
 ```rust
 use rustflow_core::reader::NetflowReader;
@@ -30,20 +30,18 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-`NetflowReader` handles NetFlow v5, NetFlow v9, and IPFIX on the same socket; the version
-is detected per datagram. `SflowReader` handles sFlow v5.
+`NetflowReader` detects NetFlow v5, NetFlow v9, and IPFIX on the same socket
+by checking the version in each datagram. For sFlow v5, use `SflowReader`.
 
-A datagram usually carries many flows, which are buffered and returned one by one.
+A single datagram can contain several flows. The reader buffers them and returns
+one at a time. Once the buffer is empty, the loop waits for more traffic. An
+idle socket won't end the loop.
 
-> A socket reader never finishes. When no data arrives it keeps waiting, so the loop only
-> ends if you `break` out of it or a socket error occurs.
+### Reading without an iterator
 
-### Reading Without an Iterator
-
-`read` gives you control over the waiting. It returns a `Read`: `Item` with the next flow,
-`Timeout` when none arrived before the read timeout, or `Malformed` for a datagram that
-could not be decoded, with its sender, its length and the error. It returns `None` only at the end of
-the input, which a socket never reaches:
+Call `read()` if you need to handle timeouts or inspect decoding errors. For
+example, you can use a one-second timeout to check for shutdown even when
+there's no traffic.
 
 ```rust
 use std::time::Duration;
@@ -71,14 +69,19 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-Without `with_read_timeout`, `read` blocks until a datagram arrives. A `StopHandle`, from
-`stop_handle`, ends a reader from another thread.
+After a successful read, `Some(Read::Item(flow))` gives you the next flow.
+`Read::Malformed` includes the sender, datagram length, and decoding error.
+`Read::Timeout` means the wait timed out. Without `with_read_timeout`, the
+reader blocks when it needs another datagram.
 
-### Reading One Datagram at a Time
+`None` marks the end of the input. To stop a socket reader from another
+thread, get a `StopHandle` with `stop_handle()`.
 
-`read` and `flows` give the flows one by one and drop the datagram they came in.
-`read_datagram` keeps it: a `Batch` with the sender, the receive time, the payload length,
-the flows, and a `Summary` of what the datagram held. This is the call to build metrics on:
+### Reading one datagram at a time
+
+For per-datagram metrics, call `read_datagram()`. Each `Batch` groups the
+flows with the sender, receive time, payload length, and a `Summary` of the
+datagram.
 
 ```rust
 use rustflow_core::reader::{NetflowReader, Read};
@@ -110,33 +113,39 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-`undecoded_sets` counts the data sets that were dropped because the exporter's template
-for them is not known yet, or does not match them. A count that keeps rising for an
-exporter means its templates are not arriving.
+`summary.undecoded_sets` counts data sets the reader skipped because it had
+no matching template. If the count keeps rising for one exporter, check
+whether its templates are arriving and match the data it sends.
 
-`sequence` says where the datagram's sequence number stands in its stream, a stream being
-what the exporter numbers on its own: a NetFlow v5 engine, a NetFlow v9 source ID, an IPFIX
-observation domain or an sFlow sub-agent.
+`summary.sequence` tells you how the datagram fits into the exporter's
+sequence. Each NetFlow v5 engine, NetFlow v9 source ID, IPFIX observation
+domain, or sFlow sub-agent has its own sequence.
 
 | `Sequence` | Meaning |
 | --- | --- |
-| `Unknown` | Nothing to compare with: the first datagram of the stream, or one after an IPFIX message with an undecoded set. |
-| `InOrder` | The number is the one that was due. |
-| `Gap { missing }` | The numbers skipped ahead. |
-| `Late { recovered }` | A datagram from before the latest one: delivered out of order, or twice. It recovers no more than is still missing, so one delivered twice with nothing missing recovers 0. |
-| `Restarted` | The numbers started over, as after a restart of the exporter. |
+| `Unknown` | There's no baseline yet. This is the first datagram or it follows an IPFIX message with an undecoded set. |
+| `InOrder` | The sequence number matches the expected value. |
+| `Gap { missing }` | The sequence number jumped ahead by `missing`. |
+| `Late { recovered }` | An earlier datagram arrived. `recovered` counts the missing sequence numbers it fills in. A duplicate recovers zero. |
+| `Restarted` | The sequence started over, possibly because the exporter restarted. |
 
-UDP may deliver datagrams out of order, so a `Gap` is not yet a loss: the datagram may still
-arrive, as a `Late` one. The sum of `missing` less the sum of `recovered` is what was lost.
-Both are in what the protocol's sequence number counts: flows for NetFlow v5, data records
-for IPFIX, and datagrams for NetFlow v9 and sFlow. Some NetFlow v9 exporters count flows
-where RFC 3954 has them count datagrams; theirs show as a `Gap` on almost every datagram.
+UDP datagrams can arrive out of order. To estimate loss, add up `missing`
+across gaps and subtract the total `recovered` from late arrivals. The units
+depend on the protocol.
 
-## Reading From a PCAP File
+- NetFlow v5 counts flows.
+- IPFIX counts data records.
+- NetFlow v9 and sFlow count datagrams.
 
-With the `pcap` feature, `NetflowPcapReader` and `SflowPcapReader` read the UDP datagrams
-of a pcap or pcapng capture, received at their capture time. Unlike the socket readers they
-finish at the end of the file:
+Some NetFlow v9 exporters count flows even though RFC 3954 specifies
+datagrams. If you see a `Gap` on almost every datagram, check how the
+exporter increments its sequence number.
+
+## Reading from a PCAP file
+
+Enable the `pcap` feature to read UDP datagrams from pcap or pcapng files
+with `NetflowPcapReader` or `SflowPcapReader`. The iterator stops at the end
+of the file, so you can sum the bytes across the whole capture in one loop.
 
 ```rust
 use rustflow_core::reader::NetflowPcapReader;
@@ -152,12 +161,12 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-Templates expire by the capture's clock rather than by how fast the file is read.
+The reader uses capture timestamps for both receive times and template
+expiry. Reading the file faster won't change when templates expire.
 
 ## Async
 
-With the `tokio` feature, `AsyncNetflowReader` and `AsyncSflowReader` await the datagrams
-of a socket instead of blocking on them:
+Enable the `tokio` feature to use `AsyncNetflowReader` and `AsyncSflowReader`.
 
 ```toml
 [dependencies]
@@ -165,8 +174,8 @@ rustflow_core = { version = "0.26", features = ["tokio"] }
 tokio = { version = "1", features = ["full"] }
 ```
 
-Their `read` waits for the next datagram, so wrap it in `tokio::time::timeout` to stop
-waiting; they are also `Stream`s:
+Call `read().await` for the next flow. To limit how long you wait, wrap the
+call in `tokio::time::timeout`. Both readers also implement `Stream`.
 
 ```rust
 use rustflow_core::reader::{AsyncNetflowReader, Read};
@@ -183,10 +192,11 @@ async fn main() -> std::io::Result<()> {
 }
 ```
 
-## Custom Information Elements
+## Custom information elements
 
-Enterprise-specific IPFIX Information Elements go into a `Registry` before the processor is
-built, which is the same mechanism behind the collector's `--ie-mapping` flag:
+Register enterprise-specific IPFIX Information Elements before you build the
+processor. The collector uses the same registry for
+[`--ie-mapping`](collector.md#custom-information-elements).
 
 ```rust
 use std::borrow::Cow;
@@ -213,13 +223,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`Registry::iana` starts from IANA's registry; `Registry::empty` starts empty.
+Use `Registry::iana()` to extend the IANA definitions or `Registry::empty()`
+to supply all the definitions yourself.
 
-## Extra Fields
+## Extra fields
 
-`CommonFlow` has a fixed set of fields. To keep other elements of NetFlow v9 and IPFIX data
-records, list them on the processor. Each flow's `extra()` then gives their values, in the
-same order, with `None` where a record has no such element:
+If you need a NetFlow v9 or IPFIX element outside the standard `CommonFlow`
+fields, add it to the processor with `with_extra_fields`. The values in
+`flow.extra()` follow the order you specified. A missing element gives you
+`None` in that position.
 
 ```rust
 use rustflow_core::common_flow::ExtraFields;
@@ -245,15 +257,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The values are decoded by each element's data type, so an enterprise element must be in
-the registry, as above, to have a type. An element a template lists twice gives its first
-value. NetFlow v5 and sFlow flows have no extra values, and when no extra fields are set
-`extra()` is empty and costs nothing.
+The processor uses the element's data type to decode its value. For a custom
+enterprise element, register its type as shown [above](#custom-information-elements)
+and pass that registry to `NetflowProcessor::new`. If a template lists the
+same element twice, the processor takes the first value.
 
-## Template Cache
+NetFlow v5 and sFlow don't provide extra values. If you configure no extra
+fields, `extra()` returns an empty slice without allocating storage for them.
 
-NetFlow v9 and IPFIX send templates separately from data, and data records cannot be
-decoded until their template arrives. Cached templates expire after 30 minutes by default:
+## Template cache
+
+A reader needs the matching template before it can decode a NetFlow v9 or
+IPFIX data record. The library caches templates for 30 minutes by default.
+This example shortens that to 10 minutes.
 
 ```rust
 use std::time::Duration;
@@ -273,11 +289,11 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-## Raw Protocol Access
+## Raw protocol access
 
-`flows` normalizes into the common schema. To work with the packets as they are, with their
-templates, per-field values and options records, use `packets` (or `read_raw`, which also
-reports timeouts and malformed datagrams):
+Use `packets()` when you need the original packet structure, including
+templates, individual field values, and options records. Use `read_raw()`
+if you also need to handle timeouts and malformed datagrams.
 
 ```rust
 use rustflow_core::reader::{NetflowPacket, NetflowReader};
@@ -302,25 +318,27 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-`SflowPacket::V5` is the sFlow counterpart. The protocol types are in
-`rustflow_core::ipfix`, `rustflow_core::netflow_v5`, `rustflow_core::netflow_v9`, and
-`rustflow_core::sflow_v5`, each with its parser and encoder. With the `serde` feature a
-packet serializes as it is, which is what the collector's raw output is.
+For sFlow, match on `SflowPacket::V5`. Each protocol has its own parser and
+encoder in `rustflow_core::ipfix`, `rustflow_core::netflow_v5`,
+`rustflow_core::netflow_v9`, or `rustflow_core::sflow_v5`. Enable `serde` to
+serialize these packets in the same form as the collector's raw output.
 
-## Bringing Your Own Transport
+## Bringing your own transport
 
-If the datagrams reach you some other way, such as a message queue or a capture library,
-use a processor directly. This is what the readers are built on:
+If you already get datagrams from a message queue or capture library, pass
+the sender's socket address and UDP payload directly to `NetflowProcessor`.
+For sFlow, use `SflowProcessor`. The example uses `jiff::Timestamp`, so add
+`jiff = "0.2"` to your dependencies.
 
 ```rust
-use std::net::IpAddr;
+use std::net::SocketAddr;
 use std::time::Instant;
 
 use jiff::Timestamp;
 use rustflow_core::common_flow::CommonFlow;
 use rustflow_core::reader::{NetflowProcessor, Processor};
 
-fn decode(exporter: IpAddr, payload: &[u8], processor: &mut NetflowProcessor) {
+fn decode(exporter: SocketAddr, payload: &[u8], processor: &mut NetflowProcessor) {
     let mut flows: Vec<CommonFlow> = Vec::new();
     match processor.process(exporter, payload, Timestamp::now(), Instant::now(), &mut flows) {
         Ok(summary) => {
@@ -335,27 +353,28 @@ fn decode(exporter: IpAddr, payload: &[u8], processor: &mut NetflowProcessor) {
 
 fn main() {
     let mut processor = NetflowProcessor::default();
-    decode([192, 0, 2, 1].into(), &[/* a UDP payload */], &mut processor);
+    decode(([192, 0, 2, 1], 4739).into(), &[/* a UDP payload */], &mut processor);
 }
 ```
 
-The processor is stateful: it holds the templates and options of each exporter, keyed by
-its address, so keep one per collector rather than creating one per datagram.
-`with_per_port(true)` keys them by the exporter's address and source port instead, which is
-how RFC 7011 scopes templates; it is off by default because some exporters send one stream
-from several ports. `SflowProcessor` has the same option, for its sequence numbers. The
-`Timestamp` is the receive time the flows are stamped with, and the `Instant` is the clock
-templates expire by. `process` is `parse` followed by `convert`; call those two yourself
-when you also want the packet as it is, and `sequence` once for each packet, in the order
-they were received, if you want to know of missing datagrams.
+Reuse the processor across datagrams so it can keep track of templates,
+exporter options, and sequence numbers. Pass the receive time as a
+`Timestamp` and a monotonic `Instant` for template expiry.
 
-`SflowProcessor` is the sFlow equivalent.
+By default, the processor identifies exporters by IP address because some
+devices send a single stream from several source ports. Call
+`with_per_port(true)` to include the port in the key, as RFC 7011 specifies
+for IPFIX. `SflowProcessor` uses the same setting for sequence tracking.
 
-## Flow Fields
+`process()` parses the packet, converts it to flows, and checks its sequence
+number. To keep the parsed packet, call `parse()` and `convert()` separately.
+For loss tracking, call `sequence()` once per packet in receive order.
 
-`CommonFlow` is in `rustflow_core::common_flow`. Every field and its type is listed in
-[Output](output.md#common-flow). Optional fields are `Option<T>` and are `None` when the
-exporter did not supply them, so prefer matching over unwrapping:
+## Flow fields
+
+See [Common flow](output.md#common-flow) for the fields and types in
+`rustflow_core::common_flow::CommonFlow`. Optional fields use `Option<T>`.
+Match on them so your code can handle records with missing values.
 
 ```rust
 use rustflow_core::common_flow::CommonFlow;

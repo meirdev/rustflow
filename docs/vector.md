@@ -1,18 +1,19 @@
 # Vector integration
 
-[Vector](https://vector.dev) can read RustFlow's protobuf output directly and forward it to
-any of its sinks.
+[Vector](https://vector.dev) can decode RustFlow's [Protobuf output](output.md#protobuf)
+and forward flows to any of its sinks. In this example, Vector starts
+`rustflow collect`, reads normalized flows from its stdout, and writes
+selected fields to ClickHouse.
 
-This page walks through a complete pipeline: RustFlow collects NetFlow/IPFIX,
-Vector decodes the protobuf stream, and ClickHouse stores the flows.
-
-**Vector 0.58.0 or later is required.**
+You'll need **Vector 0.58.0 or later**, a local ClickHouse instance, and
+`rustflow` on Vector's `PATH`.
 
 ## Descriptor file
 
-Vector decodes protobuf dynamically, so it needs a compiled `FileDescriptorSet` rather than
-the `.proto` source. Generate one from
-[`rustflow.proto`](../crates/rustflow_collect/proto/rustflow.proto) with `protoc`:
+Vector needs a compiled `FileDescriptorSet` to decode the stream. From
+the repository root, run `protoc` on
+[`rustflow.proto`](../crates/rustflow_collect/proto/rustflow.proto) to
+create `rustflow.desc`.
 
 ```bash
 protoc -I crates/rustflow_collect/proto \
@@ -20,8 +21,8 @@ protoc -I crates/rustflow_collect/proto \
        crates/rustflow_collect/proto/rustflow.proto
 ```
 
-If `protoc` is not installed, the same compiler ships inside `grpcio-tools` and can be run
-without installing anything system-wide:
+If you don't have `protoc` installed, you can run the compiler bundled
+with `grpcio-tools` through `uvx`.
 
 ```bash
 uvx --from grpcio-tools python -m grpc_tools.protoc \
@@ -30,7 +31,7 @@ uvx --from grpcio-tools python -m grpc_tools.protoc \
     crates/rustflow_collect/proto/rustflow.proto
 ```
 
-Install it where Vector can read it:
+Copy the descriptor to the path the Vector configuration uses.
 
 ```bash
 sudo mkdir -p /etc/vector
@@ -39,7 +40,8 @@ sudo cp rustflow.desc /etc/vector/
 
 ## ClickHouse table
 
-This example stores the ten most common fields:
+In ClickHouse, create a table for the ten fields that Vector will send.
+The table groups flows by the day the collector received them.
 
 ```sql
 CREATE TABLE flows
@@ -60,12 +62,16 @@ PARTITION BY toYYYYMMDD(time_received)
 ORDER BY (time_received, src_addr, dst_addr);
 ```
 
-_Addresses are stored as `String` because the pipeline converts them to text. To keep them
-binary instead, use ClickHouse's `IPv6` type and drop the `ip_ntop` calls below._
+The Vector configuration below calls `ip_ntop` to turn binary IP addresses
+into text, so the address columns use `String`. To keep addresses in binary
+form, use ClickHouse's `IPv6` type and adjust the transform to omit those
+calls.
 
 ## Vector configuration
 
-`/etc/vector/vector.yaml`:
+Save this configuration as `/etc/vector/vector.yaml`. The `exec` source
+reads length-prefixed messages from the collector's stdout. Setting
+`include_stderr: false` keeps log messages out of the Protobuf stream.
 
 ```yaml
 sources:
@@ -75,10 +81,8 @@ sources:
     command:
       - rustflow
       - collect
-      - -t
-      - netflow
-      - -p
-      - "9995"
+      - --input
+      - netflow://:9995
       - -f
       - common
       - -s
@@ -132,11 +136,15 @@ sinks:
 
 ## Running it
 
+Start Vector with the configuration you just saved.
+
 ```bash
 vector --config /etc/vector/vector.yaml
 ```
 
-Send flows to port 9995 and confirm they land:
+Send NetFlow or IPFIX traffic to UDP port 9995 on the Vector host. Once
+Vector has sent a batch, run this query in ClickHouse to see the ten
+most recent flows.
 
 ```sql
 SELECT time_received, src_addr, dst_addr, src_port, dst_port, proto, bytes, packets

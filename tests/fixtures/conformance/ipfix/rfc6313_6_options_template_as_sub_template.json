@@ -1,0 +1,149 @@
+{
+  "reference": "RFC 6313 section 6",
+  "description": "The Set that carries a template does not change whose Template ID it is: templates and options templates share one space of IDs. A subTemplateList naming options template 400 is read by it, the scope field and the option field side by side. Template 301 is then replaced by an options template 301, and a list naming 301 is read by the options template.",
+  "datagrams": 2,
+  "expected": [
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 92,
+        "export_time": 1700000000,
+        "sequence_number": 0,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 400,
+                "scope_fields": [
+                  { "information_element_id": 149, "field_length": 4 }
+                ],
+                "option_fields": [
+                  { "information_element_id": 41, "field_length": 4 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "templates",
+            "templates": [
+              {
+                "template_id": 301,
+                "fields": [{ "information_element_id": 7, "field_length": 2 }]
+              },
+              {
+                "template_id": 256,
+                "fields": [
+                  { "information_element_id": 10, "field_length": 4 },
+                  { "information_element_id": 292, "field_length": 65535 }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "ingressInterface": 1,
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 400,
+                  "records": [
+                    {
+                      "observationDomainId": 5,
+                      "exportedMessageTotalCount": 77
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "ingressInterface": 2,
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 301,
+                  "records": [{ "sourceTransportPort": 80 }]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "ipfix",
+      "packet": {
+        "version": 10,
+        "length": 44,
+        "export_time": 1700000000,
+        "sequence_number": 2,
+        "observation_domain_id": 0,
+        "sets": [
+          {
+            "type": "options_templates",
+            "templates": [
+              {
+                "template_id": 301,
+                "scope_fields": [
+                  { "information_element_id": 149, "field_length": 2 }
+                ],
+                "option_fields": []
+              }
+            ]
+          },
+          {
+            "type": "data",
+            "template_id": 256,
+            "records": [
+              {
+                "ingressInterface": 3,
+                "subTemplateList": {
+                  "semantic": "allOf",
+                  "template_id": 301,
+                  "records": [{ "observationDomainId": 80 }]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "flows": [
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 1
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000000000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 0,
+      "observation_domain_id": 0,
+      "in_if": 2
+    },
+    {
+      "flow_type": "IPFIX",
+      "time_received_ns": 1700000001000000000,
+      "sampler_address": "192.0.2.1",
+      "sequence_num": 2,
+      "observation_domain_id": 0,
+      "in_if": 3
+    }
+  ],
+  "tshark": {
+    "cflow.inputint": ["1", "2", "3"]
+  }
+}
