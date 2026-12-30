@@ -1,6 +1,6 @@
 """Writes the conformance captures and their expected results.
 
-    python3 tests/conformance/generate.py
+    make captures
 
 Each case becomes `fixtures/conformance/<protocol>/<name>.pcap` and
 `<name>.json` beside it; `INDEX.md` lists them by the section they cover.

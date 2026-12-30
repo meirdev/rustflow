@@ -1,6 +1,6 @@
 """Writes the edge-case captures and what a collector must make of them.
 
-    python3 tests/edge_cases/generate.py
+    make captures
 
 Captures of what the conformance cases cannot hold: they are about the
 protocols, in classic pcap files a well-behaved capture tool wrote. These

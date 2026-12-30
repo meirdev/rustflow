@@ -90,11 +90,12 @@ case; what such an exporter gets wrong mostly shows in its flows.
 
 ## Changing or adding a case
 
-Edit the protocol's module (`netflow_v5.py`, `netflow_v9.py`, `ipfix.py`,
-`sflow_v5.py`, or `vendors.py`), then regenerate and check the captures:
+Edit the protocol's module (`netflow_v5.py`, `netflow_v9.py`, `sflow_v5.py`
+or `vendors.py`), or for IPFIX the module of the RFC in `ipfix/`, then
+regenerate and check the captures:
 
 ```sh
-python3 tests/conformance/generate.py
+make captures
 python3 tests/conformance/check.py --captures
 ```
 

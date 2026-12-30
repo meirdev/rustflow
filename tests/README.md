@@ -105,8 +105,7 @@ flows must have; other fields are not compared.
 there and regenerate:
 
 ```sh
-python3 tests/edge_cases/generate.py
-make fmt
+make captures
 ```
 
 ## Updating a snapshot
