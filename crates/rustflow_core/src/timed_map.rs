@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 #[derive(Debug)]
 struct TimedEntry<V> {
     value: V,
-    expires_at: Instant,
+    refreshed_at: Instant,
 }
 
 #[derive(Debug)]
@@ -14,6 +14,13 @@ pub struct BoundedTimedMap<K, V> {
     map: FxHashMap<K, TimedEntry<V>>,
     capacity: usize,
     ttl: Duration,
+    eviction: usize,
+}
+
+impl<V> TimedEntry<V> {
+    fn is_live(&self, now: Instant, ttl: Duration) -> bool {
+        now.saturating_duration_since(self.refreshed_at) < ttl
+    }
 }
 
 impl<K: Hash + Eq + Clone, V> BoundedTimedMap<K, V> {
@@ -22,7 +29,15 @@ impl<K: Hash + Eq + Clone, V> BoundedTimedMap<K, V> {
             map: FxHashMap::default(),
             capacity,
             ttl,
+            eviction: 1,
         }
+    }
+
+    /// How many of the oldest entries make room for a new one when the map is
+    /// full of live ones.
+    pub fn with_eviction(mut self, eviction: usize) -> Self {
+        self.eviction = eviction;
+        self
     }
 
     pub fn insert_at(&mut self, key: K, value: V, now: Instant) -> Option<V> {
@@ -32,13 +47,13 @@ impl<K: Hash + Eq + Clone, V> BoundedTimedMap<K, V> {
         if self.map.len() >= self.capacity && !self.map.contains_key(&key) {
             self.purge_expired_at(now);
             if self.map.len() >= self.capacity {
-                self.evict_soonest_expiring();
+                self.evict_oldest();
             }
         }
 
         let entry = TimedEntry {
             value,
-            expires_at: now + self.ttl,
+            refreshed_at: now,
         };
         self.map.insert(key, entry).map(|old| old.value)
     }
@@ -46,7 +61,7 @@ impl<K: Hash + Eq + Clone, V> BoundedTimedMap<K, V> {
     pub fn get_at(&self, key: &K, now: Instant) -> Option<&V> {
         self.map
             .get(key)
-            .filter(|entry| entry.expires_at > now)
+            .filter(|entry| entry.is_live(now, self.ttl))
             .map(|entry| &entry.value)
     }
 
@@ -60,7 +75,7 @@ impl<K: Hash + Eq + Clone, V> BoundedTimedMap<K, V> {
             self.insert_at(key.clone(), default(), now);
         }
         let entry = self.map.get_mut(&key)?;
-        entry.expires_at = now + self.ttl;
+        entry.refreshed_at = now;
         Some(&mut entry.value)
     }
 
@@ -69,19 +84,23 @@ impl<K: Hash + Eq + Clone, V> BoundedTimedMap<K, V> {
     }
 
     fn purge_expired_at(&mut self, now: Instant) {
-        self.map.retain(|_, entry| entry.expires_at > now);
+        let ttl = self.ttl;
+        self.map.retain(|_, entry| entry.is_live(now, ttl));
     }
 
-    fn evict_soonest_expiring(&mut self) {
-        // Only runs when the map is full of live entries and a new key arrives.
-        let soonest = self
-            .map
-            .iter()
-            .min_by_key(|(_, entry)| entry.expires_at)
-            .map(|(key, _)| key.clone());
-        if let Some(key) = soonest {
-            self.map.remove(&key);
+    fn evict_oldest(&mut self) {
+        let mut times: Vec<_> = self.map.values().map(|entry| entry.refreshed_at).collect();
+        let mut left = self.eviction.min(times.len());
+        if left == 0 {
+            return;
         }
+        let (_, &mut newest_evicted, _) = times.select_nth_unstable(left - 1);
+        // Counted, as more entries than that may be from the same moment.
+        self.map.retain(|_, entry| {
+            let evict = left > 0 && entry.refreshed_at <= newest_evicted;
+            left -= usize::from(evict);
+            !evict
+        });
     }
 }
 
@@ -130,7 +149,7 @@ mod tests {
     }
 
     #[test]
-    fn full_map_evicts_soonest_expiring() {
+    fn full_map_evicts_the_oldest() {
         let t0 = Instant::now();
         let mut map = BoundedTimedMap::new(2, TTL);
         map.insert_at(1, "a", t0);
@@ -142,6 +161,27 @@ mod tests {
         assert_eq!(map.get_at(&1, now), None);
         assert_eq!(map.get_at(&2, now), Some(&"b"));
         assert_eq!(map.get_at(&3, now), Some(&"c"));
+    }
+
+    #[test]
+    fn a_batch_evicts_no_more_than_its_size() {
+        let t0 = Instant::now();
+        let mut map = BoundedTimedMap::new(8, TTL).with_eviction(4);
+        for key in 0..8 {
+            map.insert_at(key, (), t0);
+        }
+
+        map.insert_at(8, (), t0);
+        assert_eq!(map.map.len(), 5);
+        assert_eq!(map.get_at(&8, t0), Some(&()));
+    }
+
+    #[test]
+    fn the_longest_ttl_does_not_overflow() {
+        let t0 = Instant::now();
+        let mut map = BoundedTimedMap::new(2, Duration::MAX);
+        map.insert_at(1, "a", t0);
+        assert_eq!(map.get_at(&1, t0 + TTL), Some(&"a"));
     }
 
     #[test]

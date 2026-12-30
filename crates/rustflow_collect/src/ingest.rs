@@ -256,6 +256,12 @@ impl Ingest {
                 Err(_) => exporters.record_unknown_version(src, payload.len()),
             }
         }
+        let skipped = self.feed.source.skipped();
+        if skipped > 0 {
+            warn!(
+                "Skipped {skipped} packets of the capture: their link type or pcapng block type is not supported"
+            );
+        }
         Ok(())
     }
 }

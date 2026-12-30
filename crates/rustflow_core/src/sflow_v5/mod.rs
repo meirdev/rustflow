@@ -128,6 +128,22 @@ pub enum Sample {
     },
 }
 
+impl Sample {
+    /// Whether it is of a standard format, but its data does not follow it.
+    pub(crate) fn is_undecoded(&self) -> bool {
+        matches!(
+            self,
+            Self::Unknown {
+                format: DataFormat {
+                    enterprise: 0,
+                    format: FLOW_SAMPLE..=DISCARDED_PACKET,
+                },
+                ..
+            }
+        )
+    }
+}
+
 /// What a sample describes: an interface, a VLAN or a physical entity,
 /// numbered as its type numbers them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -86,6 +86,13 @@ apart with it, and shared without it.
 how many empty fields a template may have, and when a conflict between two
 definitions of an element ends.
 
+`test_sflow_v5.py` checks that a listening collector counts the sFlow samples
+it cannot parse.
+
+`test_capture_files.py` checks what the collector says of capture files it
+cannot read all of: an unsupported link type or pcapng block, or a file cut
+short.
+
 ## Protocol conformance
 
 `test_conformance.py` replays the captures under `fixtures/conformance/`,

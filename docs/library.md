@@ -117,6 +117,10 @@ fn main() -> std::io::Result<()> {
 no matching template. If the count keeps rising for one exporter, check
 whether its templates are arriving and match the data it sends.
 
+`summary.undecoded_samples` counts sFlow samples in a standard format whose
+data doesn't follow that format. Samples in a vendor's own format aren't
+counted.
+
 `summary.sequence` tells you how the datagram fits into the exporter's
 sequence. Each NetFlow v5 engine, NetFlow v9 source ID, IPFIX observation
 domain, or sFlow sub-agent has its own sequence.
@@ -126,8 +130,14 @@ domain, or sFlow sub-agent has its own sequence.
 | `Unknown` | There's no baseline yet. This is the first datagram or it follows an IPFIX message with an undecoded set. |
 | `InOrder` | The sequence number matches the expected value. |
 | `Gap { missing }` | The sequence number jumped ahead by `missing`. |
-| `Late { recovered }` | An earlier datagram arrived. `recovered` counts the missing sequence numbers it fills in. A duplicate recovers zero. |
+| `Late { recovered }` | An earlier datagram arrived. `recovered` counts the missing sequence numbers it fills in, up to what is still missing. A duplicate can't be told from a late datagram. |
 | `Restarted` | The sequence started over, possibly because the exporter restarted. |
+
+NetFlow v9 and IPFIX don't say how to recognize a restart, so RustFlow judges
+by distance. A datagram up to 64 datagrams behind the expected one is late,
+and one further behind is a restart. So is a number more than 16,777,216
+ahead, which is what a restart from zero can look like across the wrap at
+2^32.
 
 UDP datagrams can arrive out of order. To estimate loss, add up `missing`
 across gaps and subtract the total `recovered` from late arrivals. The units
@@ -163,6 +173,11 @@ fn main() -> std::io::Result<()> {
 
 The reader uses capture timestamps for both receive times and template
 expiry. Reading the file faster won't change when templates expire.
+
+If the file is damaged or cut short, the reader returns one error and then
+ends. It skips packets whose link type or pcapng block type isn't supported.
+To check whether a capture had any, call `reader.source().skipped()` from the
+`Source` trait after reading it.
 
 ## Async
 

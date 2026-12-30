@@ -20,8 +20,8 @@ use crate::net::{self, Protocol};
 const PCAPNG_MAGIC: [u8; 4] = [0x0a, 0x0d, 0x0d, 0x0a];
 
 /// The most a capture's clock runs ahead of its first datagram: more than
-/// any capture spans, and little enough that a timestamp no clock gave
-/// overflows neither the `Instant` nor the timeouts later added to it.
+/// any capture spans, and little enough that a timestamp no clock gave does
+/// not overflow the `Instant`.
 const MAX_ELAPSED: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
 
 /// The UDP datagrams of a pcap or pcapng capture, received when they were
@@ -34,6 +34,10 @@ pub struct PcapSource<R: Read> {
     /// how fast it is read.
     clock: Option<(Duration, Instant)>,
     buffer: Vec<u8>,
+    /// The packets of a link type or pcapng block type that is not supported.
+    /// One that is merely not a UDP datagram, or not of `port`, is not counted.
+    skipped: u64,
+    failed: bool,
 }
 
 enum Capture<R: Read> {
@@ -140,6 +144,8 @@ impl<R: BufRead> PcapSource<R> {
             port: None,
             clock: None,
             buffer: Vec::new(),
+            skipped: 0,
+            failed: false,
         })
     }
 }
@@ -150,24 +156,30 @@ impl<R: Read> PcapSource<R> {
         self.port = Some(port);
         self
     }
-}
 
-impl<R: Read> Source for PcapSource<R> {
-    fn recv(&mut self) -> io::Result<Recv<'_>> {
+    /// Reads the next datagram's payload into the buffer, and gives its
+    /// capture time and source.
+    fn next_datagram(&mut self) -> io::Result<Option<(Duration, SocketAddr)>> {
         loop {
             let datagram = match &mut self.capture {
                 Capture::Pcap(reader) => {
                     let link = reader.header().datalink;
                     let Some(packet) = reader.next_packet() else {
-                        return Ok(Recv::End);
+                        return Ok(None);
                     };
                     let packet = packet.map_err(invalid_data)?;
-                    udp_payload(link, &packet.data, self.port, &mut self.buffer)
-                        .map(|from| (packet.timestamp, from))
+                    udp_payload(
+                        link,
+                        &packet.data,
+                        self.port,
+                        &mut self.buffer,
+                        &mut self.skipped,
+                    )
+                    .map(|from| (packet.timestamp, from))
                 }
                 Capture::PcapNg { reader, interfaces } => {
                     let Some(block) = reader.next_block() else {
-                        return Ok(Recv::End);
+                        return Ok(None);
                     };
                     match block.map_err(invalid_data)? {
                         // A new section numbers its interfaces anew.
@@ -184,29 +196,58 @@ impl<R: Read> Source for PcapSource<R> {
                                 .get(packet.interface_id as usize)
                                 .copied()
                                 .unwrap_or_default();
-                            udp_payload(interface.link, &packet.data, self.port, &mut self.buffer)
-                                .map(|from| (interface.time(packet.timestamp), from))
+                            udp_payload(
+                                interface.link,
+                                &packet.data,
+                                self.port,
+                                &mut self.buffer,
+                                &mut self.skipped,
+                            )
+                            .map(|from| (interface.time(packet.timestamp), from))
+                        }
+                        // One has no capture time, the other is obsolete.
+                        Block::SimplePacket(_) | Block::Packet(_) => {
+                            self.skipped += 1;
+                            None
                         }
                         _ => None,
                     }
                 }
             };
-            let Some((captured, from)) = datagram else {
-                continue;
-            };
-
-            let (first_capture, first_instant) =
-                *self.clock.get_or_insert((captured, Instant::now()));
-            return Ok(Recv::Datagram(Datagram {
-                payload: &self.buffer,
-                from,
-                // A time past what a `Timestamp` holds is one no clock gave.
-                received: Timestamp::UNIX_EPOCH
-                    .checked_add(captured)
-                    .unwrap_or(Timestamp::UNIX_EPOCH),
-                now: first_instant + captured.saturating_sub(first_capture).min(MAX_ELAPSED),
-            }));
+            if datagram.is_some() {
+                return Ok(datagram);
+            }
         }
+    }
+}
+
+impl<R: Read> Source for PcapSource<R> {
+    fn recv(&mut self) -> io::Result<Recv<'_>> {
+        // pcap-file does not get past an error: it would give the same one
+        // forever.
+        if self.failed {
+            return Ok(Recv::End);
+        }
+        let datagram = self.next_datagram();
+        self.failed = datagram.is_err();
+        let Some((captured, from)) = datagram? else {
+            return Ok(Recv::End);
+        };
+
+        let (first_capture, first_instant) = *self.clock.get_or_insert((captured, Instant::now()));
+        Ok(Recv::Datagram(Datagram {
+            payload: &self.buffer,
+            from,
+            // A time past what a `Timestamp` holds is one no clock gave.
+            received: Timestamp::UNIX_EPOCH
+                .checked_add(captured)
+                .unwrap_or(Timestamp::UNIX_EPOCH),
+            now: first_instant + captured.saturating_sub(first_capture).min(MAX_ELAPSED),
+        }))
+    }
+
+    fn skipped(&self) -> u64 {
+        self.skipped
     }
 }
 
@@ -214,11 +255,13 @@ impl<R: Read> Source for PcapSource<R> {
 /// to or from `port`, and gives its source. Tunnels are not looked into:
 /// this is the outermost UDP datagram. Fragments are not put together: the
 /// first one gives the part of the datagram it holds, the others nothing.
+/// `skipped` counts the frames of a link type that is not supported.
 fn udp_payload(
     link: DataLink,
     frame: &[u8],
     port: Option<u16>,
     buffer: &mut Vec<u8>,
+    skipped: &mut u64,
 ) -> Option<SocketAddr> {
     let mut input = frame;
     let mut protocol = match link {
@@ -231,7 +274,10 @@ fn udp_payload(
             input = input.get(4..)?;
             ip_version(input)?
         }
-        _ => return None,
+        _ => {
+            *skipped += 1;
+            return None;
+        }
     };
     while protocol == Protocol::Vlan {
         protocol = net::vlan(&mut input).protocol()?;
@@ -275,4 +321,21 @@ fn ip_version(packet: &[u8]) -> Option<Protocol> {
 
 fn invalid_data(error: pcap_file::PcapError) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cut_capture_gives_one_error_and_ends() {
+        // A little-endian pcap header, and one octet of a packet.
+        let mut capture = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0];
+        capture.extend([0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0, 0]);
+        capture.push(0);
+
+        let mut source = PcapSource::new(&capture[..]).unwrap();
+        assert!(source.recv().is_err());
+        assert!(matches!(source.recv(), Ok(Recv::End)));
+    }
 }

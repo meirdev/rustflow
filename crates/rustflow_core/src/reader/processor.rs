@@ -75,6 +75,9 @@ pub struct Summary {
     /// The data sets it could not decode, for lack of a template that
     /// matches them. How many records they held is not known.
     pub undecoded_sets: usize,
+    /// The sFlow samples of a standard format whose data does not follow it.
+    /// `flows` leaves them out.
+    pub undecoded_samples: usize,
     /// Whether datagrams of its stream went missing before it.
     pub sequence: Sequence,
 }
@@ -85,12 +88,18 @@ impl Summary {
             flow_type,
             flows,
             undecoded_sets: 0,
+            undecoded_samples: 0,
             sequence: Sequence::Unknown,
         }
     }
 
     pub fn with_undecoded_sets(mut self, undecoded_sets: usize) -> Self {
         self.undecoded_sets = undecoded_sets;
+        self
+    }
+
+    pub fn with_undecoded_samples(mut self, undecoded_samples: usize) -> Self {
+        self.undecoded_samples = undecoded_samples;
         self
     }
 
@@ -400,6 +409,16 @@ impl SflowPacket {
                 .count(),
         }
     }
+
+    pub fn undecoded_samples(&self) -> usize {
+        match self {
+            Self::V5(packet) => packet
+                .samples
+                .iter()
+                .filter(|sample| sample.is_undecoded())
+                .count(),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -464,6 +483,7 @@ impl Processor for SflowProcessor {
 
     fn summary(packet: &SflowPacket) -> Summary {
         Summary::new(packet.flow_type(), packet.flow_count())
+            .with_undecoded_samples(packet.undecoded_samples())
     }
 
     fn sequence(&mut self, from: SocketAddr, packet: &SflowPacket, now: Instant) -> Sequence {

@@ -45,6 +45,9 @@ pub struct InputMetrics {
     /// Data sets dropped because their template is not known or does not
     /// match them, by protocol version and source.
     pub undecoded_sets: Family<TypeSourceLabel, Counter>,
+    /// sFlow samples of a standard format whose data does not follow it, by
+    /// protocol version and source.
+    pub undecoded_samples: Family<TypeSourceLabel, Counter>,
     /// What sequence numbers skipped over, by protocol version and source,
     /// in what the version's numbers count: flows for NetFlow v5, data
     /// records for IPFIX, datagrams for NetFlow v9 and sFlow.
@@ -86,6 +89,11 @@ impl InputMetrics {
             "undecoded_sets",
             "Total data sets dropped because their template is not known or does not match them",
             self.undecoded_sets.clone(),
+        );
+        registry.register(
+            "undecoded_samples",
+            "Total sFlow samples dropped because their data does not follow their format",
+            self.undecoded_samples.clone(),
         );
         registry.register(
             "sequence_missing",
@@ -347,6 +355,7 @@ struct ExporterCounters {
     flows_processed: Counter,
     parse_errors: Counter,
     undecoded_sets: Counter,
+    undecoded_samples: Counter,
     sequence_missing: Counter,
     sequence_recovered: Counter,
     sequence_restarts: Counter,
@@ -404,6 +413,7 @@ impl ExporterMetrics {
                 flows_processed: input.flows_processed.get_or_create_owned(&by_version),
                 parse_errors: input.parse_errors.get_or_create_owned(&by_version),
                 undecoded_sets: input.undecoded_sets.get_or_create_owned(&by_version),
+                undecoded_samples: input.undecoded_samples.get_or_create_owned(&by_version),
                 sequence_missing: input.sequence_missing.get_or_create_owned(&by_version),
                 sequence_recovered: input.sequence_recovered.get_or_create_owned(&by_version),
                 sequence_restarts: input.sequence_restarts.get_or_create_owned(&by_version),
@@ -419,6 +429,9 @@ impl ExporterMetrics {
         counters
             .undecoded_sets
             .inc_by(summary.undecoded_sets as u64);
+        counters
+            .undecoded_samples
+            .inc_by(summary.undecoded_samples as u64);
         match summary.sequence {
             Sequence::Gap { missing } => {
                 counters.sequence_missing.inc_by(missing.into());

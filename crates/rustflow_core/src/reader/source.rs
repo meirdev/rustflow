@@ -36,6 +36,12 @@ pub enum Recv<'a> {
 
 pub trait Source {
     fn recv(&mut self) -> io::Result<Recv<'_>>;
+
+    /// How many packets it has passed over so far because it does not support
+    /// their format.
+    fn skipped(&self) -> u64 {
+        0
+    }
 }
 
 pub struct UdpSource {

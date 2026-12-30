@@ -296,6 +296,18 @@ rustflow collect \
   --metrics-port 9091
 ```
 
+If an exporter's flows are missing from the output, check these counters.
+Each has a `type` and a `source_ip` label.
+
+| Counter                    | What it counts                                                                                              |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `parse_errors_total`       | Datagrams that couldn't be parsed.                                                                          |
+| `undecoded_sets_total`     | NetFlow v9 and IPFIX data sets without a matching template.                                                 |
+| `undecoded_samples_total`  | sFlow samples in a standard format whose data doesn't follow it.                                            |
+| `sequence_missing_total`   | Flows (NetFlow v5), records (IPFIX), or datagrams (NetFlow v9 and sFlow) that the sequence numbers skipped. |
+| `sequence_recovered_total` | What arrived late out of the missing. Subtract it to estimate the loss.                                     |
+| `sequence_restarts_total`  | Times an exporter's sequence numbers started over.                                                          |
+
 ## CLI options
 
 List all collector options and their defaults with `--help`.
