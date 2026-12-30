@@ -63,23 +63,8 @@ impl RotatingSink {
         self.serialization
     }
 
-    pub fn open(
-        serialization: Serialization,
-        destination: Destination,
-        schema: Schema,
-        metrics: OutputMetrics,
-    ) -> io::Result<Self> {
-        Self::open_at(
-            serialization,
-            destination,
-            schema,
-            metrics,
-            Timestamp::now(),
-        )
-    }
-
     /// The first window is opened right away, so a bad path fails at startup.
-    pub fn open_at(
+    pub fn open(
         serialization: Serialization,
         destination: Destination,
         schema: Schema,
@@ -115,14 +100,14 @@ impl RotatingSink {
         let Opened {
             writer,
             pending,
-            window,
+            time,
         } = self.destination.open_for(now)?;
         let writer = Box::new(CountingWriter::new(writer, self.metrics.bytes.clone()));
         let encoder = self.serialization.open(writer, &self.schema)?;
         Ok(Window {
             encoder,
             pending,
-            time: window,
+            time,
             written: false,
         })
     }
@@ -205,7 +190,7 @@ mod tests {
             interval_secs: 3600,
         };
         let time = |seconds| Timestamp::from_second(seconds).unwrap();
-        let mut sink = RotatingSink::open_at(
+        let mut sink = RotatingSink::open(
             Serialization::Ndjson,
             destination,
             Schema::new(&[]).unwrap(),

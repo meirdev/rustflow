@@ -15,6 +15,7 @@ pub use destination::Destination;
 pub use encoder::{ArrowIpc, Csv, Discard, Encoder, Ndjson, Parquet, Protobuf, Writer};
 pub use expire::{Expirer, Expiry};
 pub use hook::{FileHook, Hook};
+use jiff::Timestamp;
 pub use layout::{LEVEL_3_MINUTES, Layout, MAX_PARTITION_LEVEL, Partitioning};
 use log::warn;
 pub use metrics::OutputMetrics;
@@ -151,7 +152,13 @@ pub fn build(
         }),
         _ => None,
     };
-    let mut sink = RotatingSink::open(serialization, destination, schema, metrics.clone())?;
+    let mut sink = RotatingSink::open(
+        serialization,
+        destination,
+        schema,
+        metrics.clone(),
+        Timestamp::now(),
+    )?;
     if let Some(command) = &config.exec {
         let root = config.path.as_deref().unwrap_or(Path::new(""));
         sink = sink.with_hook(FileHook::spawn(Hook::Exec, command, root, metrics)?);

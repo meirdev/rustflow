@@ -356,6 +356,7 @@ mod tests {
             Destination::Null,
             Schema::new(&[]).unwrap(),
             metrics.output.clone(),
+            Timestamp::now(),
         )
         .unwrap();
         let enrichment = EnrichmentEngine::new(metrics.enrichment.clone());

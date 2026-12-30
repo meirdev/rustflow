@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Write};
 use std::ops::Range;
@@ -25,7 +26,18 @@ pub struct Opened {
     pub writer: Box<dyn Write + Send>,
     pub pending: Option<PendingRename>,
     /// The Unix time the file is for; `None` when all of it.
-    pub window: Option<Range<i64>>,
+    pub time: Option<Range<i64>>,
+}
+
+impl Opened {
+    /// A stream that never rotates.
+    fn endless(writer: impl Write + Send + 'static) -> Self {
+        Self {
+            writer: Box::new(writer),
+            pending: None,
+            time: None,
+        }
+    }
 }
 
 /// A file being written under a temporary name. It gets its final,
@@ -110,19 +122,12 @@ fn claim_final_name(tmp: &Path, wanted: &Path) -> io::Result<PathBuf> {
     )))
 }
 
-fn candidates(wanted: &Path) -> impl Iterator<Item = PathBuf> + '_ {
-    let stem = wanted
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "output".to_string());
-    let extension = wanted
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
-
+fn candidates(wanted: &Path) -> impl Iterator<Item = PathBuf> {
+    let part = |part: Option<&OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, extension) = (part(wanted.file_stem()), part(wanted.extension()));
     std::iter::once(wanted.to_path_buf()).chain(
         (1..MAX_NAME_ATTEMPTS)
-            .map(move |n| wanted.with_file_name(format!("{stem}-{n}{extension}"))),
+            .map(move |n| wanted.with_file_name(format!("{stem}-{n}.{extension}"))),
     )
 }
 
@@ -130,21 +135,9 @@ impl Destination {
     /// Opens the stream for the window containing `now`.
     pub fn open_for(&self, now: Timestamp) -> io::Result<Opened> {
         match self {
-            Destination::Stdout => Ok(Opened {
-                writer: Box::new(io::stdout()),
-                pending: None,
-                window: None,
-            }),
-            Destination::Null => Ok(Opened {
-                writer: Box::new(io::sink()),
-                pending: None,
-                window: None,
-            }),
-            Destination::File(path) => Ok(Opened {
-                writer: Box::new(create(path)?),
-                pending: None,
-                window: None,
-            }),
+            Destination::Stdout => Ok(Opened::endless(io::stdout())),
+            Destination::Null => Ok(Opened::endless(io::sink())),
+            Destination::File(path) => Ok(Opened::endless(create(path)?)),
             Destination::Partitioned {
                 layout,
                 interval_secs,
@@ -163,7 +156,7 @@ impl Destination {
                         window: stamp,
                         committed: false,
                     }),
-                    window: Some(window_start..window_start + interval_secs),
+                    time: Some(window_start..window_start + interval_secs),
                 })
             }
         }
@@ -192,11 +185,7 @@ fn cannot_create(path: &Path, error: &io::Error) -> io::Error {
 /// it. The number is the process ID, or the next that no file has: in
 /// containers, collectors that share a tree can all be process 1.
 fn create_temporary(final_path: &Path) -> io::Result<(File, PathBuf)> {
-    let name = final_path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "output".to_string());
-
+    let name = final_path.file_name().unwrap_or_default().to_string_lossy();
     create_parent(final_path)?;
     let mut number = std::process::id();
     loop {

@@ -39,7 +39,8 @@ impl Expiry {
     pub fn run(&self, now: Timestamp) -> Outcome {
         let cutoff = now.as_second() - self.max_age.as_secs() as i64;
         let mut outcome = Outcome::default();
-        for entry in self.layout.files(..cutoff) {
+        let old = self.layout.before(cutoff);
+        for entry in old.files {
             match remove_file(&entry.path) {
                 Ok(()) => {
                     outcome.removed += 1;
@@ -59,7 +60,7 @@ impl Expiry {
         }
         // Deepest first, so a directory emptied here can go in turn.
         // Anything but an empty directory fails, as it should.
-        for dir in self.layout.dirs(..cutoff) {
+        for dir in old.dirs {
             let _ = fs::remove_dir(dir);
         }
         outcome
