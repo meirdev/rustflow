@@ -101,14 +101,6 @@
   ],
   "flows": [
     {
-      "flow_type": "SFLOW_V5",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "sampling_rate": 1000,
-      "in_if": 3,
-      "out_if": 4,
-      "packets": 1,
       "bytes": 1518,
       "src_mac": "02:00:00:00:00:aa",
       "dst_mac": "02:00:00:00:00:bb",
@@ -122,14 +114,6 @@
       "ip_tos": 184
     },
     {
-      "flow_type": "SFLOW_V5",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "sampling_rate": 1000,
-      "in_if": 3,
-      "out_if": 4,
-      "packets": 1,
       "bytes": 86,
       "src_mac": "02:11:22:33:44:55",
       "dst_mac": "ff:ff:ff:ff:ff:ff",
@@ -138,27 +122,14 @@
       "dst_addr": "2001:db8:2::2",
       "proto": 17,
       "src_port": 53,
-      "dst_port": 5353,
-      "tcp_flags": 0
+      "dst_port": 5353
     },
     {
-      "flow_type": "SFLOW_V5",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "sampling_rate": 1000,
-      "in_if": 3,
-      "out_if": 4,
-      "packets": 1,
       "bytes": 4294967295,
+      "src_mac": null,
       "etype": 2048,
       "src_addr": "255.255.255.255",
-      "dst_addr": "0.0.0.0",
-      "proto": 255,
-      "src_port": 65535,
-      "dst_port": 0,
-      "tcp_flags": 255,
-      "ip_tos": 255
+      "dst_addr": "0.0.0.0"
     }
   ],
   "tshark": {

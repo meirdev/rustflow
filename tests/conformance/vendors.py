@@ -7,8 +7,10 @@ sampling rate applies to a record, so their flows matter as much as their
 packets.
 """
 
-import ipfix
-from netflow_v9 import (
+from case import NS, Case, case
+
+from packets import ipfix
+from packets.netflow_v9 import (
     SYSTEM,
     data,
     options_data,
@@ -18,8 +20,7 @@ from netflow_v9 import (
     template,
     templates,
 )
-from values import IP, STR, U
-from wire import Case, case
+from packets.values import IP, STR, U
 
 EXPORTER = "192.0.2.1"
 
@@ -108,6 +109,12 @@ def system_sampler_in_another_source_id() -> Case:
                 src=EXPORTER,
             ),
         ],
+        flows=[
+            {"sampling_rate": None},
+            {"sampling_rate": None},
+            {"sampling_rate": 100},
+            {"sampling_rate": 100},
+        ],
     )
 
 
@@ -174,6 +181,12 @@ def sampler_scoped_to_its_template() -> Case:
                 src=EXPORTER,
             ),
         ],
+        flows=[
+            {"sampling_rate": 5000},
+            {"sampling_rate": 5000},
+            {"sampling_rate": 1000},
+            {"sampling_rate": None},
+        ],
     )
 
 
@@ -235,6 +248,20 @@ def flow_stamped_after_the_export() -> Case:
                 sequence_number=1,
                 src=EXPORTER,
             ),
+        ],
+        flows=[
+            {
+                "time_flow_start_ns": 1_664_488_336 * NS,
+                "time_flow_end_ns": 1_664_488_346 * NS,
+            },
+            {
+                "time_flow_start_ns": 1_664_488_347 * NS,
+                "time_flow_end_ns": 1_664_488_348 * NS + 160_000_000,
+            },
+            {
+                "time_flow_start_ns": 1_664_488_343 * NS,
+                "time_flow_end_ns": 1_664_488_347 * NS,
+            },
         ],
     )
 
@@ -308,6 +335,13 @@ def interfaces_only_physical() -> Case:
                 domain=16777216,
                 src=EXPORTER,
             ),
+        ],
+        flows=[
+            {"in_if": 1342177292, "out_if": 1342177293},
+            {"in_if": 7, "out_if": 8},
+            {"in_if": 1342177292, "out_if": 1342177293},
+            {"in_if": 7, "out_if": 8},
+            {"in_if": 1342177292, "out_if": 1342177293},
         ],
     )
 

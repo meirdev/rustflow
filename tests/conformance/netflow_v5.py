@@ -6,124 +6,13 @@ followed by `count` 48-byte flow records (table "Version 5 Flow Record
 Format").
 """
 
-from wire import Case, Datagram, case, ip, u8, u16, u32
+from case import NS, Case, case
+
+from packets.netflow_v5 import header, packet, record
+from packets.wire import Datagram
 
 HEADER = 'Cisco NetFlow Export Datagram Format, "Version 5 Header Format"'
 RECORD = 'Cisco NetFlow Export Datagram Format, "Version 5 Flow Record Format"'
-
-
-def header(
-    count: int,
-    sys_uptime: int = 3_600_000,
-    unix_secs: int = 1_700_000_000,
-    unix_nsecs: int = 0,
-    flow_sequence: int = 0,
-    engine_type: int = 0,
-    engine_id: int = 0,
-    sampling: int = 0,
-    version: int = 5,
-) -> tuple[bytes, dict]:
-    wire = (
-        u16(version)
-        + u16(count)
-        + u32(sys_uptime)
-        + u32(unix_secs)
-        + u32(unix_nsecs)
-        + u32(flow_sequence)
-        + u8(engine_type)
-        + u8(engine_id)
-        + u16(sampling)
-    )
-    text = {
-        "version": version,
-        "count": count,
-        "sys_uptime": sys_uptime,
-        "unix_secs": unix_secs,
-        "unix_nsecs": unix_nsecs,
-        "flow_sequence": flow_sequence,
-        "engine_type": engine_type,
-        "engine_id": engine_id,
-        # The first two bits are the mode, the other 14 the interval.
-        "sampling_interval": {"mode": sampling >> 14, "interval": sampling & 0x3FFF},
-    }
-    return wire, text
-
-
-def record(
-    srcaddr: str = "0.0.0.0",
-    dstaddr: str = "0.0.0.0",
-    nexthop: str = "0.0.0.0",
-    input: int = 0,
-    output: int = 0,
-    d_pkts: int = 0,
-    d_octets: int = 0,
-    first: int = 0,
-    last: int = 0,
-    srcport: int = 0,
-    dstport: int = 0,
-    tcp_flags: int = 0,
-    prot: int = 0,
-    tos: int = 0,
-    src_as: int = 0,
-    dst_as: int = 0,
-    src_mask: int = 0,
-    dst_mask: int = 0,
-    pad1: int = 0,
-    pad2: int = 0,
-) -> tuple[bytes, dict]:
-    wire = (
-        ip(srcaddr)
-        + ip(dstaddr)
-        + ip(nexthop)
-        + u16(input)
-        + u16(output)
-        + u32(d_pkts)
-        + u32(d_octets)
-        + u32(first)
-        + u32(last)
-        + u16(srcport)
-        + u16(dstport)
-        + u8(pad1)
-        + u8(tcp_flags)
-        + u8(prot)
-        + u8(tos)
-        + u16(src_as)
-        + u16(dst_as)
-        + u8(src_mask)
-        + u8(dst_mask)
-        + u16(pad2)
-    )
-    assert len(wire) == 48
-    text = {
-        "srcaddr": srcaddr,
-        "dstaddr": dstaddr,
-        "nexthop": nexthop,
-        "input": input,
-        "output": output,
-        "d_pkts": d_pkts,
-        "d_octets": d_octets,
-        "first": first,
-        "last": last,
-        "srcport": srcport,
-        "dstport": dstport,
-        "tcp_flags": tcp_flags,
-        "prot": prot,
-        "tos": tos,
-        "src_as": src_as,
-        "dst_as": dst_as,
-        "src_mask": src_mask,
-        "dst_mask": dst_mask,
-    }
-    return wire, text
-
-
-def packet(head: tuple[bytes, dict], records: list[tuple[bytes, dict]]):
-    wire = head[0] + b"".join(r[0] for r in records)
-    text = {
-        "protocol": "netflow_v5",
-        "packet": {**head[1], "flow_records": [r[1] for r in records]},
-    }
-    return Datagram(wire), text
 
 
 # Every field a different value, so that two fields swapped or read at the
@@ -174,6 +63,36 @@ def cases() -> list[Case]:
             "holds a different value, so each must be read from its own "
             "offset and width.",
             [(datagram, text)],
+            flows=[
+                {
+                    "sampler_address": "192.0.2.1",
+                    "sequence_num": 0x2E2F_3031,
+                    "sampling_rate": 0x64,
+                    "time_flow_start_ns": 0x2627_2829 * NS
+                    + 0x2A2B_2C2D
+                    - (0x2223_2425 - 0x0D0E_0F10) * 1_000_000,
+                    "time_flow_end_ns": 0x2627_2829 * NS
+                    + 0x2A2B_2C2D
+                    - (0x2223_2425 - 0x1112_1314) * 1_000_000,
+                    "bytes": 0x090A_0B0C,
+                    "packets": 0x0506_0708,
+                    "src_addr": "192.0.2.17",
+                    "dst_addr": "198.51.100.34",
+                    "etype": 0x0800,
+                    "proto": 0x1A,
+                    "src_port": 0x1516,
+                    "dst_port": 0x1718,
+                    "in_if": 0x0102,
+                    "out_if": 0x0304,
+                    "ip_tos": 0x1B,
+                    "tcp_flags": 0x19,
+                    "src_as": 0x1C1D,
+                    "dst_as": 0x1E1F,
+                    "next_hop": "203.0.113.51",
+                    "src_net": 0x20,
+                    "dst_net": 0x21,
+                }
+            ],
             tshark={
                 "cflow.version": ["5"],
                 "cflow.count": ["1"],
@@ -313,6 +232,12 @@ def cases() -> list[Case]:
             "remaining 14 the interval. Four datagrams: 0/0, 1/1, 2/1024 and "
             "3/16383.",
             list(zip(datagrams, texts)),
+            flows=[
+                {"sampling_rate": None},
+                {"sampling_rate": 1},
+                {"sampling_rate": 1024},
+                {"sampling_rate": 16383},
+            ],
             tshark={
                 "cflow.samplingmode": ["0", "1", "2", "3"],
                 "cflow.samplerate": ["0", "1", "1024", "16383"],

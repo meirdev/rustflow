@@ -37,6 +37,26 @@ jobs:
       - name: JSON formatting
         run: bun fmt --check './tests/**/*.json'
 
+  captures:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Write the test captures again
+        run: make captures
+
+      - name: The committed captures are the ones written
+        run: |
+          git add tests/fixtures
+          git diff --cached --exit-code -- tests/fixtures
+
   test:
     runs-on: ubuntu-latest
 

@@ -1,0 +1,20 @@
+[
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "time_flow_start_ns": 2085978501000000000,
+    "in_if": 1,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000001000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 1,
+    "time_flow_start_ns": 4233462144000000000,
+    "in_if": 2,
+    "observation_domain_id": 0
+  }
+]

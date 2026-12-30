@@ -34,7 +34,7 @@ def test_an_ipv4_exporter_is_reported_by_its_ipv4_address(rustflow_bin):
     try:
         wait_for(lambda: counters(metrics_port) is not None, "the collector to listen")
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
-            sender.sendto(datagram(0, template=True), ("127.0.0.1", port))
+            sender.sendto(datagram(0, template=True).payload, ("127.0.0.1", port))
         wait_for(
             lambda: counters(metrics_port).get("packets_received_total") == 1,
             "the datagram to be counted",

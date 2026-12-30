@@ -1,6 +1,6 @@
 """Writes the edge-case captures and what a collector must make of them.
 
-    python3 tests/edge_cases/generate.py
+    make captures
 
 Captures of what the conformance cases cannot hold: they are about the
 protocols, in classic pcap files a well-behaved capture tool wrote. These
@@ -11,7 +11,7 @@ its flows must have.
 
 The pcapng writer follows the file format's specification
 (draft-ietf-opsawg-pcapng) and imports nothing from rustflow; the frames
-and the IPFIX messages are those of the conformance cases.
+and the IPFIX messages are written with `packets/`.
 """
 
 import json
@@ -20,10 +20,10 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "conformance"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import ipfix
-from wire import frame
+from packets import ipfix
+from packets.wire import frame
 
 OUT_DIR = Path(__file__).resolve().parent.parent / "fixtures" / "edge_cases"
 

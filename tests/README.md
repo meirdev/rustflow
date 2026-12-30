@@ -23,9 +23,12 @@ RUSTFLOW_BIN=/path/to/rustflow uv run pytest
 ## Layout
 
 ```
+packets/            writes NetFlow, IPFIX and sFlow packets, and captures of them
+conformance/        the conformance cases, and what writes their captures
+edge_cases/         what writes the edge-case captures
 fixtures/
   pcap/             one capture per protocol: netflow_v5, netflow_v9, ipfix, sflow_v5
-  snapshots/        expected output, <pcap>.<variant>.<ext>
+  snapshots/        expected output, <pcap>.<variant>.<ext>, and the flows of the conformance cases
   conformance/      one capture per section of the protocol specifications
   edge_cases/       captures of what an exporter does not decide, such as pcapng timestamps
   csv/              networks.csv (prefix lookup), protocols.csv (exact lookup)
@@ -35,6 +38,10 @@ fixtures/
 The captures are synthetic. They are shaped like real exporters, including
 templates sent ahead of data for v9 and IPFIX, and use only documentation
 address ranges.
+
+A test that needs a packet of its own builds it with `packets/`: an encoder
+for each protocol, `values.py` for the values of its records, and `wire.py`
+for the capture file.
 
 ## Variants
 
@@ -98,13 +105,15 @@ flows must have; other fields are not compared.
 there and regenerate:
 
 ```sh
-python3 tests/edge_cases/generate.py
-make fmt
+make captures
 ```
 
 ## Updating a snapshot
 
-When an output change is intended, regenerate the affected snapshot with
+The flows of the conformance cases are recorded with `make record-flows`
+(see [conformance/README.md](conformance/README.md#the-flows)).
+
+For the others, when an output change is intended, regenerate the affected snapshot with
 the same command the test runs and review the diff before committing:
 
 ```sh

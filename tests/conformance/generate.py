@@ -1,6 +1,6 @@
 """Writes the conformance captures and their expected results.
 
-    python3 tests/conformance/generate.py
+    make captures
 
 Each case becomes `fixtures/conformance/<protocol>/<name>.pcap` and
 `<name>.json` beside it; `INDEX.md` lists them by the section they cover.
@@ -12,14 +12,16 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import ipfix
 import netflow_v5
 import netflow_v9
 import sflow_v5
 import vendors
-from wire import Case, write_pcap
+from case import Case
+
+from packets.wire import write_pcap
 
 OUT_DIR = Path(__file__).resolve().parent.parent / "fixtures" / "conformance"
 
@@ -57,8 +59,9 @@ def write_case(directory: Path, case: Case) -> None:
         "description": case.description,
         "datagrams": len(case.datagrams),
         "expected": case.expected,
-        "flows": case.flows,
     }
+    if case.flows is not None:
+        document["flows"] = case.flows
     if case.tshark:
         document["tshark"] = case.tshark
     if not case.clean:

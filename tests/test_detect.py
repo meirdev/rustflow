@@ -5,12 +5,12 @@ A second of traffic comes in several IPFIX datagrams spread over it;
 seconds 30 to 59 add a flood to 192.0.2.53, UDP port 53.
 """
 
+import dataclasses
 import itertools
 import json
 import os
 import signal
 import socket
-import struct
 import subprocess
 import threading
 import time
@@ -19,9 +19,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+
+from packets import ipfix
+from packets.values import IP, U
+from packets.wire import CAPTURE_START, Datagram, Pair, write_pcap
 from test_per_port import free_port
 
-T0 = 1_800_000_000
+T0 = CAPTURE_START
 SECONDS = 120
 FLOOD = range(30, 60)
 FLOOD_PPS = 100_000
@@ -56,43 +60,23 @@ rules:
 """
 
 
-def a_set(set_id: int, body: bytes) -> bytes:
-    return struct.pack("!HH", set_id, 4 + len(body)) + body
-
-
-def record(dst: str, proto: int, port: int, packets: int, second: int) -> bytes:
+def record(dst: str, proto: int, port: int, packets: int, second: int) -> list[Pair]:
     ms = (T0 + second) * 1000
-    return (
-        socket.inet_aton(dst)
-        + struct.pack("!BHQQQQ", proto, port, packets, packets * 100, ms, ms)
-    )
+    counts = [U(packets, 8), U(packets * 100, 8)]
+    return [IP(dst), U(proto, 1), U(port, 2), *counts, U(ms, 8), U(ms, 8)]
 
 
-def datagram(second: int, part: int = 0, template: bool = False) -> bytes:
-    records = record("192.0.2.9", 6, 443, 50, second) if part == 0 else b""
+def datagram(second: int, part: int = 0, template: bool = False) -> Datagram:
+    records = [record("192.0.2.9", 6, 443, 50, second)] if part == 0 else []
     if second in FLOOD:
-        records += record("192.0.2.53", 17, 53, FLOOD_PPS // PARTS, second)
-    sets = a_set(TEMPLATE, records) if records else b""
+        records.append(record("192.0.2.53", 17, 53, FLOOD_PPS // PARTS, second))
+    sets = []
     if (second, part) == (0, 0) or template:
-        template = struct.pack("!HH", TEMPLATE, len(SPECS))
-        template += b"".join(struct.pack("!HH", *spec) for spec in SPECS)
-        sets = a_set(2, template) + sets
-    header = struct.pack("!HHIII", 10, 16 + len(sets), T0 + second, second, 0)
-    return header + sets
-
-
-def write_pcap(path: Path) -> None:
-    out = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
-    for second, part in itertools.product(range(SECONDS), range(PARTS)):
-        payload = datagram(second, part)
-        udp = struct.pack("!HHHH", 40000, 2055, 8 + len(payload), 0) + payload
-        addresses = socket.inet_aton("198.51.100.7") + socket.inet_aton("198.51.100.9")
-        ip = struct.pack("!BBHHHBBH", 0x45, 0, 20 + len(udp), 0, 0, 64, 17, 0)
-        frame = bytes(12) + b"\x08\x00" + ip + addresses + udp
-        micros = part * 1_000_000 // PARTS
-        out += struct.pack("<IIII", T0 + second, micros, len(frame), len(frame))
-        out += frame
-    path.write_bytes(out)
+        sets.append(ipfix.templates(ipfix.template(TEMPLATE, SPECS)))
+    if records:
+        sets.append(ipfix.data(TEMPLATE, ipfix.names(SPECS), records))
+    sent, _ = ipfix.message(sets, export_time=T0 + second, sequence_number=second)
+    return dataclasses.replace(sent, after=1 / PARTS)
 
 
 def at(second: int) -> str:
@@ -150,7 +134,8 @@ EXPECTED = [
 @pytest.fixture
 def capture(tmp_path: Path) -> Path:
     pcap = tmp_path / "flood.pcap"
-    write_pcap(pcap)
+    parts = itertools.product(range(SECONDS), range(PARTS))
+    write_pcap(pcap, [datagram(second, part) for second, part in parts])
     return pcap
 
 
@@ -215,7 +200,7 @@ def test_alerts_to_a_command(rustflow_bin, capture, rules, tmp_path):
 
 @pytest.mark.parametrize(
     "given",
-    ["defaults:\n  sampling: 10", "exporters:\n  - address: 198.51.100.7\n    sampling: 10\ndefaults:"],
+    ["defaults:\n  sampling: 10", "exporters:\n  - address: 192.0.2.1\n    sampling: 10\ndefaults:"],
     ids=["for every exporter", "for the exporter"],
 )
 def test_records_without_a_sampling_rate_take_the_one_of_the_rules(
@@ -305,7 +290,7 @@ def test_rules_reload_while_collecting(rustflow_bin, tmp_path, alert_command):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             second = 0
             while sending.is_set():
-                sock.sendto(datagram(30 + second % 30, template=True), ("127.0.0.1", port))
+                sock.sendto(datagram(30 + second % 30, template=True).payload, ("127.0.0.1", port))
                 second += 1
                 time.sleep(0.02)
 

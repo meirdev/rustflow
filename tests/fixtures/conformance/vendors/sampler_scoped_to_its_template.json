@@ -135,60 +135,9 @@
     }
   ],
   "flows": [
-    {
-      "flow_type": "IPFIX",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 33405,
-      "observation_domain_id": 0,
-      "src_addr": "2001:db8:1::1",
-      "dst_addr": "2001:db8:2::1",
-      "packets": 1,
-      "bytes": 8048,
-      "proto": 17,
-      "sampling_rate": 5000,
-      "etype": 34525
-    },
-    {
-      "flow_type": "IPFIX",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 33405,
-      "observation_domain_id": 0,
-      "src_addr": "2001:db8:1::2",
-      "dst_addr": "2001:db8:2::1",
-      "packets": 1,
-      "bytes": 8048,
-      "proto": 17,
-      "sampling_rate": 5000,
-      "etype": 34525
-    },
-    {
-      "flow_type": "IPFIX",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 33405,
-      "observation_domain_id": 0,
-      "src_addr": "2001:db8:1::3",
-      "dst_addr": "2001:db8:2::1",
-      "packets": 1,
-      "bytes": 8048,
-      "proto": 17,
-      "sampling_rate": 1000,
-      "etype": 34525
-    },
-    {
-      "flow_type": "IPFIX",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 33405,
-      "observation_domain_id": 0,
-      "src_addr": "2001:db8:1::4",
-      "dst_addr": "2001:db8:2::1",
-      "packets": 1,
-      "bytes": 8048,
-      "proto": 17,
-      "etype": 34525
-    }
+    { "sampling_rate": 5000 },
+    { "sampling_rate": 5000 },
+    { "sampling_rate": 1000 },
+    { "sampling_rate": null }
   ]
 }

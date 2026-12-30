@@ -1,241 +1,33 @@
 """NetFlow v9 cases, by section of RFC 3954."""
 
-import dataclasses
+from case import NS, Case, case
 
-from values import HEX, IP, MAC, STR, U, record
-from wire import Case, Datagram, Pair, case, u16, u32, uint
-
-SYSTEM, INTERFACE, LINE_CARD, CACHE, TEMPLATE = 1, 2, 3, 4, 5
-# Scope field types (section 6.1) by the name they print as, in a template
-# and as the key of a scope value.
-SCOPE_NAMES = {
-    SYSTEM: "system",
-    INTERFACE: "interface",
-    LINE_CARD: "lineCard",
-    CACHE: "cache",
-    TEMPLATE: "template",
-}
-
-# Field types (section 8) by the IANA element name they are printed as.
-NAMES = {
-    1: "octetDeltaCount",
-    2: "packetDeltaCount",
-    3: "deltaFlowCount",
-    4: "protocolIdentifier",
-    5: "ipClassOfService",
-    6: "tcpControlBits",
-    7: "sourceTransportPort",
-    8: "sourceIPv4Address",
-    9: "sourceIPv4PrefixLength",
-    10: "ingressInterface",
-    11: "destinationTransportPort",
-    12: "destinationIPv4Address",
-    13: "destinationIPv4PrefixLength",
-    14: "egressInterface",
-    15: "ipNextHopIPv4Address",
-    16: "bgpSourceAsNumber",
-    17: "bgpDestinationAsNumber",
-    18: "bgpNextHopIPv4Address",
-    19: "postMCastPacketDeltaCount",
-    20: "postMCastOctetDeltaCount",
-    21: "flowEndSysUpTime",
-    22: "flowStartSysUpTime",
-    23: "postOctetDeltaCount",
-    24: "postPacketDeltaCount",
-    25: "minimumIpTotalLength",
-    26: "maximumIpTotalLength",
-    27: "sourceIPv6Address",
-    28: "destinationIPv6Address",
-    29: "sourceIPv6PrefixLength",
-    30: "destinationIPv6PrefixLength",
-    31: "flowLabelIPv6",
-    32: "icmpTypeCodeIPv4",
-    33: "igmpType",
-    34: "samplingInterval",
-    35: "samplingAlgorithm",
-    36: "flowActiveTimeout",
-    37: "flowIdleTimeout",
-    38: "engineType",
-    39: "engineId",
-    40: "exportedOctetTotalCount",
-    41: "exportedMessageTotalCount",
-    42: "exportedFlowRecordTotalCount",
-    43: "ipv4RouterSc",
-    44: "sourceIPv4Prefix",
-    45: "destinationIPv4Prefix",
-    46: "mplsTopLabelType",
-    47: "mplsTopLabelIPv4Address",
-    48: "samplerId",
-    49: "samplerMode",
-    50: "samplerRandomInterval",
-    51: "classId",
-    52: "minimumTTL",
-    53: "maximumTTL",
-    54: "fragmentIdentification",
-    55: "postIpClassOfService",
-    56: "sourceMacAddress",
-    57: "postDestinationMacAddress",
-    58: "vlanId",
-    59: "postVlanId",
-    60: "ipVersion",
-    61: "flowDirection",
-    62: "ipNextHopIPv6Address",
-    63: "bgpNextHopIPv6Address",
-    64: "ipv6ExtensionHeaders",
-    70: "mplsTopLabelStackSection",
-    **{70 + i: f"mplsLabelStackSection{i + 1}" for i in range(1, 10)},
-    80: "destinationMacAddress",
-    81: "postSourceMacAddress",
-    82: "interfaceName",
-    83: "interfaceDescription",
-}
-
-
-def name(field_type: int) -> str:
-    # A field type the registry does not name is printed by number.
-    return NAMES.get(field_type, str(field_type))
-
-
-def fields_wire(fields: list[tuple[int, int]]) -> bytes:
-    return b"".join(u16(field_type) + u16(length) for field_type, length in fields)
-
-
-def fields_text(fields: list[tuple[int, int]]) -> list[dict]:
-    return [
-        {"information_element_id": t, "field_length": length} for t, length in fields
-    ]
-
-
-def scopes_text(scopes: list[tuple[int, int]]) -> list[dict]:
-    """A scope type section 6.1 does not define prints as `unassigned`."""
-    return [
-        {"field_type": SCOPE_NAMES.get(t, {"unassigned": t}), "length": length}
-        for t, length in scopes
-    ]
-
-
-def scope_name(scope_type: int) -> str:
-    return SCOPE_NAMES.get(scope_type, str(scope_type))
-
-
-def flow_set(flow_set_id: int, body: bytes, padding: bytes = b"") -> bytes:
-    """FlowSet ID, Length (header and padding included), body, padding."""
-    return u16(flow_set_id) + u16(4 + len(body) + len(padding)) + body + padding
-
-
-def template(template_id: int, fields: list[tuple[int, int]]) -> Pair:
-    wire = u16(template_id) + u16(len(fields)) + fields_wire(fields)
-    return Pair(wire, {"template_id": template_id, "fields": fields_text(fields)})
-
-
-def templates(*records: Pair, padding: bytes = b"") -> Pair:
-    """A Template FlowSet (section 5.2)."""
-    wire = flow_set(0, b"".join(r.wire for r in records), padding)
-    return Pair(wire, {"type": "templates", "templates": [r.text for r in records]})
-
-
-def options_template(
-    template_id: int, scopes: list[tuple[int, int]], options: list[tuple[int, int]]
-) -> Pair:
-    """An options template record (section 6.1): the two lengths count the
-    bytes of the field definitions, not the fields."""
-    wire = u16(template_id) + u16(4 * len(scopes)) + u16(4 * len(options))
-    wire += fields_wire(scopes) + fields_wire(options)
-    text = {
-        "template_id": template_id,
-        "scope_fields": scopes_text(scopes),
-        "option_fields": fields_text(options),
-    }
-    return Pair(wire, text)
-
-
-def options_templates(*records: Pair, padding: bytes = b"") -> Pair:
-    """An Options Template FlowSet (section 6.1)."""
-    wire = flow_set(1, b"".join(r.wire for r in records), padding)
-    text = {"type": "options_templates", "templates": [r.text for r in records]}
-    return Pair(wire, text)
-
-
-def data(
-    template_id: int,
-    names: list[str],
-    rows: list[list[Pair]],
-    padding: bytes = b"",
-    kind: str = "data",
-) -> Pair:
-    """A Data FlowSet (sections 5.3 and 6.2) of a template the collector
-    has."""
-    records = [record(names, row) for row in rows]
-    wire = flow_set(template_id, b"".join(r.wire for r in records), padding)
-    text = {
-        "type": kind,
-        "template_id": template_id,
-        "records": [r.text for r in records],
-    }
-    return Pair(wire, text)
-
-
-def options_data(
-    template_id: int, names: list[str], rows: list[list[Pair]], padding: bytes = b""
-) -> Pair:
-    """A Data FlowSet of options records (section 6.2)."""
-    return data(template_id, names, rows, padding, kind="options_data")
-
-
-def undecoded(template_id: int, body: bytes) -> Pair:
-    """A Data FlowSet of a template the collector lacks: kept as sent."""
-    return Pair(
-        flow_set(template_id, body),
-        {"type": "undecoded", "set_id": template_id, "body": body.hex()},
-    )
-
-
-def packet(
-    count: int,
-    flow_sets: list[Pair],
-    sys_uptime: int = 3_600_000,
-    unix_secs: int = 1_700_000_000,
-    sequence_number: int = 0,
-    source_id: int = 0,
-    src: str = "192.0.2.1",
-) -> tuple[Datagram, dict]:
-    """An export packet (section 5.1). `count` is the number of records of
-    every kind in the packet."""
-    wire = u16(9) + u16(count) + u32(sys_uptime) + u32(unix_secs)
-    wire += u32(sequence_number) + u32(source_id)
-    wire += b"".join(flow_set.wire for flow_set in flow_sets)
-    text = {
-        "protocol": "netflow_v9",
-        "packet": {
-            "version": 9,
-            "count": count,
-            "sys_uptime": sys_uptime,
-            "unix_secs": unix_secs,
-            "sequence_number": sequence_number,
-            "source_id": source_id,
-            "flow_sets": [flow_set.text for flow_set in flow_sets],
-        },
-    }
-    return Datagram(wire, src=src), text
-
-
-def after(seconds: int, packet: tuple[Datagram, dict]) -> tuple[Datagram, dict]:
-    """The packet, received `seconds` after the one before it."""
-    datagram, text = packet
-    return dataclasses.replace(datagram, after=seconds), text
-
-
-def discarded(packet: tuple[Datagram, dict]) -> tuple[Datagram, None]:
-    """A packet the collector must discard."""
-    return packet[0], None
-
-
-V4 = [(8, 4), (12, 4), (2, 4), (1, 4)]
-V4_NAMES = [name(t) for t, _ in V4]
-
-
-def v4_row(src: str, dst: str, packets: int, octets: int) -> list[Pair]:
-    return [IP(src), IP(dst), U(packets, 4), U(octets, 4)]
+from packets.netflow_v9 import (
+    CACHE,
+    INTERFACE,
+    LINE_CARD,
+    SCOPE_NAMES,
+    SYSTEM,
+    TEMPLATE,
+    V4,
+    V4_NAMES,
+    after,
+    data,
+    discarded,
+    flow_set,
+    name,
+    options_data,
+    options_template,
+    options_templates,
+    packet,
+    scope_name,
+    template,
+    templates,
+    undecoded,
+    v4_row,
+)
+from packets.values import HEX, IP, MAC, STR, U, record
+from packets.wire import Datagram, Pair, u16, uint
 
 
 def more_cases() -> list[Case]:
@@ -309,6 +101,25 @@ def more_cases() -> list[Case]:
                     ],
                     sequence_number=1,
                 ),
+            ],
+            flows=[
+                {
+                    "icmp_type": 3,
+                    "icmp_code": 3,
+                    "bytes": 1500,
+                    "packets": 3,
+                    "src_mac": "02:00:00:00:00:aa",
+                    "dst_mac": "02:00:00:00:00:bb",
+                    "sampling_rate": 100,
+                    "etype": 0x0800,
+                },
+                {
+                    "src_mac": "02:00:00:00:00:03",
+                    "dst_mac": "02:00:00:00:00:01",
+                    "sampling_rate": None,
+                    "etype": 0x0800,
+                },
+                {"etype": 0x86DD},
             ],
             tshark={"cflow.icmp_type_code_ipv4": ["0x0303"]},
         )
@@ -391,6 +202,7 @@ def more_cases() -> list[Case]:
                     sequence_number=1,
                 ),
             ],
+            flows=[{"sampling_rate": None}],
             clean=False,
         )
     )
@@ -498,6 +310,9 @@ def more_field_types() -> list[Case]:
                     [data(256, [name(t) for t, _ in rest], [rest_row])],
                     sequence_number=1,
                 ),
+            ],
+            flows=[
+                {"dst_vlan": 200, "bgp_next_hop": "2001:db8::99", "sampling_rate": 512}
             ],
             tshark={
                 "cflow.mulpackets": ["7"],
@@ -641,6 +456,11 @@ def more_field_types() -> list[Case]:
                     source_id=2,
                 ),
             ],
+            flows=[
+                {"sampling_rate": 100},
+                {"sampling_rate": 1000},
+                {"sampling_rate": 500},
+            ],
             tshark={
                 "cflow.sampler_id": ["1", "2", "1", "1", "2", "1"],
                 "cflow.sampler_random_interval": ["100", "1000", "500"],
@@ -727,6 +547,18 @@ def more_field_types() -> list[Case]:
                     source_id=2,
                 ),
             ],
+            flows=[
+                {"observation_domain_id": domain, "sampling_rate": rate}
+                for domain, rate in [
+                    (1, 100),
+                    (1, 1000),
+                    (1, None),
+                    (1, None),
+                    (1, None),
+                    (2, 1000),
+                    (2, None),
+                ]
+            ],
             tshark={
                 "cflow.sampler_id": ["1", "2", "1", "2", "0", "9", "2", "9"],
                 "cflow.sampler_random_interval": ["100", "1000"],
@@ -790,6 +622,7 @@ def more_field_types() -> list[Case]:
                     sequence_number=1,
                 ),
             ],
+            flows=[{"ip_ttl": 57, "fragment_id": 48879}],
             tshark={
                 "cflow.length_min": ["40"],
                 "cflow.length_max": ["1500"],
@@ -906,6 +739,7 @@ def collector_side() -> list[Case]:
                     sequence_number=1,
                 ),
             ],
+            flows=[{"sampling_rate": None}],
         )
     )
 
@@ -934,6 +768,7 @@ def collector_side() -> list[Case]:
                     sequence_number=1,
                 ),
             ],
+            flows=[{"sampling_rate": 250}],
             clean=False,
         )
     )
@@ -1746,6 +1581,48 @@ def cases() -> list[Case]:
                     ],
                     sequence_number=1,
                 ),
+            ],
+            flows=[
+                {
+                    "bytes": 123456,
+                    "packets": 789,
+                    "proto": 6,
+                    "ip_tos": 184,
+                    "tcp_flags": 27,
+                    "src_addr": "192.0.2.1",
+                    "src_net": 24,
+                    "src_port": 51000,
+                    "src_as": 64496,
+                    "in_if": 11,
+                    "dst_addr": "198.51.100.1",
+                    "dst_net": 22,
+                    "dst_port": 443,
+                    "dst_as": 64511,
+                    "out_if": 21,
+                    "next_hop": "203.0.113.1",
+                    "bgp_next_hop": "203.0.113.254",
+                    "time_flow_start_ns": 1_699_999_990 * NS,
+                    "time_flow_end_ns": 1_699_999_999 * NS,
+                    "src_mac": "02:00:00:00:00:aa",
+                    "dst_mac": "02:00:00:00:00:bb",
+                    "src_vlan": 100,
+                    "etype": 0x0800,
+                },
+                {
+                    "bytes": 2**40,
+                    "packets": 2**33,
+                    "src_addr": "2001:db8:a::1",
+                    "src_net": 48,
+                    "src_as": 4200000001,
+                    "in_if": 2**24 + 1,
+                    "dst_addr": "2001:db8:b::2",
+                    "dst_net": 64,
+                    "dst_as": 4200000002,
+                    "out_if": 2**24 + 2,
+                    "next_hop": "fe80::1",
+                    "ipv6_flow_label": 0xABCDE,
+                    "etype": 0x86DD,
+                },
             ],
             tshark={
                 "cflow.octets": ["123456", str(2**40)],

@@ -4,6 +4,9 @@ and the captures themselves against Wireshark.
 `tests/test_conformance.py` runs these under pytest. Without pytest:
 
     python3 tests/conformance/check.py [--bin target/release/rustflow]
+
+With `--record` it writes the common flows rustflow makes of each capture,
+which later runs compare with: review them as a diff.
 """
 
 import argparse
@@ -12,10 +15,12 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 
 TESTS_DIR = Path(__file__).resolve().parent.parent
 CASES_DIR = TESTS_DIR / "fixtures" / "conformance"
+RECORDED_DIR = TESTS_DIR / "fixtures" / "snapshots" / "conformance"
 
 # directory -> the `collect --input` protocol that reads it
 INPUT = {
@@ -38,6 +43,12 @@ class Fixture:
     def id(self) -> str:
         return f"{self.protocol}/{self.name}"
 
+    @property
+    def recorded(self) -> Path:
+        """The common flows rustflow made of the capture when they were last
+        recorded."""
+        return RECORDED_DIR / self.protocol / f"{self.name}.json"
+
 
 def fixtures() -> list[Fixture]:
     return [
@@ -47,7 +58,7 @@ def fixtures() -> list[Fixture]:
     ]
 
 
-def collected(rustflow_bin: Path, fixture: Fixture, format: str = "raw") -> list[dict]:
+def collected(rustflow_bin: Path, fixture: Fixture, format: str) -> list[dict]:
     """What rustflow reads from the capture, as `--format raw` (the packets)
     or `--format common` (the flows) prints it."""
     url = f"{INPUT[fixture.protocol]}+pcap://{fixture.pcap}"
@@ -60,12 +71,42 @@ def collected(rustflow_bin: Path, fixture: Fixture, format: str = "raw") -> list
     return [json.loads(line) for line in result.stdout.splitlines()]
 
 
-def problems(rustflow_bin: Path, fixture: Fixture) -> list[str]:
-    """Where rustflow's reading of the capture differs from the expected
-    one: the packets, and the flows made of them."""
-    out = differences(fixture.document["expected"], collected(rustflow_bin, fixture))
+def packet_problems(rustflow_bin: Path, fixture: Fixture) -> list[str]:
+    """Where rustflow's reading of the packets differs from the expected
+    one."""
+    packets = collected(rustflow_bin, fixture, "raw")
+    return differences(fixture.document["expected"], packets)
+
+
+def flow_problems(rustflow_bin: Path, fixture: Fixture) -> list[str]:
+    """Where the flows differ from the recorded ones, and from what the case
+    says of them."""
     flows = collected(rustflow_bin, fixture, "common")
-    return out + differences(fixture.document["flows"], flows, "flows")
+    if fixture.recorded.is_file():
+        out = differences(json.loads(fixture.recorded.read_text()), flows, "recorded")
+    else:
+        out = ["no recorded flows; run `make record-flows`"]
+    stated = fixture.document.get("flows")
+    if stated is not None:
+        given = [
+            {name: flow.get(name) for name in fields}
+            for flow, fields in zip_longest(flows, stated, fillvalue={})
+        ]
+        out += differences(stated, given[: len(flows)], "flows")
+    return out
+
+
+def record(rustflow_bin: Path) -> None:
+    """Writes the flows of every case, and removes those of cases that are
+    gone."""
+    recorded = {fixture.recorded: fixture for fixture in fixtures()}
+    for stale in set(RECORDED_DIR.glob("*/*.json")) - recorded.keys():
+        stale.unlink()
+    for path, fixture in recorded.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        flows = collected(rustflow_bin, fixture, "common")
+        path.write_text(json.dumps(flows, indent=2) + "\n")
+    print(f"the flows of {len(recorded)} cases written to {RECORDED_DIR}")
 
 
 def differences(expected, actual, path: str = "$") -> list[str]:
@@ -157,6 +198,11 @@ def main() -> int:
         action="store_true",
         help="only cross-check the captures with tshark, without rustflow",
     )
+    parser.add_argument(
+        "--record",
+        action="store_true",
+        help="record the common flows of every case, without checking them",
+    )
     args = parser.parse_args()
     if args.captures:
         return check_captures()
@@ -169,13 +215,17 @@ def main() -> int:
     if rustflow_bin is None:
         print("no rustflow binary; run `cargo build --release` or pass --bin")
         return 2
+    if args.record:
+        record(rustflow_bin)
+        return 0
     with_tshark = tshark_installed()
     if not with_tshark:
         print("tshark is not installed; the captures are not cross-checked")
 
     failed = deviations = 0
     for fixture in fixtures():
-        found = problems(rustflow_bin, fixture)
+        found = packet_problems(rustflow_bin, fixture)
+        flows = flow_problems(rustflow_bin, fixture)
         deviation = fixture.document.get("deviation")
         capture = tshark_differences(fixture) if with_tshark else []
         if deviation and found:
@@ -186,12 +236,14 @@ def main() -> int:
             status, failed = "FAIL", failed + 1
         else:
             status = "ok"
+        if flows:
+            status, failed = f"{status} + FLOWS", failed + 1
         if capture:
             status, failed = f"{status} + BAD CAPTURE", failed + 1
         print(f"{status:10} {fixture.id}")
         if deviation and found:
             print(f"    known: {deviation}")
-        for line in (found if status != "ok" else []) + capture:
+        for line in found + flows + capture:
             print(f"    {line}")
     print(f"{failed} failed, {deviations} known deviations")
     return 1 if failed else 0

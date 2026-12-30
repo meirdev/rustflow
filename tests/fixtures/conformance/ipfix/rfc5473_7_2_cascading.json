@@ -92,26 +92,7 @@
     }
   ],
   "flows": [
-    {
-      "flow_type": "IPFIX",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 0,
-      "observation_domain_id": 0,
-      "src_addr": "192.0.2.1",
-      "dst_addr": "198.51.100.1",
-      "dst_port": 443,
-      "bytes": 100,
-      "etype": 2048
-    },
-    {
-      "flow_type": "IPFIX",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 0,
-      "observation_domain_id": 0,
-      "dst_port": 53,
-      "bytes": 200
-    }
+    { "src_addr": "192.0.2.1", "dst_addr": "198.51.100.1", "dst_port": 443 },
+    { "src_addr": null, "dst_addr": null, "dst_port": 53 }
   ]
 }

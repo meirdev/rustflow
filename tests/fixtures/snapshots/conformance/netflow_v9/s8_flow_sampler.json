@@ -1,0 +1,35 @@
+[
+  {
+    "flow_type": "NETFLOW_V9",
+    "time_received_ns": 1700000004000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 2,
+    "sampling_rate": 100,
+    "bytes": 10,
+    "src_addr": "192.0.2.1",
+    "etype": 2048,
+    "observation_domain_id": 1
+  },
+  {
+    "flow_type": "NETFLOW_V9",
+    "time_received_ns": 1700000004000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 2,
+    "sampling_rate": 1000,
+    "bytes": 20,
+    "src_addr": "192.0.2.2",
+    "etype": 2048,
+    "observation_domain_id": 1
+  },
+  {
+    "flow_type": "NETFLOW_V9",
+    "time_received_ns": 1700000005000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 2,
+    "sampling_rate": 500,
+    "bytes": 30,
+    "src_addr": "192.0.2.3",
+    "etype": 2048,
+    "observation_domain_id": 2
+  }
+]

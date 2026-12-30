@@ -1,18 +1,14 @@
 """RFC 5610 type records next to the definitions the operator gives with
 `--ie-mapping`, an option the conformance cases cannot pass.
 
-The capture is built with the encoders of the conformance cases.
+The capture is built with the encoders of `packets/`.
 """
 
 import json
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "conformance"))
-
-import ipfix
-from values import HEX, U
-from wire import write_pcap
+from packets import ipfix
+from packets.values import HEX, U
+from packets.wire import write_pcap
 
 UNSIGNED32, QUANTITY = 3, 1
 ELEMENT = (1, 4, ipfix.PEN)

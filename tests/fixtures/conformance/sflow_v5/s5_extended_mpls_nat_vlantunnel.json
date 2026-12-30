@@ -154,58 +154,6 @@
       }
     }
   ],
-  "flows": [
-    {
-      "flow_type": "SFLOW_V5",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "sampling_rate": 1000,
-      "in_if": 3,
-      "out_if": 4,
-      "packets": 1
-    },
-    {
-      "flow_type": "SFLOW_V5",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "sampling_rate": 1000,
-      "in_if": 3,
-      "out_if": 4,
-      "packets": 1
-    },
-    {
-      "flow_type": "SFLOW_V5",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "sampling_rate": 1000,
-      "in_if": 3,
-      "out_if": 4,
-      "packets": 1
-    },
-    {
-      "flow_type": "SFLOW_V5",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "sampling_rate": 1000,
-      "in_if": 3,
-      "out_if": 4,
-      "packets": 1
-    },
-    {
-      "flow_type": "SFLOW_V5",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "sampling_rate": 1000,
-      "in_if": 3,
-      "out_if": 4,
-      "packets": 1
-    }
-  ],
   "tshark": {
     "sflow_245.nexthop": ["203.0.113.1"],
     "sflow_245.nexthop.v6": ["2001:db8::1"],

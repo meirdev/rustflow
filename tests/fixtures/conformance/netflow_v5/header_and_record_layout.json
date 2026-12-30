@@ -42,8 +42,6 @@
   ],
   "flows": [
     {
-      "flow_type": "NETFLOW_V5",
-      "time_received_ns": 1700000000000000000,
       "sampler_address": "192.0.2.1",
       "sequence_num": 774844465,
       "sampling_rate": 100,

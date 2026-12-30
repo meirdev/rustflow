@@ -1,0 +1,15 @@
+[
+  {
+    "flow_type": "NETFLOW_V9",
+    "time_received_ns": 1700000003000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 3,
+    "sampling_rate": 100,
+    "bytes": 200,
+    "packets": 2,
+    "src_addr": "192.0.2.2",
+    "dst_addr": "198.51.100.2",
+    "etype": 2048,
+    "observation_domain_id": 0
+  }
+]

@@ -1,0 +1,24 @@
+[
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "time_flow_start_ns": 1699999995000000000,
+    "time_flow_end_ns": 1699999999999999000,
+    "src_addr": "192.0.2.1",
+    "etype": 2048,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "time_flow_start_ns": 1699995705032705000,
+    "time_flow_end_ns": 1700000000000000000,
+    "src_addr": "192.0.2.2",
+    "etype": 2048,
+    "observation_domain_id": 0
+  }
+]

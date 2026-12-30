@@ -98,7 +98,6 @@
       }
     }
   ],
-  "flows": [],
   "tshark": {
     "cflow.template_id": ["300", "301", "302", "256"],
     "cflow.if_name": ["eth0"]
