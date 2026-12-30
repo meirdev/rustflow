@@ -1,3 +1,4 @@
+use std::num::{IntErrorKind, ParseIntError};
 use std::str::FromStr;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -142,9 +143,11 @@ pub fn read<'a>(flow: &'a CommonFlow, kinds: &[Kind], values: &mut [Option<Value
     }
 }
 
-fn number<T: FromStr>(text: &str) -> Result<T> {
-    text.parse()
-        .map_err(|_| anyhow!("'{text}' is not a number"))
+fn number<T: FromStr<Err = ParseIntError>>(text: &str) -> Result<T> {
+    text.parse().map_err(|e: ParseIntError| match e.kind() {
+        IntErrorKind::PosOverflow => anyhow!("{text} is too large"),
+        _ => anyhow!("'{text}' is not a number"),
+    })
 }
 
 fn element_id(element: &str, registry: &Registry) -> Result<ElementId> {

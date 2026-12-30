@@ -153,7 +153,7 @@ pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
     let schema = build_schema(&extra, enrichment.output_fields(), &cli.fields)?;
     if sink_config.serialization == Serialization::Protobuf {
         for line in schema.proto_lines() {
-            info!("Add to CommonFlow in rustflow.proto: {line}");
+            info!("Add to CommonFlow in rustflow.proto: {}", line?);
         }
     }
 
@@ -162,7 +162,7 @@ pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
     let feeds = cli
         .input
         .iter()
-        .map(|input| Feed::open(input, cli.recv_buffer))
+        .map(|input| Feed::open(input, cli.recv_buffer as usize))
         .collect::<Result<Vec<_>>>()?;
     if cli
         .input

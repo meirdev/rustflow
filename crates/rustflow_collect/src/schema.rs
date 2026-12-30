@@ -149,12 +149,26 @@ impl Schema {
         flow.chain(self.added.iter().map(|added| added.name.as_str()))
     }
 
-    /// The lines that declare the added fields in `rustflow.proto`.
-    pub fn proto_lines(&self) -> impl Iterator<Item = String> {
+    /// The lines that declare the added fields in `rustflow.proto`; an
+    /// error for a field whose name protobuf does not allow.
+    pub fn proto_lines(&self) -> impl Iterator<Item = Result<String>> {
         self.added.iter().map(
             |Added {
                  name, kind, number, ..
-             }| { format!("optional {} {name} = {number};", kind.proto_type()) },
+             }| {
+                if !is_proto_name(name) {
+                    bail!(
+                        "Field '{name}': a protobuf field name is letters, digits and \
+                         underscores, and does not start with a digit"
+                    );
+                }
+                Ok(format!("optional {} {name} = {number};", kind.proto_type()))
+            },
         )
     }
+}
+
+fn is_proto_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }

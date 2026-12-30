@@ -27,8 +27,14 @@ pub struct CollectArgs {
     pub(crate) input: Vec<Input>,
 
     /// Socket receive buffer size in bytes
-    #[arg(long, default_value = "4194304", value_name = "BYTES")]
-    pub(crate) recv_buffer: usize,
+    #[arg(
+        long,
+        default_value = "4194304",
+        value_name = "BYTES",
+        // The system takes the size as an `int`.
+        value_parser = clap::value_parser!(u32).range(..=i64::from(i32::MAX))
+    )]
+    pub(crate) recv_buffer: u32,
 
     /// Output format: raw (original packet structure) or common (normalized
     /// flow)
@@ -76,7 +82,12 @@ pub struct CollectArgs {
 
     /// File name prefix inside the output tree, e.g. `flows` produces
     /// `flows-20240102T150500Z.parquet`. Requires `--interval`.
-    #[arg(long, default_value = "flows", requires = "interval")]
+    #[arg(
+        long,
+        default_value = "flows",
+        requires = "interval",
+        value_parser = parse_prefix
+    )]
     pub(crate) prefix: String,
 
     /// Run a command after each rotated file is complete. `%f` is the file,
@@ -140,7 +151,7 @@ pub struct CollectArgs {
     )]
     pub(crate) template_timeout: Duration,
 
-    /// Flow enrichment configuration.
+    /// Flow enrichment configuration. Requires `--format common`
     ///
     /// Format: `type=prefix_lookup|exact,source=file.csv,key_column=col,
     /// fields=<key>@col:output|col2:output2;<key2>@col:output3[,
@@ -285,18 +296,19 @@ impl FromStr for Input {
             });
         }
 
-        let (host, port) = rest.rsplit_once(':').ok_or("missing port")?;
-        let port = port.parse().map_err(|_| format!("invalid port '{port}'"))?;
-        let host = host.trim_start_matches('[').trim_end_matches(']');
-        let host = if host.is_empty() {
-            IpAddr::V4(Ipv4Addr::UNSPECIFIED)
-        } else {
-            host.parse()
-                .map_err(|_| format!("invalid host address '{host}'"))?
+        let addr = match rest.strip_prefix(':') {
+            Some(port) => port
+                .parse()
+                .ok()
+                .map(|port| (Ipv4Addr::UNSPECIFIED, port).into()),
+            None => rest.parse().ok(),
         };
+        let addr = addr.ok_or_else(|| {
+            format!("invalid address '{rest}', expected :PORT, IPv4:PORT or [IPv6]:PORT")
+        })?;
         Ok(Self::Listen {
             flow_type,
-            addr: SocketAddr::new(host, port),
+            addr,
             options,
         })
     }
@@ -313,6 +325,9 @@ impl CollectArgs {
         }
         if self.format == OutputFormat::Raw && !self.fields.is_empty() {
             bail!("--fields requires --format common");
+        }
+        if self.format == OutputFormat::Raw && !self.enrich.is_empty() {
+            bail!("--enrich requires --format common");
         }
         if self.format == OutputFormat::Raw && self.detect.is_some() {
             bail!("--detect requires --format common");
@@ -342,6 +357,13 @@ impl CollectArgs {
             expire_exec: self.expire_exec.clone(),
         })
     }
+}
+
+fn parse_prefix(value: &str) -> Result<String, String> {
+    if value.contains(std::path::is_separator) {
+        return Err("expected the start of a file name, not a path".to_owned());
+    }
+    Ok(value.to_owned())
 }
 
 fn parse_template_timeout(value: &str) -> Result<Duration, String> {

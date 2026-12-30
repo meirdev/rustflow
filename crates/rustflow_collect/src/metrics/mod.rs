@@ -283,6 +283,8 @@ pub fn start_metrics_server(
 ) -> io::Result<thread::JoinHandle<()>> {
     let addr = SocketAddr::new(host, port);
     let server = Server::http(addr).map_err(io::Error::other)?;
+
+    let addr = server.server_addr().to_ip().unwrap_or(addr);
     info!("Metrics server listening on http://{addr}/metrics");
 
     thread::Builder::new()

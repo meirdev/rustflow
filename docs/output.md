@@ -155,7 +155,9 @@ takes the next available number in column order.
 the schema.** Adding or removing a column can shift automatic field numbers.
 
 To decode the added fields, copy the declarations from the collector's
-startup log into `CommonFlow` in your copy of `rustflow.proto`.
+startup log into `CommonFlow` in your copy of `rustflow.proto`. With
+`-s protobuf`, field names can only have letters, digits, and underscores,
+and can't start with a digit.
 
 ```text
 Add to CommonFlow in rustflow.proto: optional uint64 vrf = 1000;
@@ -204,7 +206,7 @@ rustflow collect \
 ```
 
 File names start with `flows` by default. Set `--prefix` to change that
-part of the name to `netflow`.
+part of the name to `netflow`. It can't contain a path.
 
 ```bash
 rustflow collect \
