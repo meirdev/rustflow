@@ -11,7 +11,7 @@ Elements registry.
 import ipaddress
 import struct
 
-from wire import Pair, mac, sint, uint
+from packets.wire import Pair, mac, sint, uint
 
 
 def U(value: int, length: int) -> Pair:

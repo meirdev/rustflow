@@ -7,8 +7,10 @@ sampling rate applies to a record, so their flows matter as much as their
 packets.
 """
 
-import ipfix
-from netflow_v9 import (
+from case import Case, case
+
+from packets import ipfix
+from packets.netflow_v9 import (
     SYSTEM,
     data,
     options_data,
@@ -18,8 +20,7 @@ from netflow_v9 import (
     template,
     templates,
 )
-from values import IP, STR, U
-from wire import Case, case
+from packets.values import IP, STR, U
 
 EXPORTER = "192.0.2.1"
 

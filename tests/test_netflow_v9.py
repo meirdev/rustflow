@@ -7,44 +7,52 @@ the template timeout is an option the conformance checker does not pass.
 import json
 import signal
 import socket
-import struct
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from test_per_port import (
-    OCTETS,
-    OPTIONS_TEMPLATE,
-    SOURCE_ADDRESS,
-    TEMPLATE,
-    NetflowV9,
-    a_set,
-    address_then_octets,
-    counters,
-    free_port,
-    wait_for,
+from packets import netflow_v9
+from packets.values import IP, U
+from packets.wire import Datagram, Pair, write_pcap
+from test_per_port import counters, free_port, wait_for
+
+FLOWS, RATES = 256, 300
+FLOWS_TEMPLATE = netflow_v9.templates(netflow_v9.template(FLOWS, [(8, 4), (1, 4)]))
+RATES_TEMPLATE = netflow_v9.options_templates(
+    netflow_v9.options_template(RATES, [(netflow_v9.SYSTEM, 4)], [(34, 4)]),
+    padding=bytes(2),
 )
 
-FLOWS_TEMPLATE = NetflowV9.template([SOURCE_ADDRESS, OCTETS])
 
-
-def packet(sequence: int, *flow_sets: bytes, source_id: int = 0) -> bytes:
-    header = struct.pack(
-        "!HHIIII", 9, len(flow_sets), 1000, 1_700_000_000, sequence, source_id
+def flows_of(*octets: int) -> Pair:
+    """A flow record of `FLOWS_TEMPLATE` for each count of octets."""
+    return netflow_v9.data(
+        FLOWS,
+        ["sourceIPv4Address", "octetDeltaCount"],
+        [[IP("192.0.2.1"), U(count, 4)] for count in octets],
     )
-    return header + b"".join(flow_sets)
+
+
+def packet(sequence: int, *flow_sets: Pair, after: int = 1) -> Datagram:
+    """An export packet of FlowSets that hold one record each, captured
+    `after` seconds after the one before it."""
+    datagram, _ = netflow_v9.packet(
+        len(flow_sets), list(flow_sets), sequence_number=sequence
+    )
+    return replace(datagram, after=after)
 
 
 def flows_packet(sequence: int, records: int, source_id: int) -> bytes:
     """The template and `records` flow records of it."""
-    record = socket.inet_aton("192.0.2.1") + struct.pack("!I", 100)
-    return packet(
-        sequence,
-        FLOWS_TEMPLATE,
-        a_set(TEMPLATE, record * records),
+    datagram, _ = netflow_v9.packet(
+        1 + records,
+        [FLOWS_TEMPLATE, flows_of(*[100] * records)],
+        sequence_number=sequence,
         source_id=source_id,
     )
+    return datagram.payload
 
 
 def reported(rustflow_bin: Path, sends, per_port: bool = False) -> dict[str, int]:
@@ -144,25 +152,11 @@ def test_each_source_port_numbers_its_own_packets(rustflow_bin, per_port):
     assert reported(rustflow_bin, sends, per_port) == IN_ORDER
 
 
-def write_pcap(path: Path, datagrams: list[tuple[int, bytes]]) -> None:
-    """`datagrams` are (seconds after the first, payload), from one
-    exporter."""
-    out = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
-    for second, payload in datagrams:
-        udp = struct.pack("!HHHH", 40001, 2055, 8 + len(payload), 0) + payload
-        addresses = socket.inet_aton("198.51.100.7") + socket.inet_aton("198.51.100.9")
-        ip = struct.pack("!BBHHHBBH", 0x45, 0, 20 + len(udp), 0, 0, 64, 17, 0)
-        frame = bytes(12) + b"\x08\x00" + ip + addresses + udp
-        out += struct.pack("<IIII", 1_700_000_000 + second, 0, len(frame), len(frame))
-        out += frame
-    path.write_bytes(out)
-
-
 @pytest.fixture
 def flows(collect, tmp_path):
     """The (bytes, sampling rate) of the flows read from the datagrams."""
 
-    def read(datagrams: list[tuple[int, bytes]], *args: str):
+    def read(datagrams: list[Datagram], *args: str):
         pcap = tmp_path / "timed.pcap"
         write_pcap(pcap, datagrams)
         out = collect(
@@ -176,9 +170,9 @@ def flows(collect, tmp_path):
 
 def test_the_template_timeout_is_an_option(flows):
     datagrams = [
-        (0, packet(0, FLOWS_TEMPLATE)),
-        (59, packet(1, address_then_octets("192.0.2.1", 100))),
-        (61, packet(2, address_then_octets("192.0.2.1", 200))),
+        packet(0, FLOWS_TEMPLATE),
+        packet(1, flows_of(100), after=59),
+        packet(2, flows_of(200), after=2),
     ]
 
     assert flows(datagrams) == [(100, None), (200, None)]
@@ -186,14 +180,16 @@ def test_the_template_timeout_is_an_option(flows):
 
 
 def test_a_stated_sampling_rate_expires_with_the_template_timeout(flows):
-    templates = [FLOWS_TEMPLATE, NetflowV9.sampling_template()]
-    rate = a_set(OPTIONS_TEMPLATE, struct.pack("!II", 0, 100))
+    templates = [FLOWS_TEMPLATE, RATES_TEMPLATE]
+    rate = netflow_v9.options_data(
+        RATES, ["system", "samplingInterval"], [[U(0, 4), U(100, 4)]]
+    )
     datagrams = [
-        (0, packet(0, *templates, rate)),
+        packet(0, *templates, rate),
         # The templates again, not the rate.
-        (590, packet(1, *templates)),
-        (599, packet(2, address_then_octets("192.0.2.1", 100))),
-        (601, packet(3, address_then_octets("192.0.2.1", 200))),
+        packet(1, *templates, after=590),
+        packet(2, flows_of(100), after=9),
+        packet(3, flows_of(200), after=2),
     ]
 
     assert flows(datagrams) == [(100, 100), (200, None)]

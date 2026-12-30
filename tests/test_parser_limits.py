@@ -2,23 +2,18 @@
 many empty fields a template may have, how many templates an exporter may
 have, and when a conflict between two definitions of an element ends.
 
-The captures are built with the encoders of the conformance cases.
+The captures are built with the encoders of `packets/`.
 """
 
 import json
-import sys
 from dataclasses import replace
 from itertools import batched
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "conformance"))
-
-import ipfix
-import netflow_v9
-from values import U
-from wire import Datagram, write_pcap
+from packets import ipfix, netflow_v9
+from packets.values import U
+from packets.wire import Datagram, write_pcap
 
 PROTOCOL, PADDING = 4, 210
 # Three records of a template whose only field with octets is PROTOCOL.

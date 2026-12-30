@@ -5,7 +5,8 @@ against the specifications, one capture per section or structure, and the
 conversion of what they read to common flows.
 
 ```
-conformance/                  the generator and the checker
+conformance/                  the cases, the generator and the checker
+packets/                      the encoders the cases are written with
 fixtures/conformance/
   INDEX.md                    every case, the section it covers, what it checks
   netflow_v5/<case>.pcap      the capture
@@ -26,7 +27,7 @@ output, so it cannot inherit a parser's mistake.
 In a case file every value is written once and used twice. `U(5009, 4)` is
 the four bytes `00 00 13 91` in the capture and the number `5009` in the
 expected record; `IP("192.0.2.12")` is four bytes and the string
-`"192.0.2.12"`. The encoders (`wire.py`, `values.py`) follow the
+`"192.0.2.12"`. The encoders, in `tests/packets/`, follow the
 specifications and import nothing from rustflow. Malformed cases are built
 from raw bytes.
 
@@ -51,7 +52,7 @@ text.
 
 The shape is rustflow's, so a change to the raw output format means
 updating the helpers that build it (`packet`, `message`, `datagram`,
-`data` and the like in each module) and regenerating; the values and the
+`data` and the like in each module of `tests/packets/`) and regenerating; the values and the
 captures stay as they are.
 
 ## The flows

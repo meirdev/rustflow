@@ -23,6 +23,9 @@ RUSTFLOW_BIN=/path/to/rustflow uv run pytest
 ## Layout
 
 ```
+packets/            writes NetFlow, IPFIX and sFlow packets, and captures of them
+conformance/        the conformance cases, and what writes their captures
+edge_cases/         what writes the edge-case captures
 fixtures/
   pcap/             one capture per protocol: netflow_v5, netflow_v9, ipfix, sflow_v5
   snapshots/        expected output, <pcap>.<variant>.<ext>
@@ -35,6 +38,10 @@ fixtures/
 The captures are synthetic. They are shaped like real exporters, including
 templates sent ahead of data for v9 and IPFIX, and use only documentation
 address ranges.
+
+A test that needs a packet of its own builds it with `packets/`: an encoder
+for each protocol, `values.py` for the values of its records, and `wire.py`
+for the capture file.
 
 ## Variants
 

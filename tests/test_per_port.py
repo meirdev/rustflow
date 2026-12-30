@@ -9,67 +9,61 @@ collector serves, so it sends to one over the loopback interface.
 import json
 import signal
 import socket
-import struct
 import subprocess
 import time
 import urllib.request
-from pathlib import Path
+from dataclasses import replace
 
 import pytest
+
+from packets import ipfix, netflow_v9, sflow_v5
+from packets.values import IP, U
+from packets.wire import Datagram, Pair, write_pcap
 
 PORT_A, PORT_B = 40001, 40002
 SOURCE_ADDRESS, OCTETS, SAMPLING_INTERVAL = (8, 4), (1, 4), (34, 4)
 TEMPLATE, OPTIONS_TEMPLATE = 256, 300
 
 
-def a_set(set_id: int, body: bytes) -> bytes:
-    body += b"\0" * (-len(body) % 4)
-    return struct.pack("!HH", set_id, 4 + len(body)) + body
-
-
-def fields(specs: list[tuple[int, int]]) -> bytes:
-    return b"".join(struct.pack("!HH", *spec) for spec in specs)
-
-
 class Ipfix:
     name = "ipfix"
 
     @staticmethod
-    def message(*sets: bytes, sequence: int = 0) -> bytes:
-        body = b"".join(sets)
-        header = struct.pack("!HHIII", 10, 16 + len(body), 1_700_000_000, sequence, 0)
-        return header + body
+    def message(*sets: Pair, sequence: int = 0) -> Datagram:
+        return ipfix.message(list(sets), sequence_number=sequence)[0]
 
     @staticmethod
-    def template(specs: list[tuple[int, int]]) -> bytes:
-        return a_set(2, struct.pack("!HH", TEMPLATE, len(specs)) + fields(specs))
+    def template(specs: list[tuple[int, int]]) -> Pair:
+        return ipfix.templates(ipfix.template(TEMPLATE, specs))
 
     @staticmethod
-    def sampling_template() -> bytes:
+    def sampling_template() -> Pair:
         # Scoped to the observation domain.
-        head = struct.pack("!HHH", OPTIONS_TEMPLATE, 2, 1)
-        return a_set(3, head + fields([(149, 4), SAMPLING_INTERVAL]))
+        template = ipfix.options_template(
+            OPTIONS_TEMPLATE, [(149, 4)], [SAMPLING_INTERVAL]
+        )
+        return ipfix.options_templates(template, padding=bytes(2))
 
 
 class NetflowV9:
     name = "netflow_v9"
 
     @staticmethod
-    def message(*flow_sets: bytes, sequence: int = 0) -> bytes:
-        header = struct.pack(
-            "!HHIIII", 9, len(flow_sets), 1000, 1_700_000_000, sequence, 0
+    def message(*flow_sets: Pair, sequence: int = 0) -> Datagram:
+        """An export packet of FlowSets that hold one record each."""
+        count = len(flow_sets)
+        return netflow_v9.packet(count, list(flow_sets), sequence_number=sequence)[0]
+
+    @staticmethod
+    def template(specs: list[tuple[int, int]]) -> Pair:
+        return netflow_v9.templates(netflow_v9.template(TEMPLATE, specs))
+
+    @staticmethod
+    def sampling_template() -> Pair:
+        template = netflow_v9.options_template(
+            OPTIONS_TEMPLATE, [(netflow_v9.SYSTEM, 4)], [SAMPLING_INTERVAL]
         )
-        return header + b"".join(flow_sets)
-
-    @staticmethod
-    def template(specs: list[tuple[int, int]]) -> bytes:
-        return a_set(0, struct.pack("!HH", TEMPLATE, len(specs)) + fields(specs))
-
-    @staticmethod
-    def sampling_template() -> bytes:
-        # Scoped to the system.
-        head = struct.pack("!HHH", OPTIONS_TEMPLATE, 4, 4)
-        return a_set(1, head + fields([(1, 4), SAMPLING_INTERVAL]))
+        return netflow_v9.options_templates(template, padding=bytes(2))
 
 
 PROTOCOLS = pytest.mark.parametrize(
@@ -77,35 +71,32 @@ PROTOCOLS = pytest.mark.parametrize(
 )
 
 
-def address_then_octets(address: str, octets: int) -> bytes:
-    return a_set(TEMPLATE, socket.inet_aton(address) + struct.pack("!I", octets))
+# An IPFIX Data Set and a NetFlow v9 Data FlowSet are the same octets.
 
 
-def octets_then_address(octets: int, address: str) -> bytes:
-    return a_set(TEMPLATE, struct.pack("!I", octets) + socket.inet_aton(address))
+def address_then_octets(address: str, octets: int) -> Pair:
+    names = ["sourceIPv4Address", "octetDeltaCount"]
+    return ipfix.data(TEMPLATE, names, [[IP(address), U(octets, 4)]])
 
 
-def write_pcap(path: Path, datagrams: list[tuple[int, bytes]]) -> None:
-    """`datagrams` are (source port, payload), all from one address."""
-    out = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
-    for second, (source_port, payload) in enumerate(datagrams):
-        udp = struct.pack("!HHHH", source_port, 2055, 8 + len(payload), 0) + payload
-        addresses = socket.inet_aton("198.51.100.7") + socket.inet_aton("198.51.100.9")
-        ip = struct.pack("!BBHHHBBH", 0x45, 0, 20 + len(udp), 0, 0, 64, 17, 0)
-        frame = bytes(12) + b"\x08\x00" + ip + addresses + udp
-        out += struct.pack("<IIII", 1_700_000_000 + second, 0, len(frame), len(frame))
-        out += frame
-    path.write_bytes(out)
+def octets_then_address(octets: int, address: str) -> Pair:
+    names = ["octetDeltaCount", "sourceIPv4Address"]
+    return ipfix.data(TEMPLATE, names, [[U(octets, 4), IP(address)]])
+
+
+def sampling_rate(rate: int) -> Pair:
+    names = ["scope", "samplingInterval"]
+    return ipfix.options_data(OPTIONS_TEMPLATE, names, [[U(0, 4), U(rate, 4)]])
 
 
 @pytest.fixture
 def flows(collect, tmp_path):
     """The (source address, bytes, sampling rate) of the flows read from
-    the datagrams."""
+    the datagrams, each with the source port it is sent from."""
 
-    def read(datagrams: list[tuple[int, bytes]], per_port: bool):
+    def read(datagrams: list[tuple[int, Datagram]], per_port: bool):
         pcap = tmp_path / "two_ports.pcap"
-        write_pcap(pcap, datagrams)
+        write_pcap(pcap, [replace(sent, src_port=port) for port, sent in datagrams])
         out = collect(
             f"{pcap}?per_port={str(per_port).lower()}",
             "netflow",
@@ -155,7 +146,7 @@ def test_a_template_of_one_port_does_not_decode_the_data_of_another(protocol, fl
 @PROTOCOLS
 def test_a_sampling_rate_is_that_of_the_port_which_announced_it(protocol, flows):
     template = protocol.template([SOURCE_ADDRESS, OCTETS])
-    rate = a_set(OPTIONS_TEMPLATE, struct.pack("!II", 0, 100))
+    rate = sampling_rate(100)
     datagrams = [
         (PORT_A, protocol.message(template, protocol.sampling_template())),
         (PORT_A, protocol.message(rate, sequence=1)),
@@ -209,8 +200,8 @@ def wait_for(condition, what: str) -> None:
 def sflow_datagram(sequence: int) -> bytes:
     """An sFlow v5 datagram with no samples, of sub-agent 0 of the agent
     192.0.2.50."""
-    agent = struct.pack("!II", 5, 1) + socket.inet_aton("192.0.2.50")
-    return agent + struct.pack("!IIII", 0, sequence, 1000, 0)
+    datagram, _ = sflow_v5.datagram([], agent="192.0.2.50", sequence_number=sequence)
+    return datagram.payload
 
 
 @pytest.mark.parametrize("per_port", [True, False])

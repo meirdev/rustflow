@@ -3,23 +3,18 @@
 that arrive in order, are lost, come late or carry a number out of thin
 air.
 
-The messages are built with the encoders of the conformance cases.
+The messages are built with the encoders of `packets/`.
 """
 
 import signal
 import socket
 import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
+from packets import ipfix
+from packets.values import U
 from test_per_port import counters, free_port, wait_for
-
-sys.path.insert(0, str(Path(__file__).resolve().parent / "conformance"))
-
-import ipfix
-from values import U
 
 LINE_CARD, EXPORTED_MESSAGES = (141, 4), (41, 4)
 

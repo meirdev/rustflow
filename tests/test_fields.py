@@ -12,7 +12,6 @@ import json
 import re
 import socket
 import subprocess
-import sys
 from pathlib import Path
 
 import pyarrow as pa
@@ -22,12 +21,9 @@ from google.protobuf import descriptor_pb2, descriptor_pool, message_factory, pr
 from grpc_tools import protoc
 
 from conftest import REPO_DIR
-
-sys.path.insert(0, str(Path(__file__).resolve().parent / "conformance"))
-
-import ipfix
-from values import F32, F64, HEX, IP, MAC, STR, S, U
-from wire import Pair, u32, write_pcap
+from packets import ipfix
+from packets.values import F32, F64, HEX, IP, MAC, STR, S, U
+from packets.wire import Pair, u32, write_pcap
 
 # pcap name -> input protocol
 PCAPS = {
