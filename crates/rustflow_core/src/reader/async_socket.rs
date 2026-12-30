@@ -14,7 +14,7 @@ use tokio::net::{ToSocketAddrs, UdpSocket};
 
 use super::source::{Datagram, MAX_DATAGRAM};
 use super::{
-    Batch, NetflowProcessor, Processor, Raw, Read, SflowProcessor, queue_flows, read_batch,
+    Batch, NetflowProcessor, Processor, Raw, Read, SflowProcessor, item, queue_flows, read_batch,
     read_packet,
 };
 use crate::common_flow::CommonFlow;
@@ -88,16 +88,19 @@ impl<P: Processor> AsyncReader<P> {
         poll_fn(|cx| self.poll_read(cx)).await
     }
 
-    pub fn flows(self) -> AsyncFlows<P> {
-        AsyncFlows(self)
+    /// The flows alone: malformed datagrams are passed over.
+    pub fn flows(mut self) -> impl Stream<Item = io::Result<CommonFlow>> {
+        Reads(move |cx: &mut Context<'_>| poll_item(|| self.poll_read(cx)))
     }
 
-    pub fn raw(self) -> AsyncRawReads<P> {
-        AsyncRawReads(self)
+    /// Every packet, and the malformed datagrams between them.
+    pub fn raw(mut self) -> impl Stream<Item = io::Result<Read<Raw<P::Packet>>>> {
+        Reads(move |cx: &mut Context<'_>| self.poll_read_raw(cx))
     }
 
-    pub fn packets(self) -> AsyncPackets<P> {
-        AsyncPackets(self)
+    /// The packets alone: malformed datagrams are passed over.
+    pub fn packets(mut self) -> impl Stream<Item = io::Result<Raw<P::Packet>>> {
+        Reads(move |cx: &mut Context<'_>| poll_item(|| self.poll_read_raw(cx)))
     }
 
     fn poll_read_datagram(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<Read<Batch>>> {
@@ -140,67 +143,25 @@ impl<P: Processor + Unpin> Stream for AsyncReader<P> {
     }
 }
 
-#[derive(Debug)]
-pub struct AsyncFlows<P>(AsyncReader<P>);
+/// The stream of what a function polls. A socket has no end, and so neither
+/// has the stream.
+struct Reads<F>(F);
 
-#[derive(Debug)]
-pub struct AsyncRawReads<P>(AsyncReader<P>);
+// The function is only ever called, never pinned.
+impl<F> Unpin for Reads<F> {}
 
-#[derive(Debug)]
-pub struct AsyncPackets<P>(AsyncReader<P>);
-
-impl<P> AsyncFlows<P> {
-    pub fn reader(&self) -> &AsyncReader<P> {
-        &self.0
-    }
-}
-
-impl<P> AsyncRawReads<P> {
-    pub fn reader(&self) -> &AsyncReader<P> {
-        &self.0
-    }
-}
-
-impl<P> AsyncPackets<P> {
-    pub fn reader(&self) -> &AsyncReader<P> {
-        &self.0
-    }
-}
-
-impl<P: Processor + Unpin> Stream for AsyncFlows<P> {
-    type Item = io::Result<CommonFlow>;
+impl<T, F: FnMut(&mut Context<'_>) -> Poll<io::Result<T>>> Stream for Reads<F> {
+    type Item = io::Result<T>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let reader = &mut self.get_mut().0;
-        poll_item(|| reader.poll_read(cx))
+        (self.get_mut().0)(cx).map(Some)
     }
 }
 
-impl<P: Processor + Unpin> Stream for AsyncRawReads<P> {
-    type Item = io::Result<Read<Raw<P::Packet>>>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.get_mut().0.poll_read_raw(cx).map(Some)
-    }
-}
-
-impl<P: Processor + Unpin> Stream for AsyncPackets<P> {
-    type Item = io::Result<Raw<P::Packet>>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let reader = &mut self.get_mut().0;
-        poll_item(|| reader.poll_read_raw(cx))
-    }
-}
-
-fn poll_item<T>(
-    mut poll_read: impl FnMut() -> Poll<io::Result<Read<T>>>,
-) -> Poll<Option<io::Result<T>>> {
+fn poll_item<T>(mut poll_read: impl FnMut() -> Poll<io::Result<Read<T>>>) -> Poll<io::Result<T>> {
     loop {
-        match ready!(poll_read()) {
-            Ok(Read::Item(item)) => return Poll::Ready(Some(Ok(item))),
-            Ok(Read::Malformed { .. } | Read::Timeout) => {}
-            Err(error) => return Poll::Ready(Some(Err(error))),
+        if let Some(item) = item(ready!(poll_read())) {
+            return Poll::Ready(item);
         }
     }
 }

@@ -88,7 +88,7 @@ impl Interface {
         let ticks = timestamp.as_nanos();
         let power = u32::from(self.resolution & !Self::BINARY_RESOLUTION);
         let nanos = if self.resolution & Self::BINARY_RESOLUTION != 0 {
-            (ticks * 1_000_000_000).checked_shr(power).unwrap_or(0)
+            (ticks * 1_000_000_000) >> power
         } else if power <= 9 {
             ticks * 10u128.pow(9 - power)
         } else {
@@ -161,21 +161,14 @@ impl<R: Read> PcapSource<R> {
     /// capture time and source.
     fn next_datagram(&mut self) -> io::Result<Option<(Duration, SocketAddr)>> {
         loop {
-            let datagram = match &mut self.capture {
+            let (link, captured, frame) = match &mut self.capture {
                 Capture::Pcap(reader) => {
                     let link = reader.header().datalink;
                     let Some(packet) = reader.next_packet() else {
                         return Ok(None);
                     };
                     let packet = packet.map_err(invalid_data)?;
-                    udp_payload(
-                        link,
-                        &packet.data,
-                        self.port,
-                        &mut self.buffer,
-                        &mut self.skipped,
-                    )
-                    .map(|from| (packet.timestamp, from))
+                    (link, packet.timestamp, packet.data)
                 }
                 Capture::PcapNg { reader, interfaces } => {
                     let Some(block) = reader.next_block() else {
@@ -185,37 +178,32 @@ impl<R: Read> PcapSource<R> {
                         // A new section numbers its interfaces anew.
                         Block::SectionHeader(_) => {
                             interfaces.clear();
-                            None
+                            continue;
                         }
                         Block::InterfaceDescription(block) => {
                             interfaces.push(Interface::new(&block));
-                            None
+                            continue;
                         }
                         Block::EnhancedPacket(packet) => {
                             let interface = interfaces
                                 .get(packet.interface_id as usize)
                                 .copied()
                                 .unwrap_or_default();
-                            udp_payload(
-                                interface.link,
-                                &packet.data,
-                                self.port,
-                                &mut self.buffer,
-                                &mut self.skipped,
-                            )
-                            .map(|from| (interface.time(packet.timestamp), from))
+                            let captured = interface.time(packet.timestamp);
+                            (interface.link, captured, packet.data)
                         }
                         // One has no capture time, the other is obsolete.
                         Block::SimplePacket(_) | Block::Packet(_) => {
                             self.skipped += 1;
-                            None
+                            continue;
                         }
-                        _ => None,
+                        _ => continue,
                     }
                 }
             };
-            if datagram.is_some() {
-                return Ok(datagram);
+            let from = udp_payload(link, &frame, self.port, &mut self.buffer, &mut self.skipped);
+            if let Some(from) = from {
+                return Ok(Some((captured, from)));
             }
         }
     }

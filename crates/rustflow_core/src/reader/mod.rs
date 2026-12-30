@@ -38,14 +38,12 @@ use std::net::{SocketAddr, ToSocketAddrs};
 #[cfg(feature = "pcap")]
 use std::path::Path;
 use std::time::Duration;
-use std::{fmt, io};
+use std::{fmt, io, iter};
 
 use jiff::Timestamp;
 
 #[cfg(feature = "tokio")]
-pub use self::async_socket::{
-    AsyncFlows, AsyncNetflowReader, AsyncPackets, AsyncRawReads, AsyncReader, AsyncSflowReader,
-};
+pub use self::async_socket::{AsyncNetflowReader, AsyncReader, AsyncSflowReader};
 #[cfg(feature = "pcap")]
 pub use self::pcap::PcapSource;
 pub use self::processor::{
@@ -156,6 +154,7 @@ impl<P> Reader<UdpSource, P> {
         Ok(self)
     }
 
+    /// See [`UdpSource::stop_handle`].
     pub fn stop_handle(&self) -> io::Result<StopHandle> {
         self.source.stop_handle()
     }
@@ -225,16 +224,19 @@ impl<S: Source, P: Processor> Reader<S, P> {
         }
     }
 
-    pub fn flows(self) -> Flows<S, P> {
-        Flows(self)
+    /// The flows alone: timeouts and malformed datagrams are passed over.
+    pub fn flows(self) -> impl Iterator<Item = io::Result<CommonFlow>> {
+        self.filter_map(item)
     }
 
-    pub fn raw(self) -> RawReads<S, P> {
-        RawReads(self)
+    /// Every packet, and the timeouts and malformed datagrams between them.
+    pub fn raw(mut self) -> impl Iterator<Item = io::Result<Read<Raw<P::Packet>>>> {
+        iter::from_fn(move || self.read_raw().transpose())
     }
 
-    pub fn packets(self) -> Packets<S, P> {
-        Packets(self)
+    /// The packets alone: timeouts and malformed datagrams are passed over.
+    pub fn packets(self) -> impl Iterator<Item = io::Result<Raw<P::Packet>>> {
+        self.raw().filter_map(item)
     }
 }
 
@@ -246,64 +248,11 @@ impl<S: Source, P: Processor> Iterator for Reader<S, P> {
     }
 }
 
-#[derive(Debug)]
-pub struct Flows<S, P>(Reader<S, P>);
-
-#[derive(Debug)]
-pub struct RawReads<S, P>(Reader<S, P>);
-
-#[derive(Debug)]
-pub struct Packets<S, P>(Reader<S, P>);
-
-impl<S, P> Flows<S, P> {
-    pub fn reader(&self) -> &Reader<S, P> {
-        &self.0
-    }
-}
-
-impl<S, P> RawReads<S, P> {
-    pub fn reader(&self) -> &Reader<S, P> {
-        &self.0
-    }
-}
-
-impl<S, P> Packets<S, P> {
-    pub fn reader(&self) -> &Reader<S, P> {
-        &self.0
-    }
-}
-
-impl<S: Source, P: Processor> Iterator for Flows<S, P> {
-    type Item = io::Result<CommonFlow>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        next_item(|| self.0.read())
-    }
-}
-
-impl<S: Source, P: Processor> Iterator for RawReads<S, P> {
-    type Item = io::Result<Read<Raw<P::Packet>>>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.0.read_raw().transpose()
-    }
-}
-
-impl<S: Source, P: Processor> Iterator for Packets<S, P> {
-    type Item = io::Result<Raw<P::Packet>>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        next_item(|| self.0.read_raw())
-    }
-}
-
-fn next_item<T>(mut read: impl FnMut() -> io::Result<Option<Read<T>>>) -> Option<io::Result<T>> {
-    loop {
-        match read().transpose()? {
-            Ok(Read::Item(item)) => return Some(Ok(item)),
-            Ok(Read::Malformed { .. } | Read::Timeout) => {}
-            Err(error) => return Some(Err(error)),
-        }
+fn item<T>(read: io::Result<Read<T>>) -> Option<io::Result<T>> {
+    match read {
+        Ok(Read::Item(item)) => Some(Ok(item)),
+        Ok(Read::Malformed { .. } | Read::Timeout) => None,
+        Err(error) => Some(Err(error)),
     }
 }
 

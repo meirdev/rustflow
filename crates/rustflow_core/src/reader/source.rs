@@ -11,7 +11,7 @@ use socket2::SockRef;
 /// whether it was stopped.
 const STOP_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 
-/// The largest UDP payload.
+/// No UDP payload is larger: its length is a 16-bit field.
 pub(super) const MAX_DATAGRAM: usize = 65_535;
 
 /// One datagram, as a source received it.
@@ -82,8 +82,9 @@ impl UdpSource {
     }
 
     /// A handle that ends the reading from another thread. A socket without
-    /// a read timeout gets one, or it would wait for its next datagram
-    /// before it saw the stop.
+    /// a read timeout gets one of 250 ms, or it would wait for its next
+    /// datagram before it saw the stop: reads then time out that often. Do
+    /// not take the read timeout away afterwards.
     pub fn stop_handle(&self) -> io::Result<StopHandle> {
         if self.socket.read_timeout()?.is_none() {
             self.socket.set_read_timeout(Some(STOP_CHECK_INTERVAL))?;

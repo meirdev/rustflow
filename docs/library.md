@@ -75,7 +75,12 @@ After a successful read, `Some(Read::Item(flow))` gives you the next flow.
 reader blocks when it needs another datagram.
 
 `None` marks the end of the input. To stop a socket reader from another
-thread, get a `StopHandle` with `stop_handle()`.
+thread, get a `StopHandle` with `stop_handle()`. If the reader has no read
+timeout, this sets one of 250 ms, so you'll see `Read::Timeout` that often.
+
+`flows()` and `packets()` skip timeouts and malformed datagrams without
+telling you. They take over the reader, so call `read()` or `read_raw()` in a
+loop if you need the reader itself, for example to check its source.
 
 ### Reading one datagram at a time
 
@@ -141,7 +146,8 @@ ahead, which is what a restart from zero can look like across the wrap at
 
 UDP datagrams can arrive out of order. To estimate loss, add up `missing`
 across gaps and subtract the total `recovered` from late arrivals. The units
-depend on the protocol.
+depend on the protocol. A malformed datagram counts as missing too, because
+its sequence number isn't read.
 
 - NetFlow v5 counts flows.
 - IPFIX counts data records.
@@ -284,7 +290,8 @@ fields, `extra()` returns an empty slice without allocating storage for them.
 
 A reader needs the matching template before it can decode a NetFlow v9 or
 IPFIX data record. The library caches templates for 30 minutes by default.
-This example shortens that to 10 minutes.
+The same limit applies to sampling rates and other details an exporter sends
+about itself. This example shortens it to 10 minutes.
 
 ```rust
 use std::time::Duration;

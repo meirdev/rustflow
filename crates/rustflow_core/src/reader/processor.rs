@@ -262,6 +262,9 @@ impl NetflowProcessor {
         &self.extra_fields
     }
 
+    /// How long a template lasts unless the exporter sends it again. What
+    /// else exporters say of themselves, such as their sampling rates, and
+    /// exporters not heard from last as long.
     pub fn with_template_ttl(mut self, ttl: Duration) -> Self {
         self.template_ttl = ttl;
         self.exporters = BoundedTimedMap::new(MAX_EXPORTERS, ttl);
