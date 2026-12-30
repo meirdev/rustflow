@@ -254,6 +254,9 @@ rustflow collect \
   -x "aws s3 cp %f s3://bucket/flows/%p"
 ```
 
+RustFlow splits the command on whitespace and runs it without a shell, so
+quotes, pipes and variables don't work. Put any shell logic in a script.
+
 RustFlow substitutes the following placeholders for each file. If you omit
 placeholders, it appends the file path to the command.
 
@@ -264,6 +267,14 @@ placeholders, it appends the file path to the command.
 | `%t`        | Interval start as it appears in the file name, e.g. `20260820T120000Z`                                |
 | `%u`        | Interval start as a Unix timestamp                                                                    |
 | `%%`        | Literal percent sign                                                                                  |
+
+- The collector checks at startup that the program exists and is executable.
+- Up to eight commands run at once. Other files wait their turn.
+- RustFlow logs failed commands without retrying them, and increments
+  `output_hook_errors`.
+- On shutdown, the collector waits for every command to finish, with no time
+  limit. Press Ctrl-C a second time to exit right away. Commands already
+  running carry on, but those still waiting never start.
 
 ## Expiring old files
 
@@ -281,10 +292,15 @@ rustflow collect \
   --expire 30d
 ```
 
-RustFlow calculates each file's age from the timestamp in its name. It
-checks at startup and periodically afterward, typically once an hour or
+The retention period starts when a file's interval ends, which RustFlow
+works out from the timestamp in the file name and the current `--interval`.
+It checks at startup and periodically afterward, typically once an hour or
 more often for short retention periods. A file can stay on disk until the
 next check.
+
+Cleanup doesn't wait for [`-x`](#running-a-command-per-file). Choose a
+retention period longer than your command could take, including any time
+spent waiting for other commands.
 
 Cleanup only removes files that match the collector's prefix and output
 format. It also removes any partition directories it leaves empty.

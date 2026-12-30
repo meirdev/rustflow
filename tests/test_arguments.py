@@ -8,6 +8,7 @@ import pytest
 
 ENRICH = "type=exact,source=x.csv,key_column=a,fields=proto@b:c"
 COMMON = ["--format", "common"]
+ROTATED = ["--interval", "1h", "--expire", "1h"]
 ADDRESS = "expected :PORT, IPv4:PORT or [IPv6]:PORT"
 
 
@@ -43,6 +44,21 @@ ADDRESS = "expected :PORT, IPv4:PORT or [IPv6]:PORT"
             [*COMMON, "-s", "protobuf", "--extra-field", "2nd=ipVersion"],
             "Field '2nd': a protobuf field name",
             id="protobuf_name_that_starts_with_a_digit",
+        ),
+        pytest.param(
+            [*ROTATED, "--exec", "/no/such/program %f"],
+            "-x command /no/such/program was not found, or is not executable",
+            id="command_that_is_not_there",
+        ),
+        pytest.param(
+            [*ROTATED, "--expire-exec", "no-such-program"],
+            "--expire-exec command no-such-program was not found",
+            id="expire_command_that_is_not_there",
+        ),
+        pytest.param(
+            [*ROTATED, "--exec", "touch %z"],
+            "-x: unknown placeholder in '%z'",
+            id="unknown_placeholder",
         ),
         # Without brackets, the end of an address passes for a port.
         *(

@@ -2,6 +2,7 @@
 tree, everything else is left alone, and the option is validated."""
 
 import subprocess
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -98,6 +99,40 @@ def test_hive_trees_are_written_and_expired_alike(collect, pcap_dir, tmp_path):
     assert plain.exists()
     written = list(out.glob("date=*/hour=*/flows-*.parquet"))
     assert len(written) == 1, written
+
+
+def test_age_counts_from_the_end_of_the_interval(collect, pcap_dir, tmp_path):
+    def file_started(ago: timedelta) -> Path:
+        return touch(
+            tmp_path / f"flows-{(datetime.now(UTC) - ago).strftime(STAMP)}.csv"
+        )
+
+    ended_half_an_hour_ago = file_started(timedelta(minutes=90))
+    ended_two_hours_ago = file_started(timedelta(hours=3))
+    collect(
+        pcap_dir / "ipfix_sanity.pcap", "netflow", "--format", "common", "-s", "csv",
+        "--output", str(tmp_path), "--interval", "1h", "--expire", "1h",
+    )  # fmt: skip
+    assert ended_half_an_hour_ago.exists()
+    assert not ended_two_hours_ago.exists()
+
+
+def test_commands_for_many_files_do_not_wait_for_each_other(
+    collect, pcap_dir, tmp_path
+):
+    out, heard = tmp_path / "out", tmp_path / "heard"
+    heard.mkdir()
+    for number in range(200):
+        touch(out / f"flows-20260105T100000Z-{number}.csv")
+
+    started = time.monotonic()
+    collect(
+        pcap_dir / "ipfix_sanity.pcap", "netflow", "--format", "common", "-s", "csv",
+        "--output", str(out), "--interval", "1h", "--expire", "1h",
+        "--expire-exec", f"touch {heard}/%p",
+    )  # fmt: skip
+    assert len(list(heard.iterdir())) == 200
+    assert time.monotonic() - started < 5
 
 
 @pytest.mark.parametrize(

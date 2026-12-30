@@ -188,7 +188,7 @@ impl Target {
 /// Whether `program` is there to run, found the way running it finds it:
 /// as a path when it has a slash, in `PATH` otherwise.
 #[cfg(unix)]
-fn is_runnable(program: &str) -> bool {
+pub fn is_runnable(program: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
@@ -206,7 +206,7 @@ fn is_runnable(program: &str) -> bool {
 
 /// Not checked: what runs depends on more than the file being there.
 #[cfg(not(unix))]
-fn is_runnable(_program: &str) -> bool {
+pub fn is_runnable(_program: &str) -> bool {
     true
 }
 

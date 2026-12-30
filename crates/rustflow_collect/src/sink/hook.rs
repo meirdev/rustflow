@@ -1,13 +1,17 @@
-use std::collections::VecDeque;
 use std::io;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use log::error;
+use log::{error, info};
+use rustflow_detect::is_runnable;
 
 use super::OutputMetrics;
 use super::layout::STAMP_FORMAT;
@@ -15,8 +19,9 @@ use super::layout::STAMP_FORMAT;
 /// Commands running at once; the rest wait in order.
 const MAX_RUNNING: usize = 8;
 
-/// How often running commands are checked for completion.
-const POLL: Duration = Duration::from_millis(250);
+/// How long the last commands may take before the log says they are what
+/// the collector is waiting for.
+const QUIET: Duration = Duration::from_secs(1);
 
 /// The option a command was given on; names it in messages.
 #[derive(Clone, Copy, Debug, strum::Display)]
@@ -37,12 +42,13 @@ pub struct Job {
 }
 
 /// Runs a command for every file handed to it: `-x` for completed files,
-/// `--expire-exec` for removed ones. One thread starts the commands and
-/// reaps them; the commands themselves run as child processes, up to
-/// [`MAX_RUNNING`] at a time.
+/// `--expire-exec` for removed ones.
 pub struct FileHook {
     tx: Sender<Job>,
-    worker: JoinHandle<()>,
+    runner: Arc<Runner>,
+    workers: Vec<JoinHandle<()>>,
+    /// Closes when the last worker stops; nothing is ever sent.
+    stopped: Receiver<()>,
 }
 
 impl FileHook {
@@ -57,31 +63,71 @@ impl FileHook {
         metrics: &OutputMetrics,
     ) -> io::Result<Self> {
         let words: Vec<String> = command.split_whitespace().map(String::from).collect();
-        if words.is_empty() {
-            return Err(io::Error::other(format!("{hook} command is empty")));
-        }
-        for word in &words {
-            check_placeholders(hook, word)?;
-        }
-        let metrics = metrics.clone();
-        let root = root.to_path_buf();
+        check(hook, &words)?;
         let (tx, rx) = mpsc::channel();
-        let worker = thread::Builder::new()
-            .name("exec".into())
-            .spawn(move || Launcher::new(hook, words, root, metrics).run(rx))?;
-        Ok(Self { tx, worker })
+        let runner = Arc::new(Runner {
+            hook,
+            words,
+            root: root.to_path_buf(),
+            metrics: metrics.clone(),
+            queue: Mutex::new(rx),
+            unfinished: AtomicUsize::new(0),
+        });
+        let (running, stopped) = mpsc::channel();
+        let workers = (0..MAX_RUNNING)
+            .map(|_| {
+                let (runner, running) = (Arc::clone(&runner), running.clone());
+                thread::Builder::new().name("exec".into()).spawn(move || {
+                    runner.work();
+                    drop(running);
+                })
+            })
+            .collect::<io::Result<_>>()?;
+        Ok(Self {
+            tx,
+            runner,
+            workers,
+            stopped,
+        })
     }
 
     pub fn run(&self, job: Job) {
-        // The worker outlives every sender, so this cannot fail.
+        self.runner.unfinished.fetch_add(1, Ordering::Relaxed);
+        // The runner holds the receiver, so this cannot fail.
         let _ = self.tx.send(job);
     }
 
-    /// Waits for every queued and running command to complete.
+    /// Waits for every queued and running command to complete, however long
+    /// they take: an upload may be slow for a good reason.
     pub fn finish(self) {
         drop(self.tx);
-        let _ = self.worker.join();
+        if self.stopped.recv_timeout(QUIET) == Err(RecvTimeoutError::Timeout) {
+            info!(
+                "Waiting for {} commands to finish, {} left; a second interrupt exits without them",
+                self.runner.hook,
+                self.runner.unfinished.load(Ordering::Relaxed)
+            );
+        }
+        for worker in self.workers {
+            let _ = worker.join();
+        }
     }
+}
+
+/// Refuses what could not run for any file.
+fn check(hook: Hook, words: &[String]) -> io::Result<()> {
+    let Some(program) = words.first() else {
+        return Err(io::Error::other(format!("{hook} command is empty")));
+    };
+    for word in words {
+        check_placeholders(hook, word)?;
+    }
+    if !program.contains('%') && !is_runnable(program) {
+        return Err(io::Error::other(format!(
+            "{hook} command {program} was not found, or is not executable"
+        )));
+    }
+    Ok(())
 }
 
 fn check_placeholders(hook: Hook, word: &str) -> io::Result<()> {
@@ -96,93 +142,55 @@ fn check_placeholders(hook: Hook, word: &str) -> io::Result<()> {
     Ok(())
 }
 
-struct Launcher {
+/// What the workers share.
+struct Runner {
     hook: Hook,
     words: Vec<String>,
     root: PathBuf,
     metrics: OutputMetrics,
-    pending: VecDeque<Job>,
-    running: Vec<(Child, PathBuf)>,
+    queue: Mutex<Receiver<Job>>,
+    /// Files queued, or with their command running.
+    unfinished: AtomicUsize,
 }
 
-impl Launcher {
-    fn new(hook: Hook, words: Vec<String>, root: PathBuf, metrics: OutputMetrics) -> Self {
-        Self {
-            hook,
-            words,
-            root,
-            metrics,
-            pending: VecDeque::new(),
-            running: Vec::new(),
+impl Runner {
+    fn work(&self) {
+        while let Some(job) = self.next() {
+            self.run(&job);
+            self.unfinished.fetch_sub(1, Ordering::Relaxed);
         }
     }
 
-    fn run(mut self, rx: Receiver<Job>) {
-        loop {
-            match rx.recv_timeout(POLL) {
-                Ok(job) => self.pending.push_back(job),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => break,
+    /// Waits for a file; `None` when there will be no more. Apart from
+    /// `work`, whose loop would hold the lock while the command runs.
+    fn next(&self) -> Option<Job> {
+        let queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        queue.recv().ok()
+    }
+
+    fn run(&self, job: &Job) {
+        let args = self.arguments(job);
+        let mut command = Command::new(&args[0]);
+        command.args(&args[1..]).stdin(Stdio::null());
+        // Ctrl-C reaches the whole process group in the foreground, and
+        // would kill the commands the collector then waits for.
+        #[cfg(unix)]
+        command.process_group(0);
+
+        self.metrics.hook_running.inc();
+        let result = command.status();
+        self.metrics.hook_running.dec();
+
+        let (hook, path) = (self.hook, job.path.display());
+        match result {
+            Ok(status) if status.success() => {
+                self.metrics.hook_completed.inc();
+                return;
             }
-            self.reap();
-            self.start_pending();
+            Ok(status) => error!("{hook} failed for {path}: {status}"),
+            Err(e) => error!("{hook} {} could not run for {path}: {e}", args[0]),
         }
-        // Shutdown: everything queued still runs, and we wait for it all.
-        while !self.pending.is_empty() || !self.running.is_empty() {
-            self.start_pending();
-            self.reap();
-            thread::sleep(POLL);
-        }
-    }
-
-    fn start_pending(&mut self) {
-        while self.running.len() < MAX_RUNNING {
-            let Some(job) = self.pending.pop_front() else {
-                break;
-            };
-            let args = self.arguments(&job);
-            match Command::new(&args[0]).args(&args[1..]).spawn() {
-                Ok(child) => {
-                    self.metrics.hook_running.inc();
-                    self.running.push((child, job.path));
-                }
-                Err(e) => {
-                    error!(
-                        "{} {} could not run for {}: {e}",
-                        self.hook,
-                        args[0],
-                        job.path.display()
-                    );
-                    self.metrics.hook_errors.inc();
-                }
-            }
-        }
-    }
-
-    /// Accounts for the commands that have exited since the last call.
-    fn reap(&mut self) {
-        let metrics = &self.metrics;
-        let hook = self.hook;
-        self.running
-            .retain_mut(|(child, path)| match child.try_wait() {
-                Ok(None) => true,
-                Ok(Some(status)) => {
-                    metrics.hook_running.dec();
-                    if status.success() {
-                        metrics.hook_completed.inc();
-                    } else {
-                        error!("{hook} failed for {}: {status}", path.display());
-                        metrics.hook_errors.inc();
-                    }
-                    false
-                }
-                Err(e) => {
-                    metrics.hook_running.dec();
-                    error!("{hook} lost for {}: {e}", path.display());
-                    metrics.hook_errors.inc();
-                    false
-                }
-            });
+        self.metrics.hook_errors.inc();
     }
 
     fn arguments(&self, job: &Job) -> Vec<String> {

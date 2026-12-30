@@ -90,7 +90,8 @@ pub struct CollectArgs {
     /// Run a command after each rotated file is complete. `%f` is the file,
     /// `%p` its path below the output directory, `%t` the window start as
     /// in the file name, `%u` the same as Unix time; without a placeholder
-    /// the file is appended. Requires `--interval`.
+    /// the file is appended. The command is split on whitespace and runs
+    /// without a shell. Requires `--interval`.
     #[arg(
         short = 'x',
         long = "exec",
@@ -99,7 +100,8 @@ pub struct CollectArgs {
     )]
     pub(crate) exec: Option<String>,
 
-    /// Remove rotated files older than this age (e.g. `7d`, `30d`)
+    /// Remove rotated files this long after their interval ended (e.g. `7d`,
+    /// `30d`)
     #[arg(
         long,
         value_name = "DURATION",

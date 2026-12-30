@@ -93,7 +93,7 @@ pub struct SinkConfig {
     pub partitioning: Partitioning,
     pub prefix: String,
     pub exec: Option<String>,
-    /// Remove rotated files older than this.
+    /// Remove rotated files this long after their interval ended.
     pub expire: Option<Duration>,
     /// Run for every file `expire` removes.
     pub expire_exec: Option<String>,
@@ -136,19 +136,20 @@ pub fn build(
         }
         (serialization, _) => serialization,
     };
-    let expiry = match (config.expire, &destination) {
-        (Some(max_age), Destination::Partitioned { layout, .. }) => Some(Expiry {
+    let hook = |hook, command: Option<&str>| {
+        let root = config.path.as_deref().unwrap_or(Path::new(""));
+        command
+            .map(|command| FileHook::spawn(hook, command, root, metrics))
+            .transpose()
+    };
+    // Before the sink, so that a command that cannot run leaves no file.
+    let exec = hook(Hook::Exec, config.exec.as_deref())?;
+    let expiry = match (config.expire, config.interval, &destination) {
+        (Some(max_age), Some(interval), Destination::Partitioned { layout, .. }) => Some(Expiry {
             layout: layout.clone(),
+            interval,
             max_age,
-            hook: match &config.expire_exec {
-                Some(command) => Some(FileHook::spawn(
-                    Hook::ExpireExec,
-                    command,
-                    &layout.root,
-                    metrics,
-                )?),
-                None => None,
-            },
+            hook: hook(Hook::ExpireExec, config.expire_exec.as_deref())?,
         }),
         _ => None,
     };
@@ -159,37 +160,11 @@ pub fn build(
         metrics.clone(),
         Timestamp::now(),
     )?;
-    if let Some(command) = &config.exec {
-        let root = config.path.as_deref().unwrap_or(Path::new(""));
-        sink = sink.with_hook(FileHook::spawn(Hook::Exec, command, root, metrics)?);
+    if let Some(exec) = exec {
+        sink = sink.with_hook(exec);
     }
     if let Some(expiry) = expiry {
-        let every = sweep_every(expiry.max_age, config.interval.unwrap_or(expiry.max_age));
-        sink = sink.with_expirer(Expirer::spawn(expiry, every, metrics)?);
+        sink = sink.with_expirer(Expirer::spawn(expiry, metrics)?);
     }
     Ok(sink)
-}
-
-/// The longest an expired file waits for a sweep.
-const MAX_SWEEP_GAP: Duration = Duration::from_secs(3600);
-
-/// How often expiry looks for old files.
-fn sweep_every(max_age: Duration, interval: Duration) -> Duration {
-    (max_age / 100).clamp(interval, MAX_SWEEP_GAP.max(interval))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sweeps_follow_the_retention_within_bounds() {
-        let s = Duration::from_secs;
-        assert_eq!(sweep_every(s(30 * 86400), s(10)), s(3600));
-        assert_eq!(sweep_every(s(7 * 86400), s(10)), s(3600));
-        assert_eq!(sweep_every(s(86400), s(10)), s(864));
-        assert_eq!(sweep_every(s(3600), s(10)), s(36));
-        assert_eq!(sweep_every(s(3600), s(60)), s(60));
-        assert_eq!(sweep_every(s(2 * 3600), s(2 * 3600)), s(2 * 3600));
-    }
 }

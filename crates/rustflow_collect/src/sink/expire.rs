@@ -21,6 +21,10 @@ use super::layout::Layout;
 /// removed too; the root never is.
 pub struct Expiry {
     pub layout: Layout,
+    /// How long a window is.
+    pub interval: Duration,
+    /// Counted from the end of the window, about when the file is complete
+    /// and `-x` starts on it.
     pub max_age: Duration,
     /// Told about every complete file removed, after the fact.
     pub hook: Option<FileHook>,
@@ -35,9 +39,9 @@ pub struct Outcome {
 }
 
 impl Expiry {
-    /// Removes every file whose window started before `now - max_age`.
+    /// Removes every file whose window ended before `now - max_age`.
     pub fn run(&self, now: Timestamp) -> Outcome {
-        let cutoff = now.as_second() - self.max_age.as_secs() as i64;
+        let cutoff = now.as_second() - (self.max_age + self.interval).as_secs() as i64;
         let mut outcome = Outcome::default();
         let old = self.layout.before(cutoff);
         for entry in old.files {
@@ -74,6 +78,14 @@ impl Expiry {
     }
 }
 
+/// The longest an expired file waits for a sweep.
+const MAX_SWEEP_GAP: Duration = Duration::from_secs(3600);
+
+/// How often to look for old files.
+fn sweep_every(max_age: Duration, interval: Duration) -> Duration {
+    (max_age / 100).clamp(interval, MAX_SWEEP_GAP.max(interval))
+}
+
 /// Removes `path`, treating an already missing file as removed.
 fn remove_file(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
@@ -82,15 +94,16 @@ fn remove_file(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Runs an [`Expiry`] on its own thread: once right away, then at every
-/// interval.
+/// Runs an [`Expiry`] on its own thread: once right away, then
+/// periodically.
 pub struct Expirer {
     stop: Sender<()>,
     worker: JoinHandle<()>,
 }
 
 impl Expirer {
-    pub fn spawn(expiry: Expiry, every: Duration, metrics: &OutputMetrics) -> io::Result<Self> {
+    pub fn spawn(expiry: Expiry, metrics: &OutputMetrics) -> io::Result<Self> {
+        let every = sweep_every(expiry.max_age, expiry.interval);
         let metrics = metrics.clone();
         let (tx, rx) = mpsc::channel();
         let worker = thread::Builder::new()
@@ -146,6 +159,7 @@ mod tests {
     fn expiry(root: &Path, max_age: Duration) -> Expiry {
         Expiry {
             layout: plain(root),
+            interval: Duration::from_secs(300),
             max_age,
             hook: None,
         }
@@ -254,11 +268,22 @@ mod tests {
         File::create(&before).unwrap();
 
         let expiry = expiry(dir.path(), Duration::from_secs(3600));
-        let outcome = expiry.run(stamp("20260820T120000Z"));
+        let outcome = expiry.run(stamp("20260820T120500Z"));
 
         assert_eq!(outcome.removed, 1);
         assert!(at.exists());
         assert!(!before.exists());
+    }
+
+    #[test]
+    fn sweeps_follow_the_retention_within_bounds() {
+        let s = Duration::from_secs;
+        assert_eq!(sweep_every(s(30 * 86400), s(10)), s(3600));
+        assert_eq!(sweep_every(s(7 * 86400), s(10)), s(3600));
+        assert_eq!(sweep_every(s(86400), s(10)), s(864));
+        assert_eq!(sweep_every(s(3600), s(10)), s(36));
+        assert_eq!(sweep_every(s(3600), s(60)), s(60));
+        assert_eq!(sweep_every(s(2 * 3600), s(2 * 3600)), s(2 * 3600));
     }
 
     #[test]
