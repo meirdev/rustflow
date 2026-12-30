@@ -162,9 +162,10 @@ fn decode_record(template: &ResolvedTemplate<ScopeField>, mut record: &[u8]) -> 
 fn parse_records<'i, T>(
     body: &mut &'i [u8],
     min_record_length: usize,
-    mut record: impl winnow::Parser<&'i [u8], T, ContextError>,
+    record: impl winnow::Parser<&'i [u8], T, ContextError>,
 ) -> Result<Vec<T>> {
     let mut records = Vec::new();
+    let mut record = record.context(StrContext::Label("template record"));
     // What follows the last record is padding: octets too few for another,
     // or zeros, as no record starts with Template ID 0.
     while body.len() >= min_record_length && body.iter().any(|&octet| octet != 0) {
@@ -185,6 +186,7 @@ fn parse_header(input: &mut &[u8]) -> Result<Header> {
         sequence_number: be_u32,
         source_id: be_u32,
     })
+    .context(StrContext::Label("header"))
     .parse_next(input)
 }
 

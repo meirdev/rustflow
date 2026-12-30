@@ -48,6 +48,7 @@ fn parse_header(input: &mut &[u8]) -> Result<Header> {
         engine_id: u8,
         sampling_interval: be_u16.map(Sampling::from),
     })
+    .context(StrContext::Label("header"))
     .parse_next(input)
 }
 

@@ -336,7 +336,9 @@ fn parse_all<'i, T>(
 }
 
 fn parse_set_header<'i>(input: &mut &'i [u8]) -> Result<(u16, &'i [u8])> {
-    let set_id = be_u16.parse_next(input)?;
+    let set_id = be_u16
+        .context(StrContext::Label("set ID"))
+        .parse_next(input)?;
     let length = be_u16
         .verify(|&length| length >= SET_HEADER_LENGTH)
         .context(StrContext::Label("set length"))
@@ -365,9 +367,10 @@ fn check_sets(mut body: &[u8]) -> Result<()> {
 
 fn parse_records<'i, T>(
     body: &mut &'i [u8],
-    mut record: impl winnow::Parser<&'i [u8], T, ContextError>,
+    record: impl winnow::Parser<&'i [u8], T, ContextError>,
 ) -> Result<Vec<T>> {
     let mut records = Vec::new();
+    let mut record = record.context(StrContext::Label("template record"));
     // Zero octets after the last record are padding (RFC 7011 §3.3.1): no
     // record starts with Template ID 0. Over UDP, where withdrawals are not
     // sent, a template record is at least 8 octets, so padding can be 4.
@@ -393,6 +396,7 @@ fn parse_header(input: &mut &[u8]) -> Result<Header> {
         sequence_number: be_u32,
         observation_domain_id: be_u32,
     })
+    .context(StrContext::Label("header"))
     .parse_next(input)
 }
 

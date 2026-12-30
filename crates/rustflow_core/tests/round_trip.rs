@@ -3,7 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rustflow_core::information_element::Registry;
-use rustflow_core::reader::{NetflowPacket, NetflowProcessor, PcapSource, Processor, Recv, Source};
+use rustflow_core::reader::{
+    NetflowPacket, NetflowProcessor, PcapSource, Processor, ReadError, Recv, SflowProcessor, Source,
+};
 use rustflow_core::{ParseError, ipfix, netflow_v5, netflow_v9, sflow_v5};
 
 fn captures(directory: &str) -> Vec<PathBuf> {
@@ -159,4 +161,34 @@ fn the_examples_of_rfc_3954_are_written_as_printed() {
 #[test]
 fn the_examples_of_rfc_7011_are_written_as_printed() {
     written_as_printed("ipfix/appendix_a_examples.pcap");
+}
+
+/// Reads the datagrams of a protocol's captures, and the start of each cut
+/// off at every length.
+fn errors_have_a_label<P: Processor + Default>(directory: &str) {
+    let mut processor = P::default();
+    let mut errors = 0;
+    for path in captures(directory) {
+        let mut source = PcapSource::open(&path).unwrap();
+        while let Recv::Datagram(datagram) = source.recv().unwrap() {
+            let payload = datagram.payload;
+            let cuts = (0..payload.len().min(500)).chain([payload.len()]);
+            for length in cuts {
+                let read = processor.parse(datagram.from, &payload[..length], datagram.now);
+                if let Err(ReadError::Parse { error, .. }) = read {
+                    assert!(error.label().is_some(), "{} at {length}", path.display());
+                    errors += 1;
+                }
+            }
+        }
+    }
+    assert!(errors > 0);
+}
+
+#[test]
+fn an_error_says_what_did_not_parse() {
+    for directory in ["netflow_v5", "netflow_v9", "ipfix"] {
+        errors_have_a_label::<NetflowProcessor>(directory);
+    }
+    errors_have_a_label::<SflowProcessor>("sflow_v5");
 }

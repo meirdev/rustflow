@@ -53,7 +53,7 @@ pub struct CollectArgs {
         long,
         value_name = "DURATION",
         requires = "output",
-        value_parser = |value: &str| duration::parse(value.trim())
+        value_parser = duration::parse
     )]
     pub(crate) interval: Option<Duration>,
 
@@ -96,7 +96,7 @@ pub struct CollectArgs {
         long,
         value_name = "DURATION",
         requires = "interval",
-        value_parser = |value: &str| duration::parse(value.trim())
+        value_parser = duration::parse
     )]
     pub(crate) expire: Option<Duration>,
 
@@ -136,7 +136,7 @@ pub struct CollectArgs {
         long,
         default_value = "30m",
         value_name = "DURATION",
-        value_parser = |value: &str| duration::parse(value.trim())
+        value_parser = parse_template_timeout
     )]
     pub(crate) template_timeout: Duration,
 
@@ -342,6 +342,14 @@ impl CollectArgs {
             expire_exec: self.expire_exec.clone(),
         })
     }
+}
+
+fn parse_template_timeout(value: &str) -> Result<Duration, String> {
+    let timeout = duration::parse(value)?;
+    if timeout.is_zero() {
+        return Err("templates would expire as they arrive".to_owned());
+    }
+    Ok(timeout)
 }
 
 /// A window must be whole seconds and sit inside one partition directory,

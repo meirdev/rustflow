@@ -179,6 +179,18 @@ def test_the_template_timeout_is_an_option(flows):
     assert flows(datagrams, "--template-timeout", "60") == [(100, None)]
 
 
+def test_a_template_timeout_of_zero_is_refused(rustflow_bin):
+    """It would leave every flow without a template, and say nothing."""
+    result = subprocess.run(
+        [rustflow_bin, "collect", "--input", "netflow://127.0.0.1:0"]
+        + ["--template-timeout", "0s"],
+        capture_output=True,
+        timeout=10,
+    )
+    assert result.returncode == 2
+    assert b"templates would expire as they arrive" in result.stderr
+
+
 def test_a_stated_sampling_rate_expires_with_the_template_timeout(flows):
     templates = [FLOWS_TEMPLATE, RATES_TEMPLATE]
     rate = netflow_v9.options_data(

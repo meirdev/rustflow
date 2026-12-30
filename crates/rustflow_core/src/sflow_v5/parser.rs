@@ -16,7 +16,9 @@ pub fn parse(mut input: &[u8]) -> Result<Packet, ParseError> {
 
 fn parse_packet(input: &mut &[u8]) -> Result<Packet> {
     let header = parse_header(input)?;
-    let samples = parse_array(input, parse_sample)?;
+    let samples = (|input: &mut _| parse_array(input, parse_sample))
+        .context(StrContext::Label("samples"))
+        .parse_next(input)?;
 
     Ok(Packet { header, samples })
 }
@@ -32,6 +34,7 @@ fn parse_header(input: &mut &[u8]) -> Result<Header> {
         sequence_number: be_u32,
         uptime: be_u32,
     })
+    .context(StrContext::Label("header"))
     .parse_next(input)
 }
 
