@@ -1,5 +1,6 @@
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
@@ -23,8 +24,8 @@ pub enum Destination {
 pub struct Opened {
     pub writer: Box<dyn Write + Send>,
     pub pending: Option<PendingRename>,
-    /// Unix timestamp of the next rotation; `None` when never.
-    pub rotate_at: Option<i64>,
+    /// The Unix time the file is for; `None` when all of it.
+    pub window: Option<Range<i64>>,
 }
 
 /// A file being written under a temporary name. It gets its final,
@@ -48,6 +49,12 @@ impl PendingRename {
     pub fn commit(mut self) -> io::Result<PathBuf> {
         self.committed = true;
         self.claim()
+    }
+
+    /// Removes the file.
+    pub fn discard(mut self) -> io::Result<()> {
+        self.committed = true;
+        std::fs::remove_file(&self.tmp)
     }
 
     fn claim(&self) -> io::Result<PathBuf> {
@@ -126,17 +133,17 @@ impl Destination {
             Destination::Stdout => Ok(Opened {
                 writer: Box::new(io::stdout()),
                 pending: None,
-                rotate_at: None,
+                window: None,
             }),
             Destination::Null => Ok(Opened {
                 writer: Box::new(io::sink()),
                 pending: None,
-                rotate_at: None,
+                window: None,
             }),
             Destination::File(path) => Ok(Opened {
                 writer: Box::new(create(path)?),
                 pending: None,
-                rotate_at: None,
+                window: None,
             }),
             Destination::Partitioned {
                 layout,
@@ -147,16 +154,16 @@ impl Destination {
                 let window_start = now.as_second().div_euclid(*interval_secs) * interval_secs;
                 let stamp = Timestamp::from_second(window_start).unwrap_or(now);
                 let final_path = layout.path_for(stamp);
-                let tmp = temp_path(&final_path);
+                let (file, tmp) = create_temporary(&final_path)?;
                 Ok(Opened {
-                    writer: Box::new(create(&tmp)?),
+                    writer: Box::new(file),
                     pending: Some(PendingRename {
                         tmp,
                         final_path,
                         window: stamp,
                         committed: false,
                     }),
-                    rotate_at: Some(window_start + interval_secs),
+                    window: Some(window_start..window_start + interval_secs),
                 })
             }
         }
@@ -164,25 +171,64 @@ impl Destination {
 }
 
 fn create(path: &Path) -> io::Result<File> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(path)
+    create_parent(path)?;
+    File::create(path).map_err(|e| cannot_create(path, &e))
 }
 
-/// `flows-X.parquet` is written as `.flows-X.parquet.<pid>.tmp` in the
+fn create_parent(path: &Path) -> io::Result<()> {
+    match path.parent() {
+        Some(parent) => std::fs::create_dir_all(parent).map_err(|e| cannot_create(parent, &e)),
+        None => Ok(()),
+    }
+}
+
+fn cannot_create(path: &Path, error: &io::Error) -> io::Error {
+    let message = format!("cannot create {}: {error}", path.display());
+    io::Error::new(error.kind(), message)
+}
+
+/// `flows-X.parquet` is written as `.flows-X.parquet.<number>.tmp` in the
 /// same directory, so the final move is atomic and `*.parquet` globs skip
-/// it. The pid keeps two collectors in the same window off each other's
-/// temporary file.
-fn temp_path(final_path: &Path) -> PathBuf {
+/// it. The number is the process ID, or the next that no file has: in
+/// containers, collectors that share a tree can all be process 1.
+fn create_temporary(final_path: &Path) -> io::Result<(File, PathBuf)> {
     let name = final_path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "output".to_string());
 
-    final_path.with_file_name(format!(".{name}.{}.tmp", std::process::id()))
+    create_parent(final_path)?;
+    let mut number = std::process::id();
+    loop {
+        let path = final_path.with_file_name(format!(".{name}.{number}.tmp"));
+        match File::create_new(&path) {
+            Ok(file) => return Ok((file, path)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => number = number.wrapping_add(1),
+            Err(e) => return Err(cannot_create(&path, &e)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sink::layout::tests::plain;
+
+    #[test]
+    fn two_files_of_one_window_are_kept_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = Destination::Partitioned {
+            layout: plain(dir.path()),
+            interval_secs: 3600,
+        };
+        let opened = [(); 2].map(|()| destination.open_for(Timestamp::UNIX_EPOCH).unwrap());
+
+        let mut written = Vec::new();
+        for (text, mut opened) in ["one", "two"].into_iter().zip(opened) {
+            opened.writer.write_all(text.as_bytes()).unwrap();
+            let path = opened.pending.unwrap().commit().unwrap();
+            written.push(std::fs::read_to_string(path).unwrap());
+        }
+        assert_eq!(written, ["one", "two"]);
+    }
 }

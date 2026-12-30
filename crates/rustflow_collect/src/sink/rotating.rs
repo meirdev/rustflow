@@ -1,4 +1,5 @@
 use std::io;
+use std::ops::Range;
 
 use jiff::Timestamp;
 use rustflow_core::common_flow::CommonFlow;
@@ -28,20 +29,29 @@ pub struct RotatingSink {
 struct Window {
     encoder: Box<dyn Encoder>,
     pending: Option<PendingRename>,
-    rotate_at: Option<i64>,
+    /// The Unix time the file is for; `None` when all of it.
+    time: Option<Range<i64>>,
+    /// Whether it holds anything besides a header.
+    written: bool,
 }
 
 impl Window {
     /// Finishes the stream, then gives the file its final name. The rename
     /// happens even when finishing failed: a truncated window is worth more
-    /// than one hidden behind a `.tmp` name.
+    /// than one hidden behind a `.tmp` name. A file nothing was written to
+    /// is removed.
     fn close(mut self, hook: Option<&FileHook>) -> io::Result<()> {
         let finished = self.encoder.finish();
-        let window = self.pending.as_ref().map(PendingRename::window);
-        let committed = self.pending.map(PendingRename::commit).transpose();
+        let Some(pending) = self.pending else {
+            return finished;
+        };
+        if !self.written {
+            return finished.and(pending.discard());
+        }
+        let window = pending.window();
         // Only a complete file is handed to the command.
-        let path = finished.and(committed)?;
-        if let (Some(hook), Some(path), Some(window)) = (hook, path, window) {
+        let path = finished.and(pending.commit())?;
+        if let Some(hook) = hook {
             hook.run(Job { path, window });
         }
         Ok(())
@@ -105,26 +115,32 @@ impl RotatingSink {
         let Opened {
             writer,
             pending,
-            rotate_at,
+            window,
         } = self.destination.open_for(now)?;
         let writer = Box::new(CountingWriter::new(writer, self.metrics.bytes.clone()));
         let encoder = self.serialization.open(writer, &self.schema)?;
-        if pending.is_some() {
-            self.metrics.files.inc();
-        }
         Ok(Window {
             encoder,
             pending,
-            rotate_at,
+            time: window,
+            written: false,
         })
     }
 
+    /// The window to write to.
     fn window(&mut self) -> io::Result<&mut Window> {
         if self.current.is_none() {
             let window = self.open_window(Timestamp::now())?;
             self.current = Some(window);
         }
-        Ok(self.current.as_mut().expect("opened above"))
+        let window = self.current.as_mut().expect("opened above");
+        if !window.written {
+            window.written = true;
+            if window.pending.is_some() {
+                self.metrics.files.inc();
+            }
+        }
+        Ok(window)
     }
 
     pub fn write(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()> {
@@ -135,14 +151,14 @@ impl RotatingSink {
         self.window()?.encoder.write_raw(lines)
     }
 
-    /// Closes the current window if `now` is past its rotation boundary;
-    /// the next window opens on the next write. `Ok(false)` when nothing
-    /// was due.
+    /// Closes the current window if `now` is past it, or before it since the
+    /// clock was set back; the next window opens on the next write.
+    /// `Ok(false)` when nothing was due.
     pub fn rotate_if_due(&mut self, now: Timestamp) -> io::Result<bool> {
-        let Some(rotate_at) = self.current.as_ref().and_then(|w| w.rotate_at) else {
+        let Some(time) = self.current.as_ref().and_then(|w| w.time.as_ref()) else {
             return Ok(false);
         };
-        if now.as_second() < rotate_at {
+        if time.contains(&now.as_second()) {
             return Ok(false);
         }
         if let Some(previous) = self.current.take() {
@@ -173,5 +189,33 @@ impl RotatingSink {
             expirer.finish();
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sink::layout::tests::plain;
+
+    #[test]
+    fn a_window_ends_when_the_clock_is_set_back_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = Destination::Partitioned {
+            layout: plain(dir.path()),
+            interval_secs: 3600,
+        };
+        let time = |seconds| Timestamp::from_second(seconds).unwrap();
+        let mut sink = RotatingSink::open_at(
+            Serialization::Ndjson,
+            destination,
+            Schema::new(&[]).unwrap(),
+            OutputMetrics::default(),
+            time(7200),
+        )
+        .unwrap();
+
+        assert!(!sink.rotate_if_due(time(7200)).unwrap());
+        assert!(!sink.rotate_if_due(time(10799)).unwrap());
+        assert!(sink.rotate_if_due(time(7199)).unwrap());
     }
 }

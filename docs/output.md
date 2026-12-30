@@ -192,6 +192,9 @@ rustflow collect \
 
 ## File rotation
 
+Without `--interval`, `--output` names a single file. **RustFlow replaces
+the file each time it starts**, including when a service manager restarts it.
+
 With `--interval` (`-i`), `--output` names a directory. This command starts
 a new Parquet file under `flows/` every ten minutes. If no flows arrive
 during an interval, RustFlow skips that file.
@@ -223,6 +226,16 @@ The timestamp in the file name marks the start of the interval in UTC.
 ```text
 netflow-20260820T120000Z.parquet
 ```
+
+RustFlow assigns a flow to a file when it writes the flow, up to about 0.1
+seconds after it arrives, or longer if the output can't keep up. A flow
+received at the very end of an interval can end up in the next file. When
+the exact time matters, include the next file in your query and filter on
+`time_received_ns`.
+
+While RustFlow is writing a file, the name starts with a dot and ends in
+`.tmp`. A crash leaves the unfinished file under that name. Only
+[`--expire`](#expiring-old-files) removes it.
 
 ## Running a command per file
 

@@ -9,7 +9,7 @@ pub struct OutputMetrics {
     pub flows: Counter,
     /// Bytes written to the destination, after encoding and compression.
     pub bytes: Counter,
-    /// Files opened in a rotated output tree.
+    /// Files written in a rotated output tree.
     pub files: Counter,
     /// Failed writes and flushes.
     pub write_errors: Counter,
@@ -41,7 +41,7 @@ impl OutputMetrics {
         );
         registry.register(
             "output_files",
-            "Files opened in the rotated output tree",
+            "Files written in the rotated output tree",
             self.files.clone(),
         );
         registry.register(

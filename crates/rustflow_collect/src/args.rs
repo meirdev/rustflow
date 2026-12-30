@@ -349,9 +349,9 @@ fn parse_template_timeout(value: &str) -> Result<Duration, String> {
 }
 
 /// A window must be whole seconds and sit inside one partition directory,
-/// so the directory means what it says: every file under hour 13 holds
-/// flows received in hour 13. That takes an interval dividing the
-/// directory's period.
+/// so the directory means what it says: every file under hour 13 is of a
+/// window in hour 13. That takes an interval dividing the directory's
+/// period.
 fn check_interval(interval: Duration, level: Option<u8>) -> Result<()> {
     if interval.is_zero() || interval.subsec_nanos() != 0 {
         bail!("--interval must be whole seconds");
