@@ -136,7 +136,7 @@ fn build_schema(extra: &[Field], enriched: &[Field], selected: &[String]) -> Res
 /// footers.
 pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
     let sink_config = cli.sink_config()?;
-    let metrics = Arc::new(metrics::Metrics::new());
+    let metrics = Arc::<metrics::Metrics>::default();
     let shutdown = Shutdown(stop);
 
     let registry = load_ie_registry(cli.ie_mapping.as_deref())?;

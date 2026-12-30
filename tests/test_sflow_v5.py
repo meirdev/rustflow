@@ -27,7 +27,5 @@ def test_a_standard_sample_that_does_not_parse_is_counted(rustflow_bin):
         socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as agent,
     ):
         collector.receive(agent, datagram.payload)
-        # A datagram is counted before what it holds is.
-        collector.receive(agent, sflow_v5.datagram([], sequence_number=2)[0].payload)
         assert collector.total("flows_processed") == 1
         assert collector.total("undecoded_samples") == 1

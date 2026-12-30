@@ -281,10 +281,7 @@ impl Ingest {
                 continue;
             };
             let from = canonical(datagram.from);
-            let src = from.ip();
             let payload = datagram.payload;
-            let received_ns = i64::try_from(datagram.received.as_nanosecond()).unwrap_or(i64::MAX);
-            exporters.heard_from(src, received_ns);
 
             let processed = match self.decoding.format {
                 // The probe sees no raw packets: `--detect` is refused
@@ -322,17 +319,9 @@ impl Ingest {
                 }
             };
 
-            match processed {
-                Ok(summary) => exporters.record_packet(src, payload.len(), &summary),
-                Err(error) => {
-                    match error {
-                        ReadError::Parse { flow_type, .. } => {
-                            exporters.record_parse_error(src, flow_type.name(), payload.len());
-                        }
-                        _ => exporters.record_unknown_version(src, payload.len()),
-                    }
-                    self.feed.undecoded.log(&self.feed.name, from, &error);
-                }
+            exporters.record(from.ip(), payload.len(), datagram.received, &processed);
+            if let Err(error) = processed {
+                self.feed.undecoded.log(&self.feed.name, from, &error);
             }
         }
         Ok(())
@@ -348,7 +337,6 @@ fn canonical(from: SocketAddr) -> SocketAddr {
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
-    use std::time::Instant;
 
     use rustflow_core::reader::Datagram;
 
@@ -432,7 +420,7 @@ mod tests {
             packet[3] = 1;
             packet
         };
-        let metrics = Arc::new(Metrics::new());
+        let metrics = Arc::<Metrics>::default();
         let flows = metrics.output.flows.clone();
         let started = Instant::now();
         let panicked = ingest(

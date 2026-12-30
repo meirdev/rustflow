@@ -86,10 +86,6 @@ def reported(rustflow_bin: Path, sends, per_port: bool = False) -> dict[str, int
                 datagram = flows_packet(sequence, records, source_id)
                 (a, b)[sender].sendto(datagram, ("127.0.0.1", port))
                 received(count)
-            # A packet is counted before its sequence number is; one more,
-            # the first of a source ID of its own, sees the others through.
-            a.sendto(flows_packet(0, 1, 0xFFFF), ("127.0.0.1", port))
-            received(len(sends) + 1)
         totals = counters(metrics_port)
     finally:
         collector.send_signal(signal.SIGTERM)
