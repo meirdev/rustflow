@@ -490,7 +490,8 @@ pub fn start_metrics_server(
         .name("metrics".into())
         .spawn(move || {
             for request in server.incoming_requests() {
-                let response = if request.url() == "/metrics" {
+                let path = request.url().split('?').next();
+                let response = if path == Some("/metrics") {
                     let body = metrics.encode();
                     Response::from_string(body).with_header(
                         tiny_http::Header::from_bytes(

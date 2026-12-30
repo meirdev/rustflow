@@ -4,7 +4,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{io, thread};
 
 use anyhow::{Context, Result};
@@ -51,13 +51,51 @@ impl Drop for StopOnPanic {
     }
 }
 
+/// Logs why datagrams could not be decoded: once a minute at most, so that a
+/// flood of them does not fill the log.
+#[derive(Default)]
+struct Undecoded {
+    logged: Option<Instant>,
+    unlogged: u64,
+}
+
+impl Undecoded {
+    const LOG_INTERVAL: Duration = Duration::from_secs(60);
+
+    fn log(&mut self, input: &str, from: SocketAddr, error: &ReadError) {
+        if self
+            .logged
+            .is_some_and(|logged| logged.elapsed() < Self::LOG_INTERVAL)
+        {
+            self.unlogged += 1;
+            return;
+        }
+        self.log_rest(input);
+        warn!("Failed to decode a datagram from {from} ({input}): {error}");
+        self.logged = Some(Instant::now());
+    }
+
+    fn log_rest(&mut self, input: &str) {
+        if self.unlogged > 0 {
+            warn!(
+                "Failed to decode {} more datagrams ({input})",
+                self.unlogged
+            );
+            self.unlogged = 0;
+        }
+    }
+}
+
 /// One input's datagrams.
 pub struct Feed {
+    /// The capture file or the socket's address, for the log.
+    name: String,
     flow_type: FlowType,
     options: InputOptions,
     source: Box<dyn Source + Send>,
     /// A capture file cannot be read past an error; a socket can.
     ends_on_error: bool,
+    undecoded: Undecoded,
 }
 
 impl Feed {
@@ -71,10 +109,12 @@ impl Feed {
                 let source = PcapSource::open(path)
                     .with_context(|| format!("Failed to open pcap file {}", path.display()))?;
                 Ok(Self {
+                    name: path.display().to_string(),
                     flow_type,
                     options,
                     source: Box::new(source),
                     ends_on_error: true,
+                    undecoded: Undecoded::default(),
                 })
             }
             Input::Listen {
@@ -83,26 +123,35 @@ impl Feed {
                 options,
             } => {
                 let source = UdpSource::bind(addr)
-                    .and_then(|source| source.with_read_timeout(Some(CHUNK_FLUSH_TIMEOUT)))
+                    .with_context(|| format!("Failed to bind to {addr}"))?
+                    .with_read_timeout(Some(CHUNK_FLUSH_TIMEOUT))
                     .and_then(|source| source.with_recv_buffer_size(recv_buffer))
-                    .with_context(|| format!("Failed to bind to {addr}"))?;
-                let granted = source.recv_buffer_size().unwrap_or(0);
+                    .with_context(|| format!("Failed to set up the socket on {addr}"))?;
+                let name = source.socket().local_addr()?.to_string();
+                let reported = source.recv_buffer_size()?;
+                // Linux reports twice what it grants: the other half is for
+                // its own bookkeeping (socket(7)).
+                let granted = if cfg!(target_os = "linux") {
+                    reported / 2
+                } else {
+                    reported
+                };
                 if granted < recv_buffer {
                     warn!(
                         "Receive buffer limited to {granted} bytes by the system; raise its limit (net.core.rmem_max on Linux) to get {recv_buffer}"
                     );
                 }
                 info!(
-                    "Listening for {} data on {} (receive buffer {} bytes)",
+                    "Listening for {} data on {name} (receive buffer {granted} bytes)",
                     flow_type.name(),
-                    source.socket().local_addr()?,
-                    granted
                 );
                 Ok(Self {
+                    name,
                     flow_type,
                     options,
                     source: Box::new(source),
                     ends_on_error: false,
+                    undecoded: Undecoded::default(),
                 })
             }
         }
@@ -118,18 +167,23 @@ pub struct Decoding {
     pub extra_fields: ExtraFields,
 }
 
-/// A thread the ingest threads feed is gone.
-struct Downstream;
+/// Why ingest stopped before the end of its input.
+enum Stopped {
+    /// A thread the ingest threads feed is gone.
+    Downstream,
+    /// The rest of the input cannot be read.
+    Unreadable(io::Error),
+}
 
-impl From<EncoderGone> for Downstream {
+impl From<EncoderGone> for Stopped {
     fn from(_: EncoderGone) -> Self {
-        Self
+        Self::Downstream
     }
 }
 
-impl From<DetectionGone> for Downstream {
+impl From<DetectionGone> for Stopped {
     fn from(_: DetectionGone) -> Self {
-        Self
+        Self::Downstream
     }
 }
 
@@ -144,13 +198,15 @@ pub struct Ingest {
 }
 
 impl Ingest {
-    pub fn spawn(self, index: usize) -> io::Result<thread::JoinHandle<()>> {
+    /// The thread returns the error, already logged, that kept it from
+    /// reading its input to the end.
+    pub fn spawn(self, index: usize) -> io::Result<thread::JoinHandle<io::Result<()>>> {
         thread::Builder::new()
             .name(format!("ingest-{index}"))
             .spawn(move || self.run())
     }
 
-    fn run(mut self) {
+    fn run(mut self) -> io::Result<()> {
         let _stop = StopOnPanic(self.shutdown.clone());
         let per_port = self.feed.options.per_port;
         let result = match self.feed.flow_type {
@@ -163,14 +219,31 @@ impl Ingest {
             }
             FlowType::Sflow => self.collect(&mut SflowProcessor::default().with_per_port(per_port)),
         };
-        // Without the encoder nothing more is written, and without detection
-        // no alert is raised; stop the other sources too.
-        if let Err(Downstream) = result {
-            self.shutdown.request();
+
+        let name = &self.feed.name;
+        self.feed.undecoded.log_rest(name);
+        let skipped = self.feed.source.skipped();
+        if skipped > 0 {
+            warn!(
+                "Skipped {skipped} packets of {name}: their link type or pcapng block type is not supported"
+            );
+        }
+        match result {
+            Ok(()) => Ok(()),
+            // Without the encoder nothing more is written, and without
+            // detection no alert is raised; stop the other sources too.
+            Err(Stopped::Downstream) => {
+                self.shutdown.request();
+                Ok(())
+            }
+            Err(Stopped::Unreadable(e)) => {
+                error!("Failed to read the rest of {name}: {e}");
+                Err(e)
+            }
         }
     }
 
-    fn collect<P: Processor>(&mut self, processor: &mut P) -> Result<(), Downstream>
+    fn collect<P: Processor>(&mut self, processor: &mut P) -> Result<(), Stopped>
     where
         P::Packet: Serialize,
     {
@@ -181,20 +254,18 @@ impl Ingest {
         while !self.shutdown.requested() {
             let received = self.feed.source.recv();
             if failing && received.is_ok() {
-                info!("Receiving recovered");
+                info!("Receiving on {} recovered", self.feed.name);
                 failing = false;
             }
             let datagram = match received {
                 Ok(Recv::Datagram(datagram)) => Some(datagram),
                 Ok(Recv::Timeout) => None,
                 Ok(Recv::End) => break,
+                Err(e) if self.feed.ends_on_error => return Err(Stopped::Unreadable(e)),
                 Err(e) => {
                     if !failing {
-                        error!("Failed to receive: {e}");
+                        error!("Failed to receive on {}: {e}", self.feed.name);
                         failing = true;
-                    }
-                    if self.feed.ends_on_error {
-                        break;
                     }
                     // Unlike a timeout, an error returns at once; without a
                     // pause, one that lasts would keep a core busy.
@@ -225,7 +296,10 @@ impl Ingest {
                         self.output.push_raw(&packet, summary.flows)?;
                         Ok(summary)
                     }
-                    Err(error) => Err(error),
+                    Err(error) => {
+                        self.output.flush_if_due()?;
+                        Err(error)
+                    }
                 },
                 OutputFormat::Common => {
                     let mut observed = Ok(());
@@ -250,17 +324,16 @@ impl Ingest {
 
             match processed {
                 Ok(summary) => exporters.record_packet(src, payload.len(), &summary),
-                Err(ReadError::Parse { flow_type, .. }) => {
-                    exporters.record_parse_error(src, flow_type.name(), payload.len());
+                Err(error) => {
+                    match error {
+                        ReadError::Parse { flow_type, .. } => {
+                            exporters.record_parse_error(src, flow_type.name(), payload.len());
+                        }
+                        _ => exporters.record_unknown_version(src, payload.len()),
+                    }
+                    self.feed.undecoded.log(&self.feed.name, from, &error);
                 }
-                Err(_) => exporters.record_unknown_version(src, payload.len()),
             }
-        }
-        let skipped = self.feed.source.skipped();
-        if skipped > 0 {
-            warn!(
-                "Skipped {skipped} packets of the capture: their link type or pcapng block type is not supported"
-            );
         }
         Ok(())
     }
@@ -313,10 +386,12 @@ mod tests {
         let output = Pipeline::spawn(sink, vec![], enrichment, metrics.output.clone()).unwrap();
         let ingest = Ingest {
             feed: Feed {
+                name: "fake".into(),
                 flow_type: FlowType::Netflow,
                 options: InputOptions::default(),
                 source: Box::new(Fake(0, recv)),
                 ends_on_error: false,
+                undecoded: Undecoded::default(),
             },
             decoding: Decoding {
                 format: OutputFormat::Common,

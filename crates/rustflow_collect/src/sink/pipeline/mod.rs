@@ -165,7 +165,17 @@ impl Producer {
     }
 
     fn send_if_ready(&mut self, records: usize) -> Result<(), EncoderGone> {
-        if records >= CHUNK_RECORDS || self.chunk_started.elapsed() >= CHUNK_FLUSH_TIMEOUT {
+        if records >= CHUNK_RECORDS {
+            self.flush()
+        } else {
+            self.flush_if_due()
+        }
+    }
+
+    /// Send what is buffered if it has waited long enough. A push does this
+    /// itself; datagrams that give nothing to push must not hold it back.
+    pub fn flush_if_due(&mut self) -> Result<(), EncoderGone> {
+        if self.chunk_started.elapsed() >= CHUNK_FLUSH_TIMEOUT {
             self.flush()?;
         }
         Ok(())

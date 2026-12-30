@@ -207,9 +207,12 @@ pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
         })
         .collect::<io::Result<_>>()
         .context("Failed to start an ingest thread")?;
-    let mut panicked = false;
+    let (mut panicked, mut unreadable) = (false, false);
     for thread in threads {
-        panicked |= thread.join().is_err();
+        match thread.join() {
+            Ok(read) => unreadable |= read.is_err(),
+            Err(_) => panicked = true,
+        }
     }
 
     output.drain().context("Failed to finalize output")?;
@@ -220,6 +223,9 @@ pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
     }
     if panicked {
         bail!("An ingest thread panicked");
+    }
+    if unreadable {
+        bail!("Not every input could be read to its end");
     }
     Ok(())
 }

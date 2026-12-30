@@ -60,6 +60,9 @@ rustflow collect --input sflow+pcap:///var/captures/sflow.pcap
 You can use both kinds of input in one command. RustFlow reads the file on
 its own thread while the sockets continue listening.
 
+If a capture is cut off or damaged, RustFlow writes the flows before the
+damage and finishes the other inputs. It then exits with an error.
+
 ## Output
 
 By default, the collector writes each decoded packet to stdout as one line
@@ -303,12 +306,20 @@ Each has a `type` and a `source_ip` label.
 
 | Counter                    | What it counts                                                                                              |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `parse_errors_total`       | Datagrams that couldn't be parsed.                                                                          |
+| `parse_errors_total`       | Datagrams that couldn't be parsed. The log says why.                                                        |
 | `undecoded_sets_total`     | NetFlow v9 and IPFIX data sets without a matching template.                                                 |
 | `undecoded_samples_total`  | sFlow samples in a standard format whose data doesn't follow it.                                            |
 | `sequence_missing_total`   | Flows (NetFlow v5), records (IPFIX), or datagrams (NetFlow v9 and sFlow) that the sequence numbers skipped. |
 | `sequence_recovered_total` | What arrived late out of the missing. Subtract it to estimate the loss.                                     |
 | `sequence_restarts_total`  | Times an exporter's sequence numbers started over.                                                          |
+
+Datagrams too short to hold a version, or of a version the input's protocol
+doesn't have, are counted in `unknown_version_total`, which has only a
+`source_ip` label. An sFlow exporter that sends to a NetFlow input ends up
+there.
+
+RustFlow also logs why a datagram couldn't be decoded, at most once a
+minute for each input. The next message says how many more there were.
 
 ## CLI options
 
