@@ -4,12 +4,11 @@ use std::ops::Range;
 use jiff::Timestamp;
 use rustflow_core::common_flow::CommonFlow;
 
-use super::Serialization;
 use super::destination::{Destination, Opened, PendingRename};
-use super::encoder::Encoder;
 use super::expire::Expirer;
 use super::hook::{FileHook, Job};
 use super::metrics::{CountingWriter, OutputMetrics};
+use crate::encoder::{Encoder, Serialization};
 use crate::field::Value;
 use crate::schema::Schema;
 

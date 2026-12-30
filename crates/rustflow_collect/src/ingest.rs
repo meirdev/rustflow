@@ -18,10 +18,9 @@ use rustflow_core::reader::{
 use rustflow_detect::{DetectionGone, Probe};
 use serde::Serialize;
 
-use crate::args::{Input, InputSource, ProtocolFamily};
+use crate::args::{Input, InputSource, OutputFormat, ProtocolFamily};
 use crate::metrics::{ExporterMetrics, Metrics};
-use crate::sink::OutputFormat;
-use crate::sink::pipeline::{CHUNK_FLUSH_TIMEOUT, EncoderGone, Producer};
+use crate::pipeline::{CHUNK_FLUSH_TIMEOUT, EncoderGone, Producer};
 
 /// Ends every input on its next read, so the pipeline can drain:
 /// requested on Ctrl-C or SIGTERM, or when a thread the collector needs is
@@ -329,10 +328,11 @@ mod tests {
     use rustflow_core::reader::Datagram;
 
     use super::*;
+    use crate::encoder::Serialization;
     use crate::enrich::EnrichmentEngine;
+    use crate::pipeline::Pipeline;
     use crate::schema::Schema;
-    use crate::sink::pipeline::Pipeline;
-    use crate::sink::{Destination, RotatingSink, Serialization};
+    use crate::sink::{Destination, RotatingSink};
 
     /// A source that calls a function with the number of the receive.
     struct Fake<F>(usize, F);

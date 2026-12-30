@@ -7,7 +7,7 @@ use std::net::IpAddr;
 
 use rustflow_core::mac_address::MacAddress;
 
-use crate::sink::encoder::text::Text;
+use crate::text::Text;
 
 /// The kind of an added field's values, which is how they are written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

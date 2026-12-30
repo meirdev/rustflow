@@ -14,10 +14,11 @@ use rustflow_core::common_flow::CommonFlow;
 use serde::Serialize;
 pub use timer::FlushTimer;
 
+use crate::encoder::Serialization;
 use crate::enrich::EnrichmentEngine;
 use crate::extra_field;
 use crate::field::Kind;
-use crate::sink::{OutputMetrics, RotatingSink, Serialization};
+use crate::sink::{OutputMetrics, RotatingSink};
 
 /// How often buffered output is pushed out when flows trickle in too slowly
 /// to fill the write buffer.

@@ -1,12 +1,15 @@
 mod args;
+mod encoder;
 mod enrich;
 mod extra_field;
 mod field;
 mod ie_mapping;
 mod ingest;
 mod metrics;
+mod pipeline;
 mod schema;
 mod sink;
+mod text;
 
 use std::io;
 use std::path::Path;
@@ -16,19 +19,19 @@ use std::sync::atomic::AtomicBool;
 use anyhow::{Context, Result, bail};
 pub use args::CollectArgs;
 use args::InputSource;
+use encoder::Serialization;
 use enrich::config::DEFAULT_DEBOUNCE;
 use enrich::table::reload::{ReloadDriver, ReloadEvent, ReloadGuard, ReloadPolicy};
 use enrich::{EnrichmentEngine, parse_enrich_arg};
 use field::Field;
 use ingest::{Decoding, Feed, Ingest, Shutdown};
 use log::{error, info};
+use pipeline::Pipeline;
 use prometheus_client::metrics::counter::Counter;
 use rustflow_core::common_flow::ExtraFields;
 use rustflow_core::information_element::Registry;
 use rustflow_detect::{AlertCommand, Detection, Reloader, Rules};
 use schema::Schema;
-use sink::Serialization;
-use sink::pipeline::Pipeline;
 
 fn load_ie_registry(path: Option<&Path>) -> Result<Registry> {
     let mut registry = Registry::iana();

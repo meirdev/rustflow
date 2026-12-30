@@ -3,10 +3,10 @@ use std::io::{self, BufWriter, Write};
 use rustflow_core::common_flow::CommonFlow;
 use rustflow_core::for_each_flow_field;
 
-use super::text::Text;
 use super::{Encoder, WRITE_BUFFER_BYTES, Writer};
 use crate::field::Value;
 use crate::schema::{FlowFields, Schema};
+use crate::text::Text;
 
 /// Newline-delimited JSON, one object per record, with a member for each
 /// field that has a value.

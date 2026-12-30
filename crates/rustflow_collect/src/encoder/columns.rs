@@ -10,9 +10,9 @@ use arrow_schema::{DataType, Field, Schema as ArrowSchema, TimeUnit};
 use rustflow_core::common_flow::CommonFlow;
 use rustflow_core::for_each_flow_field;
 
-use super::text::Text;
 use crate::field::{Kind, Value};
 use crate::schema::{FlowFields, Schema};
+use crate::text::Text;
 
 /// Rows per record batch when nothing flushes earlier.
 pub const BATCH_ROWS: usize = 32_768;

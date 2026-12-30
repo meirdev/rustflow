@@ -8,10 +8,9 @@ use clap::Args as ClapArgs;
 use rustflow_core::duration;
 use rustflow_detect::AlertCommand;
 
+use crate::encoder::Serialization;
 use crate::extra_field::ExtraFieldArg;
-use crate::sink::{
-    LEVEL_3_MINUTES, MAX_PARTITION_LEVEL, OutputFormat, Partitioning, Serialization, SinkConfig,
-};
+use crate::sink::{LEVEL_3_MINUTES, MAX_PARTITION_LEVEL, Partitioning, SinkConfig};
 
 /// Arguments for the `collect` subcommand.
 #[derive(ClapArgs)]
@@ -176,6 +175,14 @@ pub struct CollectArgs {
     /// whitespace, without a shell: `/usr/local/bin/notify --to ops`
     #[arg(long, value_name = "COMMAND", requires = "detect")]
     pub(crate) alert_exec: Option<AlertCommand>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum OutputFormat {
+    /// Each packet, in the structure of its protocol.
+    Raw,
+    /// Each flow, in one structure for every protocol.
+    Common,
 }
 
 /// The protocol of an input, whatever its version.
