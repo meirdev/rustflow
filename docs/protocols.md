@@ -78,8 +78,8 @@ RFC named beside them.
   text form.
 - **Elements that only `--ie-mapping` or a type record defines** appear in
   raw output by number, such as `32473/5`, not by name (RFC 7373 3).
-- **Malformed messages** are counted in the metrics but not logged (RFC 7011
-  9.1).
+- **Malformed messages** are all counted in the metrics, but the log explains
+  at most one a minute for each input (RFC 7011 9.1).
 
 ### Where the specification leaves it open
 
@@ -97,5 +97,5 @@ RFC named beside them.
 - **A template with an ID below 256**, or 1 to 3 stray octets after the last
   set, discards the whole IPFIX message.
 - **An `--ie-mapping` definition** can replace that of an IANA element.
-  RustFlow doesn't warn about it.
+  RustFlow logs a warning when it does.
 - **Data after the end of an IPFIX message** in the same datagram is ignored.

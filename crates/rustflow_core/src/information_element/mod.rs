@@ -163,7 +163,7 @@ impl fmt::Display for ElementId {
     }
 }
 
-// The high bit of the 16-bit wire field is the enterprise flag,
+// In IPFIX, the high bit of the 16-bit wire field is the enterprise flag,
 // leaving 15 bits for the Information Element ID.
 const MAX_ELEMENT_ID: u16 = 0x7fff;
 
@@ -172,7 +172,11 @@ pub struct InvalidElementId(pub u16);
 
 impl fmt::Display for InvalidElementId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "element ID {} does not fit in 15 bits", self.0)
+        write!(
+            f,
+            "element ID {} of an enterprise does not fit in 15 bits",
+            self.0
+        )
     }
 }
 
@@ -189,8 +193,11 @@ impl ElementId {
         self.to_string().into()
     }
 
+    /// An enterprise's IDs have 15 bits. Without one, `id` can also be a
+    /// NetFlow v9 field type, which has all 16: Cisco's firewalls send some
+    /// above 32767.
     pub const fn new(enterprise: Option<u32>, id: u16) -> Result<Self, InvalidElementId> {
-        if id > MAX_ELEMENT_ID {
+        if enterprise.is_some() && id > MAX_ELEMENT_ID {
             return Err(InvalidElementId(id));
         }
         Ok(Self { enterprise, id })
@@ -212,10 +219,11 @@ impl ElementId {
 
     /// Used for the built-in IANA elements (see the `iana` module).
     pub(crate) const fn iana(id: u16) -> Self {
-        match Self::new(None, id) {
-            Ok(element) => element,
-            Err(_) => panic!("IANA Information Element ID exceeds 15 bits"),
-        }
+        assert!(
+            id <= MAX_ELEMENT_ID,
+            "IANA Information Element ID exceeds 15 bits"
+        );
+        Self::new_unchecked(None, id)
     }
 }
 

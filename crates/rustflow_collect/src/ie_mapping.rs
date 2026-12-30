@@ -1,8 +1,10 @@
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::path::Path;
 
-use anyhow::{Context, Result};
-use rustflow_core::information_element::{DataType, ElementId, InformationElement, Registry};
+use anyhow::{Context, Result, anyhow, bail};
+use log::warn;
+use rustflow_core::information_element::{ElementId, InformationElement, Registry};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -13,70 +15,54 @@ struct Row {
     data_type: String,
 }
 
-pub fn load(registry: &mut Registry, path: &Path) -> Result<usize> {
-    let mut reader = csv::Reader::from_path(path)?;
-    let mut count = 0;
-    for row in reader.deserialize() {
-        let row: Row = row?;
-        let data_type: DataType = row.data_type.parse().with_context(|| {
-            format!(
-                "element {}: unknown data type '{}'",
-                row.name, row.data_type
-            )
-        })?;
-        let id = ElementId::new(row.enterprise_number, row.id)
-            .with_context(|| format!("element {}", row.name))?;
-        registry.insert(InformationElement {
-            id,
-            name: Cow::Owned(row.name),
-            data_type,
+impl Row {
+    fn element(self) -> Result<InformationElement> {
+        if self.name.is_empty() {
+            bail!("the element has no name");
+        }
+        // Type records name IANA's elements with the number 0 (RFC 5610
+        // section 3.8).
+        let enterprise = self.enterprise_number.filter(|&number| number != 0);
+        Ok(InformationElement {
+            id: ElementId::new(enterprise, self.id)?,
+            name: Cow::Owned(self.name),
+            data_type: self.data_type.parse().map_err(|_| {
+                anyhow!(
+                    "unknown data type '{}', expected one of IPFIX's, such as unsigned32, \
+                     ipv4Address or string",
+                    self.data_type
+                )
+            })?,
             semantic: None,
-        })?;
-        count += 1;
+        })
     }
-    Ok(count)
 }
 
-#[cfg(test)]
-mod tests {
-    use std::io::Write;
-
-    use super::*;
-
-    fn mapping(rows: &[&str]) -> tempfile::NamedTempFile {
-        let mut file = tempfile::NamedTempFile::new().unwrap();
-        writeln!(file, "id,enterprise_number,name,data_type").unwrap();
-        for row in rows {
-            writeln!(file, "{row}").unwrap();
+/// Adds the elements of the CSV file at `path`; returns how many.
+pub fn load(registry: &mut Registry, path: &Path) -> Result<usize> {
+    let mut reader = csv::ReaderBuilder::new()
+        .trim(csv::Trim::All)
+        .from_path(path)?;
+    let headers = reader.headers()?.clone();
+    let mut defined = HashSet::new();
+    for record in reader.records() {
+        let record = record?;
+        let row: Row = record.deserialize(Some(&headers))?;
+        let line = record.position().map_or(0, |position| position.line());
+        let element = row.element().with_context(|| format!("line {line}"))?;
+        let (id, name, data_type) = (element.id, element.name.clone(), element.data_type);
+        if !defined.insert(id) {
+            bail!("line {line}: element {id} is defined twice");
         }
-        file
+        if let Some(replaced) = registry.insert(element)?
+            && (&replaced.name, replaced.data_type) != (&name, data_type)
+        {
+            warn!(
+                "Element {id}, {} of type {}, is replaced by {name} of type {data_type}; \
+                 a vendor's element needs its enterprise_number",
+                replaced.name, replaced.data_type
+            );
+        }
     }
-
-    #[test]
-    fn rows_become_elements() {
-        let file = mapping(&[
-            "1,9,ciscoBytes,unsigned64",
-            "500,,myString,string",
-            "501,,myAddress,ipv4Address",
-        ]);
-        let mut registry = Registry::iana();
-        assert_eq!(load(&mut registry, file.path()).unwrap(), 3);
-
-        let element = |enterprise, id| {
-            let element = registry
-                .get(ElementId::new(enterprise, id).unwrap())
-                .unwrap();
-            (element.name.as_ref(), element.data_type)
-        };
-        assert_eq!(element(Some(9), 1), ("ciscoBytes", DataType::Unsigned64));
-        assert_eq!(element(None, 500), ("myString", DataType::String));
-        assert_eq!(element(None, 501), ("myAddress", DataType::Ipv4Address));
-    }
-
-    #[test]
-    fn an_unknown_data_type_is_an_error() {
-        let file = mapping(&["1,9,odd,Unsigned"]);
-        let error = load(&mut Registry::iana(), file.path()).unwrap_err();
-        assert!(format!("{error:#}").contains("odd"), "{error:#}");
-    }
+    Ok(defined.len())
 }

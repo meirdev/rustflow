@@ -97,6 +97,14 @@ rustflow collect \
   --ie-mapping ie-mapping.csv
 ```
 
+Use the type names of IPFIX, such as `unsigned64`, `ipv4Address`, or `string`.
+
+Leave `enterprise_number` empty for NetFlow v9 fields, including those with
+IDs above 32767, such as 40000 for the user name from a Cisco ASA firewall.
+**Always fill it in for a vendor's IPFIX element.** Without it, the row
+replaces the standard element with the same ID. RustFlow logs a warning when
+that happens.
+
 Exporters can also describe their elements in type records
 ([RFC 5610](https://datatracker.ietf.org/doc/html/rfc5610)). RustFlow uses
 a type record only if neither the built-in registry nor your CSV defines

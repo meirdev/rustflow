@@ -55,13 +55,19 @@ impl Schema {
         let mut taken = HashSet::new();
         for field in fields {
             let Some(number) = field.number else { continue };
-            if !(FIRST_ADDED_NUMBER..=MAX_NUMBER).contains(&number)
-                || RESERVED_NUMBERS.contains(&number)
-            {
+            if !(FIRST_ADDED_NUMBER..=MAX_NUMBER).contains(&number) {
                 bail!(
                     "Field '{}': number {number} is not between {FIRST_ADDED_NUMBER} and \
-                     {MAX_NUMBER}, or is one of the reserved {RESERVED_NUMBERS:?}",
+                     {MAX_NUMBER}",
                     field.name
+                );
+            }
+            if RESERVED_NUMBERS.contains(&number) {
+                bail!(
+                    "Field '{}': number {number} is one that protobuf reserves, {} to {}",
+                    field.name,
+                    RESERVED_NUMBERS.start(),
+                    RESERVED_NUMBERS.end()
                 );
             }
             if !taken.insert(number) {
