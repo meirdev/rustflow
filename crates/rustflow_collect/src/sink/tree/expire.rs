@@ -9,9 +9,9 @@ use std::{fs, io};
 use jiff::Timestamp;
 use log::{error, info};
 
-use super::OutputMetrics;
 use super::hook::{FileHook, Job};
 use super::layout::Layout;
+use crate::sink::OutputMetrics;
 
 /// Which files in an output tree are old enough to go.
 ///
@@ -21,8 +21,6 @@ use super::layout::Layout;
 /// removed too; the root never is.
 pub struct Expiry {
     pub layout: Layout,
-    /// How long a window is.
-    pub interval: Duration,
     /// Counted from the end of the window, about when the file is complete
     /// and `-x` starts on it.
     pub max_age: Duration,
@@ -41,9 +39,9 @@ pub struct Outcome {
 impl Expiry {
     /// Removes every file whose window ended before `now - max_age`.
     pub fn run(&self, now: Timestamp) -> Outcome {
-        let cutoff = now.as_second() - (self.max_age + self.interval).as_secs() as i64;
         let mut outcome = Outcome::default();
-        let old = self.layout.before(cutoff);
+        let expired = now.as_second() - self.max_age.as_secs() as i64;
+        let old = self.layout.ended_before(expired);
         for entry in old.files {
             match remove_file(&entry.path) {
                 Ok(()) => {
@@ -103,7 +101,7 @@ pub struct Expirer {
 
 impl Expirer {
     pub fn spawn(expiry: Expiry, metrics: &OutputMetrics) -> io::Result<Self> {
-        let every = sweep_every(expiry.max_age, expiry.interval);
+        let every = sweep_every(expiry.max_age, expiry.layout.interval);
         let metrics = metrics.clone();
         let (tx, rx) = mpsc::channel();
         let worker = thread::Builder::new()
@@ -153,13 +151,12 @@ mod tests {
     use std::fs::File;
 
     use super::*;
-    use crate::sink::hook::Hook;
-    use crate::sink::layout::tests::{plain, stamp};
+    use crate::sink::tree::hook::Hook;
+    use crate::sink::tree::layout::tests::{plain, stamp};
 
     fn expiry(root: &Path, max_age: Duration) -> Expiry {
         Expiry {
             layout: plain(root),
-            interval: Duration::from_secs(300),
             max_age,
             hook: None,
         }

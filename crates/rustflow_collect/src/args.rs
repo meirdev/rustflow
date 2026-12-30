@@ -10,7 +10,7 @@ use rustflow_detect::AlertCommand;
 
 use crate::encoder::Serialization;
 use crate::extra_field::ExtraFieldArg;
-use crate::sink::{LEVEL_3_MINUTES, MAX_PARTITION_LEVEL, Partitioning, SinkConfig};
+use crate::sink::{LEVEL_3_MINUTES, Layout, MAX_PARTITION_LEVEL, Output, Partitioning, TreeConfig};
 
 /// Arguments for the `collect` subcommand.
 #[derive(ClapArgs)]
@@ -323,22 +323,30 @@ impl CollectArgs {
         Ok(())
     }
 
-    pub(crate) fn sink_config(&self) -> SinkConfig {
-        SinkConfig {
-            path: self.output.clone(),
-            serialization: self.serialization,
-            interval: self.interval,
-            level: self.level.unwrap_or(0),
-            partitioning: if self.hive {
-                Partitioning::Hive
-            } else {
-                Partitioning::Plain
+    pub(crate) fn output(&self) -> Output {
+        let Some(path) = &self.output else {
+            return Output::Stdout;
+        };
+        let Some(interval) = self.interval else {
+            return Output::File(path.clone());
+        };
+        Output::Tree(TreeConfig {
+            layout: Layout {
+                root: path.clone(),
+                prefix: self.prefix.clone(),
+                extension: self.serialization.extension().into(),
+                interval,
+                level: self.level.unwrap_or(0),
+                partitioning: if self.hive {
+                    Partitioning::Hive
+                } else {
+                    Partitioning::Plain
+                },
             },
-            prefix: self.prefix.clone(),
             exec: self.exec.clone(),
             expire: self.expire,
             expire_exec: self.expire_exec.clone(),
-        }
+        })
     }
 }
 

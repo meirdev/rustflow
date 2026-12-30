@@ -13,8 +13,8 @@ use jiff::Timestamp;
 use log::{error, info};
 use rustflow_detect::is_runnable;
 
-use super::OutputMetrics;
 use super::layout::STAMP_FORMAT;
+use crate::sink::OutputMetrics;
 
 /// Commands running at once; the rest wait in order.
 const MAX_RUNNING: usize = 8;

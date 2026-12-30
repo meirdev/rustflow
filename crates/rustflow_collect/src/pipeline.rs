@@ -1,28 +1,24 @@
 //! The pipeline between the ingest threads and the encoder thread: decoded
 //! flows, or raw packets already serialized, cross it in chunks.
 
-pub mod errors;
-pub mod timer;
-
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use std::{io, thread};
 
-pub use errors::SinkErrors;
 use jiff::Timestamp;
+use prometheus_client::metrics::counter::Counter;
 use rustflow_core::common_flow::CommonFlow;
 use serde::Serialize;
-pub use timer::FlushTimer;
 
 use crate::encoder::Serialization;
 use crate::enrich::EnrichmentEngine;
 use crate::extra_field;
 use crate::field::Kind;
-use crate::sink::{OutputMetrics, RotatingSink};
+use crate::sink::Sink;
 
 /// How often buffered output is pushed out when flows trickle in too slowly
 /// to fill the write buffer.
-pub const FLUSH_INTERVAL: Duration = Duration::from_millis(250);
+const FLUSH_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Records accumulated per channel send. Per-packet sends (mutex + condvar
 /// per packet) measurably dominate the pipeline's overhead; chunking
@@ -43,7 +39,7 @@ const PIPELINE_DEPTH: usize = 1024;
 
 /// What crosses the channel: decoded flows for `--format common`, or the
 /// JSON lines the ingest thread wrote for `--format raw`.
-pub enum Chunk {
+enum Chunk {
     Flows(Vec<CommonFlow>),
     /// JSON lines, and the flows the packets they hold carry.
     Raw {
@@ -66,12 +62,12 @@ pub struct Pipeline {
 impl Pipeline {
     /// Spawn the encoder thread: it owns enrichment + serialization + writing,
     /// so the ingest threads only decode. `extra` are the kinds of the
-    /// extra fields.
+    /// extra fields; `written` counts the flows handed to the sink.
     pub fn spawn(
-        sink: RotatingSink,
+        sink: Sink,
         extra: Vec<Kind>,
         enrichment: EnrichmentEngine,
-        metrics: OutputMetrics,
+        written: Counter,
     ) -> io::Result<Self> {
         let discard = sink.serialization() == Serialization::Discard;
         let (tx, rx) = mpsc::sync_channel::<Chunk>(PIPELINE_DEPTH);
@@ -79,7 +75,7 @@ impl Pipeline {
         // is finished; for parquet that includes the footer.
         let handle = thread::Builder::new()
             .name("encoder".into())
-            .spawn(move || encoder_loop(rx, sink, &extra, &enrichment, &metrics))?;
+            .spawn(move || encoder_loop(rx, sink, &extra, &enrichment, &written))?;
         Ok(Self {
             tx,
             handle,
@@ -215,21 +211,20 @@ impl Drop for Producer {
 ///
 /// A flow is written with the values of its added fields: those of the
 /// extra fields, which are of the kinds `extra`, then the enrichment's.
-pub fn encoder_loop(
+fn encoder_loop(
     rx: Receiver<Chunk>,
-    mut sink: RotatingSink,
+    mut sink: Sink,
     extra: &[Kind],
     enrichment: &EnrichmentEngine,
-    metrics: &OutputMetrics,
+    written: &Counter,
 ) -> io::Result<()> {
     let added_fields = extra.len() + enrichment.output_fields().len();
-    let mut errors = SinkErrors::new(metrics);
     let mut timer = FlushTimer::new(FLUSH_INTERVAL);
 
     loop {
         match rx.recv_timeout(timer.remaining()) {
             Ok(chunk) => {
-                errors.rotate(sink.rotate_if_due(Timestamp::now()));
+                sink.rotate_if_due(Timestamp::now());
                 match chunk {
                     Chunk::Flows(flows) => {
                         let tables = enrichment.snapshot();
@@ -240,13 +235,13 @@ pub fn encoder_loop(
                             let (extra_values, enriched) = added.split_at_mut(extra.len());
                             extra_field::read(flow, extra, extra_values);
                             tables.enrich(flow, extra_values, enriched);
-                            errors.write(sink.write(flow, &added));
+                            sink.write(flow, &added);
                         }
-                        metrics.flows.inc_by(flows.len() as u64);
+                        written.inc_by(flows.len() as u64);
                     }
                     Chunk::Raw { lines, flows } => {
-                        errors.write(sink.write_raw(&lines));
-                        metrics.flows.inc_by(flows as u64);
+                        sink.write_raw(&lines);
+                        written.inc_by(flows as u64);
                     }
                 }
             }
@@ -254,9 +249,46 @@ pub fn encoder_loop(
             Err(RecvTimeoutError::Disconnected) => break,
         }
         if timer.due() {
-            errors.rotate(sink.rotate_if_due(Timestamp::now()));
-            errors.flush(sink.flush());
+            sink.rotate_if_due(Timestamp::now());
+            sink.flush();
         }
     }
     sink.finish()
+}
+
+/// A deadline that fires once per interval however often it is polled.
+/// `recv_timeout(interval)` alone restarts its clock on every message, so a
+/// steady trickle would never flush.
+struct FlushTimer {
+    next: Instant,
+    interval: Duration,
+}
+
+impl FlushTimer {
+    fn new(interval: Duration) -> Self {
+        Self {
+            next: Instant::now() + interval,
+            interval,
+        }
+    }
+
+    fn remaining(&self) -> Duration {
+        self.next.saturating_duration_since(Instant::now())
+    }
+
+    fn due(&mut self) -> bool {
+        let now = Instant::now();
+        if now < self.next {
+            return false;
+        }
+        // One interval after the previous deadline, so the cadence does not
+        // drift under load; after a longer stall, one interval from now.
+        let anchored = self.next + self.interval;
+        self.next = if anchored > now {
+            anchored
+        } else {
+            now + self.interval
+        };
+        true
+    }
 }

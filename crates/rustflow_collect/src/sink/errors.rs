@@ -3,7 +3,7 @@ use std::io;
 use log::{error, info};
 use prometheus_client::metrics::counter::Counter;
 
-use crate::sink::OutputMetrics;
+use super::OutputMetrics;
 
 /// Counts every failure but logs only on a change of state, so a broken
 /// disk produces two log lines and not one per record. Each operation has

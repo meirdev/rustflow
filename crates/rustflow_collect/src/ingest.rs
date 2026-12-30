@@ -332,7 +332,7 @@ mod tests {
     use crate::enrich::EnrichmentEngine;
     use crate::pipeline::Pipeline;
     use crate::schema::Schema;
-    use crate::sink::{Destination, RotatingSink};
+    use crate::sink::{Output, Sink};
 
     /// A source that calls a function with the number of the receive.
     struct Fake<F>(usize, F);
@@ -351,16 +351,17 @@ mod tests {
         shutdown: &Shutdown,
         recv: impl FnMut(usize) -> io::Result<Recv<'static>> + Send + 'static,
     ) -> bool {
-        let sink = RotatingSink::open(
+        let schema = Schema::new(&[]).unwrap();
+        let sink = Sink::open(
+            Output::Stdout,
             Serialization::Discard,
-            Destination::Null,
-            Schema::new(&[]).unwrap(),
-            metrics.output.clone(),
-            Timestamp::now(),
+            schema,
+            &metrics.output,
         )
         .unwrap();
         let enrichment = EnrichmentEngine::new(metrics.enrichment.clone());
-        let output = Pipeline::spawn(sink, vec![], enrichment, metrics.output.clone()).unwrap();
+        let output =
+            Pipeline::spawn(sink, vec![], enrichment, metrics.output.flows.clone()).unwrap();
         let ingest = Ingest {
             feed: Feed {
                 name: "fake".into(),

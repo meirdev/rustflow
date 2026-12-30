@@ -2,7 +2,9 @@
 //! and which files and directories in it are the collector's own.
 
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff::civil::DateTime;
@@ -60,13 +62,15 @@ impl Partitioning {
 pub const STAMP_FORMAT: &str = "%Y%m%dT%H%M%SZ";
 
 /// One output tree, as `--output`, `--prefix`, `--serialization`,
-/// `--level` and `--hive` describe it. Files are recognised by name alone:
-/// see [`Layout::name`].
+/// `--interval`, `--level` and `--hive` describe it. Files are recognised by
+/// name alone: see [`Layout::name`].
 #[derive(Clone, Debug)]
 pub struct Layout {
     pub root: PathBuf,
     pub prefix: String,
     pub extension: String,
+    /// How long the window of a file is, in whole seconds.
+    pub interval: Duration,
     pub level: u8,
     pub partitioning: Partitioning,
 }
@@ -81,7 +85,7 @@ pub struct Entry {
     pub temporary: bool,
 }
 
-/// What [`Layout::before`] finds.
+/// What [`Layout::ended_before`] finds.
 #[derive(Debug, Default)]
 pub struct Old {
     pub files: Vec<Entry>,
@@ -90,6 +94,19 @@ pub struct Old {
 }
 
 impl Layout {
+    fn interval_secs(&self) -> i64 {
+        self.interval.as_secs() as i64
+    }
+
+    /// The window `now` is in. Windows are aligned to the epoch, so that
+    /// they start on round times, e.g. the top of every hour for `1h`.
+    pub fn window(&self, now: Timestamp) -> Range<Timestamp> {
+        let interval = self.interval_secs();
+        let start = now.as_second().div_euclid(interval) * interval;
+        let time = |second, otherwise| Timestamp::from_second(second).unwrap_or(otherwise);
+        time(start, now)..time(start + interval, Timestamp::MAX)
+    }
+
     /// The file holding the interval window starting at `stamp`:
     /// `<prefix>-<window start>.<extension>` under the level's directory.
     pub fn path_for(&self, stamp: Timestamp) -> PathBuf {
@@ -106,17 +123,17 @@ impl Layout {
         self.root.join(dir.to_string()).join(name)
     }
 
-    /// The files of this tree whose window starts before `cutoff`, a Unix
-    /// time, and the partition directories, of every level, whose period
-    /// does. Later directories are not even listed; those that cannot be
-    /// read are skipped.
-    pub fn before(&self, cutoff: i64) -> Old {
+    /// The files of this tree whose window ended before `time`, a Unix time,
+    /// and the partition directories, of every level, that can hold one.
+    /// Later directories are not even listed; those that cannot be read are
+    /// skipped.
+    pub fn ended_before(&self, time: i64) -> Old {
         let mut old = Old::default();
-        self.find_before(cutoff, "", &mut old);
+        self.find_started_before(time - self.interval_secs(), "", &mut old);
         old
     }
 
-    fn find_before(&self, cutoff: i64, dir: &str, old: &mut Old) {
+    fn find_started_before(&self, cutoff: i64, dir: &str, old: &mut Old) {
         let Ok(entries) = fs::read_dir(self.root.join(dir)) else {
             return;
         };
@@ -132,7 +149,7 @@ impl Layout {
                     parent => format!("{parent}/{name}"),
                 };
                 if (self.partitioning.start(&dir)).is_some_and(|start| start < cutoff) {
-                    self.find_before(cutoff, &dir, old);
+                    self.find_started_before(cutoff, &dir, old);
                     old.dirs.push(entry.path());
                 }
             } else if kind.is_file()
@@ -199,6 +216,7 @@ pub(crate) mod tests {
             root: root.to_path_buf(),
             prefix: "flows".into(),
             extension: "parquet".into(),
+            interval: Duration::from_secs(300),
             level: MAX_PARTITION_LEVEL,
             partitioning: Partitioning::Plain,
         }
@@ -294,7 +312,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn what_is_before_a_cutoff_leaves_out_later_and_other_directories() {
+    fn what_ended_before_a_time_leaves_out_later_and_other_directories() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let touch = |path: &str| {
@@ -316,7 +334,7 @@ pub(crate) mod tests {
                 .unwrap()
                 .to_owned()
         };
-        let old = plain(root).before(stamp("20260820T120000Z").as_second());
+        let old = plain(root).ended_before(stamp("20260820T120500Z").as_second());
 
         let mut files: Vec<_> = (old.files.iter())
             .map(|file| (relative(&file.path), file.temporary))

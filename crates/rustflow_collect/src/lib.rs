@@ -32,6 +32,7 @@ use rustflow_core::common_flow::ExtraFields;
 use rustflow_core::information_element::Registry;
 use rustflow_detect::{AlertCommand, Detection, Reloader, Rules};
 use schema::Schema;
+use sink::Sink;
 
 fn load_ie_registry(path: Option<&Path>) -> Result<Registry> {
     let mut registry = Registry::iana();
@@ -139,7 +140,6 @@ fn build_schema(extra: &[Field], enriched: &[Field], selected: &[String]) -> Res
 /// footers.
 pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
     cli.check()?;
-    let sink_config = cli.sink_config();
     let metrics = Arc::<metrics::Metrics>::default();
     let shutdown = Shutdown(stop);
 
@@ -155,7 +155,7 @@ pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
         .collect();
     let enrichment = load_enrichment(&cli.enrich, &extra, &metrics)?;
     let schema = build_schema(&extra, enrichment.output_fields(), &cli.fields)?;
-    if sink_config.serialization == Serialization::Protobuf {
+    if cli.serialization == Serialization::Protobuf {
         for line in schema.proto_lines() {
             info!("Add to CommonFlow in rustflow.proto: {}", line?);
         }
@@ -184,9 +184,9 @@ pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
         .map(|path| start_detection(path, cli.alert_exec.as_ref(), &metrics))
         .transpose()?;
 
-    let sink = sink::build(&sink_config, schema, &metrics.output)?;
+    let sink = Sink::open(cli.output(), cli.serialization, schema, &metrics.output)?;
     let extra_kinds = extra.iter().map(|field| field.kind).collect();
-    let output = Pipeline::spawn(sink, extra_kinds, enrichment, metrics.output.clone())
+    let output = Pipeline::spawn(sink, extra_kinds, enrichment, metrics.output.flows.clone())
         .context("Failed to start the encoder thread")?;
     let decoding = Decoding {
         format: cli.format,

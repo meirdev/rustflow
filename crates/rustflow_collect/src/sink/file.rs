@@ -1,43 +1,27 @@
+//! The files that are written: one under its own name, or one that gets its
+//! name once it is complete.
+
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{self, Write};
-use std::ops::Range;
+use std::io;
 use std::path::{Path, PathBuf};
 
-use jiff::Timestamp;
-
-use super::layout::Layout;
-
-/// Where bytes go. Knows about paths, temporary names, and renames, and
-/// nothing about formats.
-#[derive(Clone, Debug)]
-pub enum Destination {
-    Stdout,
-    File(PathBuf),
-    /// One file per interval window, named by the layout.
-    Partitioned {
-        layout: Layout,
-        interval_secs: i64,
-    },
-    Null,
+/// Creates or empties the file at `path`, and creates its directory.
+pub fn create(path: &Path) -> io::Result<File> {
+    create_parent(path)?;
+    File::create(path).map_err(|e| cannot_create(path, &e))
 }
 
-pub struct Opened {
-    pub writer: Box<dyn Write + Send>,
-    pub pending: Option<PendingRename>,
-    /// The Unix time the file is for; `None` when all of it.
-    pub time: Option<Range<i64>>,
-}
-
-impl Opened {
-    /// A stream that never rotates.
-    fn endless(writer: impl Write + Send + 'static) -> Self {
-        Self {
-            writer: Box::new(writer),
-            pending: None,
-            time: None,
-        }
+fn create_parent(path: &Path) -> io::Result<()> {
+    match path.parent() {
+        Some(parent) => std::fs::create_dir_all(parent).map_err(|e| cannot_create(parent, &e)),
+        None => Ok(()),
     }
+}
+
+fn cannot_create(path: &Path, error: &io::Error) -> io::Error {
+    let message = format!("cannot create {}: {error}", path.display());
+    io::Error::new(error.kind(), message)
 }
 
 /// A file being written under a temporary name. It gets its final,
@@ -51,12 +35,21 @@ impl Opened {
 pub struct PendingRename {
     tmp: PathBuf,
     final_path: PathBuf,
-    /// Start of the window the file holds.
-    window: Timestamp,
     committed: bool,
 }
 
 impl PendingRename {
+    /// A new file to write, which is to be named `final_path`.
+    pub fn create(final_path: PathBuf) -> io::Result<(File, Self)> {
+        let (file, tmp) = create_temporary(&final_path)?;
+        let pending = Self {
+            tmp,
+            final_path,
+            committed: false,
+        };
+        Ok((file, pending))
+    }
+
     /// Returns the name the file ended up with.
     pub fn commit(mut self) -> io::Result<PathBuf> {
         self.committed = true;
@@ -80,10 +73,6 @@ impl PendingRename {
                 ),
             )
         })
-    }
-
-    pub fn window(&self) -> Timestamp {
-        self.window
     }
 }
 
@@ -131,55 +120,6 @@ fn candidates(wanted: &Path) -> impl Iterator<Item = PathBuf> {
     )
 }
 
-impl Destination {
-    /// Opens the stream for the window containing `now`.
-    pub fn open_for(&self, now: Timestamp) -> io::Result<Opened> {
-        match self {
-            Destination::Stdout => Ok(Opened::endless(io::stdout())),
-            Destination::Null => Ok(Opened::endless(io::sink())),
-            Destination::File(path) => Ok(Opened::endless(create(path)?)),
-            Destination::Partitioned {
-                layout,
-                interval_secs,
-            } => {
-                // Windows are aligned to the epoch so file names land on
-                // round boundaries, e.g. the top of every hour for `1h`.
-                let window_start = now.as_second().div_euclid(*interval_secs) * interval_secs;
-                let stamp = Timestamp::from_second(window_start).unwrap_or(now);
-                let final_path = layout.path_for(stamp);
-                let (file, tmp) = create_temporary(&final_path)?;
-                Ok(Opened {
-                    writer: Box::new(file),
-                    pending: Some(PendingRename {
-                        tmp,
-                        final_path,
-                        window: stamp,
-                        committed: false,
-                    }),
-                    time: Some(window_start..window_start + interval_secs),
-                })
-            }
-        }
-    }
-}
-
-fn create(path: &Path) -> io::Result<File> {
-    create_parent(path)?;
-    File::create(path).map_err(|e| cannot_create(path, &e))
-}
-
-fn create_parent(path: &Path) -> io::Result<()> {
-    match path.parent() {
-        Some(parent) => std::fs::create_dir_all(parent).map_err(|e| cannot_create(parent, &e)),
-        None => Ok(()),
-    }
-}
-
-fn cannot_create(path: &Path, error: &io::Error) -> io::Error {
-    let message = format!("cannot create {}: {error}", path.display());
-    io::Error::new(error.kind(), message)
-}
-
 /// `flows-X.parquet` is written as `.flows-X.parquet.<number>.tmp` in the
 /// same directory, so the final move is atomic and `*.parquet` globs skip
 /// it. The number is the process ID, or the next that no file has: in
@@ -200,22 +140,20 @@ fn create_temporary(final_path: &Path) -> io::Result<(File, PathBuf)> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use super::*;
-    use crate::sink::layout::tests::plain;
 
     #[test]
-    fn two_files_of_one_window_are_kept_apart() {
+    fn two_files_of_one_name_are_kept_apart() {
         let dir = tempfile::tempdir().unwrap();
-        let destination = Destination::Partitioned {
-            layout: plain(dir.path()),
-            interval_secs: 3600,
-        };
-        let opened = [(); 2].map(|()| destination.open_for(Timestamp::UNIX_EPOCH).unwrap());
+        let path = dir.path().join("flows.csv");
+        let created = [(); 2].map(|()| PendingRename::create(path.clone()).unwrap());
 
         let mut written = Vec::new();
-        for (text, mut opened) in ["one", "two"].into_iter().zip(opened) {
-            opened.writer.write_all(text.as_bytes()).unwrap();
-            let path = opened.pending.unwrap().commit().unwrap();
+        for (text, (mut file, pending)) in ["one", "two"].into_iter().zip(created) {
+            file.write_all(text.as_bytes()).unwrap();
+            let path = pending.commit().unwrap();
             written.push(std::fs::read_to_string(path).unwrap());
         }
         assert_eq!(written, ["one", "two"]);
