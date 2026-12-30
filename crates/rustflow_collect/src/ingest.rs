@@ -18,7 +18,7 @@ use rustflow_core::reader::{
 use rustflow_detect::{DetectionGone, Probe};
 use serde::Serialize;
 
-use crate::args::{FlowType, Input, InputOptions};
+use crate::args::{Input, InputSource, ProtocolFamily};
 use crate::metrics::{ExporterMetrics, Metrics};
 use crate::sink::OutputFormat;
 use crate::sink::pipeline::{CHUNK_FLUSH_TIMEOUT, EncoderGone, Producer};
@@ -90,8 +90,8 @@ impl Undecoded {
 pub struct Feed {
     /// The capture file or the socket's address, for the log.
     name: String,
-    flow_type: FlowType,
-    options: InputOptions,
+    family: ProtocolFamily,
+    per_port: bool,
     source: Box<dyn Source + Send>,
     /// A capture file cannot be read past an error; a socket can.
     ends_on_error: bool,
@@ -100,28 +100,13 @@ pub struct Feed {
 
 impl Feed {
     pub fn open(input: &Input, recv_buffer: usize) -> Result<Self> {
-        match *input {
-            Input::Pcap {
-                flow_type,
-                ref path,
-                options,
-            } => {
+        let (name, source, ends_on_error): (_, Box<dyn Source + Send>, _) = match &input.source {
+            InputSource::Pcap(path) => {
                 let source = PcapSource::open(path)
                     .with_context(|| format!("Failed to open pcap file {}", path.display()))?;
-                Ok(Self {
-                    name: path.display().to_string(),
-                    flow_type,
-                    options,
-                    source: Box::new(source),
-                    ends_on_error: true,
-                    undecoded: Undecoded::default(),
-                })
+                (path.display().to_string(), Box::new(source), true)
             }
-            Input::Listen {
-                flow_type,
-                addr,
-                options,
-            } => {
+            InputSource::Listen(addr) => {
                 let source = UdpSource::bind(addr)
                     .with_context(|| format!("Failed to bind to {addr}"))?
                     .with_read_timeout(Some(CHUNK_FLUSH_TIMEOUT))
@@ -143,18 +128,19 @@ impl Feed {
                 }
                 info!(
                     "Listening for {} data on {name} (receive buffer {granted} bytes)",
-                    flow_type.name(),
+                    input.family.name(),
                 );
-                Ok(Self {
-                    name,
-                    flow_type,
-                    options,
-                    source: Box::new(source),
-                    ends_on_error: false,
-                    undecoded: Undecoded::default(),
-                })
+                (name, Box::new(source), false)
             }
-        }
+        };
+        Ok(Self {
+            name,
+            family: input.family,
+            per_port: input.per_port,
+            source,
+            ends_on_error,
+            undecoded: Undecoded::default(),
+        })
     }
 }
 
@@ -208,16 +194,18 @@ impl Ingest {
 
     fn run(mut self) -> io::Result<()> {
         let _stop = StopOnPanic(self.shutdown.clone());
-        let per_port = self.feed.options.per_port;
-        let result = match self.feed.flow_type {
-            FlowType::Netflow => {
+        let per_port = self.feed.per_port;
+        let result = match self.feed.family {
+            ProtocolFamily::Netflow => {
                 let mut processor = NetflowProcessor::new(self.decoding.registry.clone())
                     .with_template_ttl(self.decoding.template_timeout)
                     .with_extra_fields(self.decoding.extra_fields.clone())
                     .with_per_port(per_port);
                 self.collect(&mut processor)
             }
-            FlowType::Sflow => self.collect(&mut SflowProcessor::default().with_per_port(per_port)),
+            ProtocolFamily::Sflow => {
+                self.collect(&mut SflowProcessor::default().with_per_port(per_port))
+            }
         };
 
         let name = &self.feed.name;
@@ -248,7 +236,7 @@ impl Ingest {
         P::Packet: Serialize,
     {
         let mut exporters =
-            ExporterMetrics::new(Arc::clone(&self.metrics), self.feed.flow_type.name());
+            ExporterMetrics::new(Arc::clone(&self.metrics), self.feed.family.name());
         let mut failing = false;
 
         while !self.shutdown.requested() {
@@ -375,8 +363,8 @@ mod tests {
         let ingest = Ingest {
             feed: Feed {
                 name: "fake".into(),
-                flow_type: FlowType::Netflow,
-                options: InputOptions::default(),
+                family: ProtocolFamily::Netflow,
+                per_port: false,
                 source: Box::new(Fake(0, recv)),
                 ends_on_error: false,
                 undecoded: Undecoded::default(),

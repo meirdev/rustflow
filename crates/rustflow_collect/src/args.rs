@@ -4,11 +4,9 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use clap::builder::PossibleValue;
-use clap::{Args as ClapArgs, ValueEnum};
+use clap::Args as ClapArgs;
 use rustflow_core::duration;
 use rustflow_detect::AlertCommand;
-use strum::VariantArray;
 
 use crate::extra_field::ExtraFieldArg;
 use crate::sink::{
@@ -36,13 +34,12 @@ pub struct CollectArgs {
     )]
     pub(crate) recv_buffer: u32,
 
-    /// Output format: raw (original packet structure) or common (normalized
-    /// flow)
+    /// Output format: packets as they are, or normalized flows
     #[arg(short, long, value_enum, default_value = "raw")]
     pub(crate) format: OutputFormat,
 
-    /// Serialization format for output; `parquet` requires `--format
-    /// common` and `--output`, `discard` writes nothing
+    /// Serialization format for output; `--format raw` takes only `ndjson`
+    /// and `discard`
     #[arg(short, long, value_enum, default_value = "ndjson")]
     pub(crate) serialization: Serialization,
 
@@ -179,33 +176,14 @@ pub struct CollectArgs {
     pub(crate) alert_exec: Option<AlertCommand>,
 }
 
-impl ValueEnum for OutputFormat {
-    fn value_variants<'a>() -> &'a [Self] {
-        Self::VARIANTS
-    }
-
-    fn to_possible_value(&self) -> Option<PossibleValue> {
-        Some(PossibleValue::new(<&'static str>::from(*self)))
-    }
-}
-
-impl ValueEnum for Serialization {
-    fn value_variants<'a>() -> &'a [Self] {
-        Self::VARIANTS
-    }
-
-    fn to_possible_value(&self) -> Option<PossibleValue> {
-        Some(PossibleValue::new(<&'static str>::from(*self)))
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub(crate) enum FlowType {
+/// The protocol of an input, whatever its version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProtocolFamily {
     Netflow,
     Sflow,
 }
 
-impl FlowType {
+impl ProtocolFamily {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Netflow => "NetFlow",
@@ -215,46 +193,47 @@ impl FlowType {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Input {
-    /// A UDP socket to listen on.
-    Listen {
-        flow_type: FlowType,
-        addr: SocketAddr,
-        options: InputOptions,
-    },
-    /// A capture file to read.
-    Pcap {
-        flow_type: FlowType,
-        path: PathBuf,
-        options: InputOptions,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct InputOptions {
+pub(crate) struct Input {
+    pub(crate) family: ProtocolFamily,
+    pub(crate) source: InputSource,
     /// Tell exporters apart by their source port as well as their
     /// address.
     pub(crate) per_port: bool,
 }
 
-impl InputOptions {
-    fn parse(query: &str) -> Result<Self, String> {
-        let mut options = Self::default();
-        for parameter in query.split('&') {
-            match parameter.split_once('=') {
-                Some(("per_port", value)) => {
-                    options.per_port = value.parse().map_err(|_| {
-                        format!("invalid per_port '{value}', expected true or false")
-                    })?;
-                }
-                _ => {
-                    return Err(format!(
-                        "unknown parameter '{parameter}', expected per_port"
-                    ));
-                }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum InputSource {
+    /// A UDP socket to listen on.
+    Listen(SocketAddr),
+    /// A capture file to read.
+    Pcap(PathBuf),
+}
+
+/// The value of `per_port`, the only parameter there is.
+fn parse_query(query: &str) -> Result<bool, String> {
+    let mut per_port = false;
+    for parameter in query.split('&') {
+        match parameter.split_once('=') {
+            Some(("per_port", value)) => {
+                per_port = value
+                    .parse()
+                    .map_err(|_| format!("invalid per_port '{value}', expected true or false"))?;
+            }
+            _ => {
+                return Err(format!(
+                    "unknown parameter '{parameter}', expected per_port"
+                ));
             }
         }
-        Ok(options)
+    }
+    Ok(per_port)
+}
+
+/// `:PORT` is that port on every IPv4 interface.
+fn parse_address(address: &str) -> Option<SocketAddr> {
+    match address.strip_prefix(':') {
+        Some(port) => Some((Ipv4Addr::UNSPECIFIED, port.parse().ok()?).into()),
+        None => address.parse().ok(),
     }
 }
 
@@ -270,9 +249,9 @@ impl FromStr for Input {
             Some((protocol, "pcap")) => (protocol, true),
             Some((_, other)) => return Err(format!("unknown input kind '{other}', expected pcap")),
         };
-        let flow_type = match protocol {
-            "netflow" => FlowType::Netflow,
-            "sflow" => FlowType::Sflow,
+        let family = match protocol {
+            "netflow" => ProtocolFamily::Netflow,
+            "sflow" => ProtocolFamily::Sflow,
             other => {
                 return Err(format!(
                     "unknown protocol '{other}', expected netflow or sflow"
@@ -280,57 +259,49 @@ impl FromStr for Input {
             }
         };
 
-        let (rest, options) = match rest.rsplit_once('?') {
-            Some((rest, query)) => (rest, InputOptions::parse(query)?),
-            None => (rest, InputOptions::default()),
+        let (rest, per_port) = match rest.rsplit_once('?') {
+            Some((rest, query)) => (rest, parse_query(query)?),
+            None => (rest, false),
         };
-
-        if pcap {
+        let source = if pcap {
             if rest.is_empty() {
                 return Err("missing file path".into());
             }
-            return Ok(Self::Pcap {
-                flow_type,
-                path: PathBuf::from(rest),
-                options,
-            });
-        }
-
-        let addr = match rest.strip_prefix(':') {
-            Some(port) => port
-                .parse()
-                .ok()
-                .map(|port| (Ipv4Addr::UNSPECIFIED, port).into()),
-            None => rest.parse().ok(),
+            InputSource::Pcap(rest.into())
+        } else {
+            let addr = parse_address(rest).ok_or_else(|| {
+                format!("invalid address '{rest}', expected :PORT, IPv4:PORT or [IPv6]:PORT")
+            })?;
+            InputSource::Listen(addr)
         };
-        let addr = addr.ok_or_else(|| {
-            format!("invalid address '{rest}', expected :PORT, IPv4:PORT or [IPv6]:PORT")
-        })?;
-        Ok(Self::Listen {
-            flow_type,
-            addr,
-            options,
+        Ok(Self {
+            family,
+            source,
+            per_port,
         })
     }
 }
 
 impl CollectArgs {
-    pub(crate) fn sink_config(&self) -> Result<SinkConfig> {
-        let serialization = self.serialization;
-        if self.format == OutputFormat::Raw && !serialization.takes_raw() {
-            bail!("--serialization {serialization} requires --format common");
-        }
-        if self.format == OutputFormat::Raw && !self.extra_fields.is_empty() {
-            bail!("--extra-field requires --format common");
-        }
-        if self.format == OutputFormat::Raw && !self.fields.is_empty() {
-            bail!("--fields requires --format common");
-        }
-        if self.format == OutputFormat::Raw && !self.enrich.is_empty() {
-            bail!("--enrich requires --format common");
-        }
-        if self.format == OutputFormat::Raw && self.detect.is_some() {
-            bail!("--detect requires --format common");
+    /// What clap cannot check: the flags against each other's values.
+    pub(crate) fn check(&self) -> Result<()> {
+        if self.format == OutputFormat::Raw {
+            if !self.serialization.takes_raw() {
+                bail!(
+                    "--serialization {} requires --format common",
+                    self.serialization
+                );
+            }
+            for (flag, given) in [
+                ("--extra-field", !self.extra_fields.is_empty()),
+                ("--fields", !self.fields.is_empty()),
+                ("--enrich", !self.enrich.is_empty()),
+                ("--detect", self.detect.is_some()),
+            ] {
+                if given {
+                    bail!("{flag} requires --format common");
+                }
+            }
         }
         if let Some(interval) = self.interval {
             check_interval(interval, self.level)?;
@@ -340,8 +311,11 @@ impl CollectArgs {
         {
             bail!("--expire must be at least as long as --interval");
         }
+        Ok(())
+    }
 
-        Ok(SinkConfig {
+    pub(crate) fn sink_config(&self) -> SinkConfig {
+        SinkConfig {
             path: self.output.clone(),
             serialization: self.serialization,
             interval: self.interval,
@@ -355,7 +329,7 @@ impl CollectArgs {
             exec: self.exec.clone(),
             expire: self.expire,
             expire_exec: self.expire_exec.clone(),
-        })
+        }
     }
 }
 
@@ -401,21 +375,20 @@ fn check_interval(interval: Duration, level: Option<u8>) -> Result<()> {
 
 /// A few intervals dividing `period`, largest first.
 fn examples(period: u64) -> String {
-    [3600, 1800, 600, 300, 60, 30, 10]
-        .into_iter()
-        .filter(|candidate| period.is_multiple_of(*candidate))
-        .take(3)
-        .map(|secs| {
-            if secs >= 3600 {
-                format!("{}h", secs / 3600)
-            } else if secs >= 60 {
-                format!("{}m", secs / 60)
-            } else {
-                format!("{secs}s")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+    [
+        (3600, "1h"),
+        (1800, "30m"),
+        (600, "10m"),
+        (300, "5m"),
+        (60, "1m"),
+        (30, "30s"),
+    ]
+    .into_iter()
+    .filter(|(seconds, _)| period.is_multiple_of(*seconds))
+    .map(|(_, name)| name)
+    .take(3)
+    .collect::<Vec<_>>()
+    .join(", ")
 }
 
 #[cfg(test)]
@@ -435,19 +408,26 @@ mod tests {
             .map(|cli| cli.args)
     }
 
-    fn listen(flow_type: FlowType, addr: &str) -> Input {
-        Input::Listen {
-            flow_type,
-            addr: addr.parse().unwrap(),
-            options: InputOptions::default(),
+    fn listen(family: ProtocolFamily, addr: &str) -> Input {
+        Input {
+            family,
+            source: InputSource::Listen(addr.parse().unwrap()),
+            per_port: false,
         }
     }
 
-    fn pcap(flow_type: FlowType, path: &str) -> Input {
-        Input::Pcap {
-            flow_type,
-            path: PathBuf::from(path),
-            options: InputOptions::default(),
+    fn pcap(family: ProtocolFamily, path: &str) -> Input {
+        Input {
+            family,
+            source: InputSource::Pcap(path.into()),
+            per_port: false,
+        }
+    }
+
+    fn per_port(input: Input) -> Input {
+        Input {
+            per_port: true,
+            ..input
         }
     }
 
@@ -469,11 +449,11 @@ mod tests {
         assert_eq!(
             args.input,
             [
-                listen(FlowType::Netflow, "0.0.0.0:9995"),
-                listen(FlowType::Sflow, "[::1]:6343"),
-                listen(FlowType::Netflow, "192.0.2.1:2055"),
-                pcap(FlowType::Sflow, "/var/tmp/flows.pcap"),
-                pcap(FlowType::Netflow, "flows.pcap"),
+                listen(ProtocolFamily::Netflow, "0.0.0.0:9995"),
+                listen(ProtocolFamily::Sflow, "[::1]:6343"),
+                listen(ProtocolFamily::Netflow, "192.0.2.1:2055"),
+                pcap(ProtocolFamily::Sflow, "/var/tmp/flows.pcap"),
+                pcap(ProtocolFamily::Netflow, "flows.pcap"),
             ]
         );
     }
@@ -527,11 +507,7 @@ mod tests {
         let error = |args: &[&str]| {
             let base = ["-I", "netflow://:9995", "-o", "out"];
             let args: Vec<_> = base.iter().chain(args).copied().collect();
-            parse(&args)
-                .unwrap()
-                .sink_config()
-                .err()
-                .map(|e| e.to_string())
+            parse(&args).unwrap().check().err().map(|e| e.to_string())
         };
 
         assert_eq!(
@@ -554,7 +530,7 @@ mod tests {
         assert!(parse(&[]).is_err());
         assert_eq!(
             parse(&["-I", "sflow://:6343"]).unwrap().input,
-            [listen(FlowType::Sflow, "0.0.0.0:6343")]
+            [listen(ProtocolFamily::Sflow, "0.0.0.0:6343")]
         );
         for url in [
             "flows.pcap",
@@ -576,7 +552,6 @@ mod tests {
 
     #[test]
     fn an_input_url_can_ask_for_exporters_per_port() {
-        let per_port = InputOptions { per_port: true };
         let args = parse(&[
             "--input",
             "netflow://:9995?per_port=true",
@@ -591,22 +566,10 @@ mod tests {
         assert_eq!(
             args.input,
             [
-                Input::Listen {
-                    flow_type: FlowType::Netflow,
-                    addr: "0.0.0.0:9995".parse().unwrap(),
-                    options: per_port,
-                },
-                Input::Pcap {
-                    flow_type: FlowType::Netflow,
-                    path: PathBuf::from("flows.pcap"),
-                    options: per_port,
-                },
-                listen(FlowType::Netflow, "0.0.0.0:9996"),
-                Input::Listen {
-                    flow_type: FlowType::Sflow,
-                    addr: "0.0.0.0:6343".parse().unwrap(),
-                    options: per_port,
-                },
+                per_port(listen(ProtocolFamily::Netflow, "0.0.0.0:9995")),
+                per_port(pcap(ProtocolFamily::Netflow, "flows.pcap")),
+                listen(ProtocolFamily::Netflow, "0.0.0.0:9996"),
+                per_port(listen(ProtocolFamily::Sflow, "0.0.0.0:6343")),
             ]
         );
     }

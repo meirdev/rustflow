@@ -15,7 +15,7 @@ use std::sync::atomic::AtomicBool;
 
 use anyhow::{Context, Result, bail};
 pub use args::CollectArgs;
-use args::Input;
+use args::InputSource;
 use enrich::config::DEFAULT_DEBOUNCE;
 use enrich::table::reload::{ReloadDriver, ReloadEvent, ReloadGuard, ReloadPolicy};
 use enrich::{EnrichmentEngine, parse_enrich_arg};
@@ -135,7 +135,8 @@ fn build_schema(extra: &[Field], enriched: &[Field], selected: &[String]) -> Res
 /// and then drains the pipeline and finalizes the output, including Parquet
 /// footers.
 pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
-    let sink_config = cli.sink_config()?;
+    cli.check()?;
+    let sink_config = cli.sink_config();
     let metrics = Arc::<metrics::Metrics>::default();
     let shutdown = Shutdown(stop);
 
@@ -167,7 +168,7 @@ pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
     if cli
         .input
         .iter()
-        .any(|input| matches!(input, Input::Listen { .. }))
+        .any(|input| matches!(input.source, InputSource::Listen(_)))
     {
         // Detached; it serves until the process exits.
         metrics::start_metrics_server(Arc::clone(&metrics), cli.metrics_host, cli.metrics_port)

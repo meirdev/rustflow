@@ -22,24 +22,21 @@ pub use rotating::RotatingSink;
 
 use crate::schema::Schema;
 
-/// The original packet structure, or the normalized flow.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, strum::Display, strum::IntoStaticStr, strum::VariantArray,
-)]
-#[strum(serialize_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum OutputFormat {
+    /// Each packet, in the structure of its protocol.
     Raw,
+    /// Each flow, in one structure for every protocol.
     Common,
 }
 
-/// How records are written. Displays as its name on the command line.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, strum::Display, strum::IntoStaticStr, strum::VariantArray,
-)]
+// The variants' comments are their descriptions in `--help`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum, strum::Display)]
 #[strum(serialize_all = "kebab-case")]
 pub enum Serialization {
     /// Newline-delimited JSON, one object per line.
     Ndjson,
+    /// Comma-separated values under a header row.
     Csv,
     /// Snappy-compressed Apache Parquet; on stdout, an Arrow IPC stream.
     Parquet,
