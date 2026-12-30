@@ -360,3 +360,96 @@ def test_rules_reload_while_collecting(rustflow_bin, tmp_path, alert_command):
     assert "keeping the rules in use" in stderr
     assert "Rules reloaded: 1 kept, 1 added, 0 removed" in stderr
     assert "Rules reloaded: 1 kept, 0 added, 1 removed" in stderr
+
+
+SIGNATURE_RULES = """
+defaults: { window: 1s, raise: 2s, signature: true }
+
+rules:
+  - name: acme-web-total
+    match: { dst_addr: 192.0.2.0/24 }
+    threshold: { pps: 1k }
+"""
+
+
+def flood(dst: str, proto: int, port: int) -> bytes:
+    """A datagram of 25,000 packets to one service."""
+    sets = [
+        ipfix.templates(ipfix.template(TEMPLATE, SPECS)),
+        ipfix.data(TEMPLATE, ipfix.names(SPECS), [record(dst, proto, port, 25_000, 0)]),
+    ]
+    sent, _ = ipfix.message(sets, export_time=T0, sequence_number=0)
+    return sent.payload
+
+
+def test_an_alert_tells_what_most_of_its_flows_have_in_common(
+    rustflow_bin, tmp_path, alert_command
+):
+    """Sent live: a signature is of the flows that arrive after the collector
+    has seen the rule over its threshold, which a capture is read too fast
+    for."""
+    command, received = alert_command
+    rules = tmp_path / "rules.yaml"
+    rules.write_text(SIGNATURE_RULES)
+    port = free_port(socket.SOCK_DGRAM)
+    collector = subprocess.Popen(
+        [
+            rustflow_bin, "collect", "--input", f"netflow://127.0.0.1:{port}",
+            "--format", "common", "--serialization", "discard",
+            "--detect", rules, "--alert-exec", command,
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )  # fmt: skip
+
+    def send_until(event: str, datagram: bytes) -> dict:
+        deadline = time.monotonic() + 10
+        while not (alerts := [a for a in alerts_in(received) if a["event"] == event]):
+            assert time.monotonic() < deadline, f"timed out waiting for {event}"
+            sock.sendto(datagram, ("127.0.0.1", port))
+            time.sleep(0.02)
+        return alerts[0]
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            raised = send_until("raised", flood("192.0.2.53", 17, 53))
+            # The same alert, once a whole second is of another flood.
+            updated = send_until("updated", flood("192.0.2.9", 6, 443))
+    finally:
+        collector.send_signal(signal.SIGTERM)
+        _, stderr = collector.communicate(timeout=10)
+    assert collector.returncode == 0, stderr
+
+    assert (raised["event"], raised["exceeded"]) == ("raised", ["pps"])
+    signature = raised["signature"]
+    assert signature.pop("records") > 0
+    assert signature == {
+        "by": "packets",
+        "dominant": True,
+        "top": [
+            {
+                "share": 1.0,
+                "match": {
+                    "etype": 0x0800,
+                    "dst_addr": "192.0.2.53",
+                    "dst_port": 53,
+                    "proto": 17,
+                },
+                "packet_length": {"min": 100, "max": 100},
+                "samplers": [{"sampler_address": "127.0.0.1", "share": 1.0}],
+            }
+        ],
+    }
+    assert (
+        "; 100% of packets is etype=2048 dst_addr=192.0.2.53 dst_port=53 proto=17"
+        in stderr
+    )
+
+    assert updated["id"] == raised["id"]
+    assert updated["signature"]["top"][0]["match"] == {
+        "etype": 0x0800,
+        "dst_addr": "192.0.2.9",
+        "dst_port": 443,
+        "proto": 6,
+    }

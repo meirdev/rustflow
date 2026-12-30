@@ -31,6 +31,12 @@ TARGET ?= netflow
 fuzz:
 	cargo +nightly fuzz run $(TARGET) -- $(FUZZ_ARGS)
 
+# On a host of another architecture, `cc` cannot link for x86_64; the
+# linker that comes with Rust can.
+ifneq ($(shell uname -m),x86_64)
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER ?= rust-lld
+endif
+
 compile-musl:
 	cargo build --release --target x86_64-unknown-linux-musl
 

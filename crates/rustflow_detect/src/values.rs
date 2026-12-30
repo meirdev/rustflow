@@ -115,6 +115,17 @@ pub(crate) fn rate(value: &Scalar) -> Result<u64> {
     Ok(rate)
 }
 
+/// A whole percentage from 1 to 100, with or without its sign: `50%`.
+pub(crate) fn percentage(value: &Scalar) -> Result<u8> {
+    let percent = match value {
+        Scalar::Number(_) => number::<u8>(value).ok(),
+        Scalar::Text(text) => text.trim().trim_end_matches('%').trim_end().parse().ok(),
+    };
+    percent
+        .filter(|percent| (1..=100).contains(percent))
+        .with_context(|| format!("'{value}' is not a percentage from 1 to 100"))
+}
+
 pub(crate) fn sampling_rate(value: &Scalar) -> Result<u32> {
     let rate = number::<u32>(value)?;
     ensure!(rate >= 1, "a sampling rate is 1 or more");

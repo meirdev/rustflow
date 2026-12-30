@@ -5,6 +5,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::Threshold;
+use crate::signature::Signature;
 use crate::values::Values;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -60,16 +61,25 @@ pub(crate) enum Event {
         /// The highest rates of those `raise` seconds.
         rates: Rates,
         exceeded: BTreeSet<&'static str>,
+        /// What most of the flows of those seconds have in common, for a
+        /// rule that asks for it and had flows to tell from.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        signature: Option<Signature>,
     },
-    /// A raised alert has reached a threshold it had not reached before.
+    /// A raised alert has reached a threshold it had not reached before,
+    /// or most of its flows have something else in common than last told.
     Updated {
         #[serde(flatten)]
         alert: AlertInfo,
         detected: Timestamp,
-        /// The rates of the window that reached it.
+        /// The rates of the window that told so.
         rates: Rates,
         /// Every threshold reached since the alert started.
         exceeded: BTreeSet<&'static str>,
+        /// What most of that window's flows have in common, when that
+        /// changed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        signature: Option<Signature>,
     },
     /// The rate has stayed under the threshold for `clear` seconds, or the
     /// rule is gone.
@@ -92,28 +102,43 @@ impl fmt::Display for Event {
                 alert,
                 rates,
                 exceeded,
+                signature,
                 ..
-            } => write!(
-                f,
-                "Alert {} raised: {rates}; over {}",
-                alert.id,
-                names(exceeded)
-            ),
+            } => {
+                write!(
+                    f,
+                    "Alert {} raised: {rates}; over {}",
+                    alert.id,
+                    names(exceeded)
+                )?;
+                told(f, signature)
+            }
             Self::Updated {
                 alert,
                 rates,
                 exceeded,
+                signature,
                 ..
-            } => write!(
-                f,
-                "Alert {} now over {}: {rates}",
-                alert.id,
-                names(exceeded)
-            ),
+            } => {
+                write!(
+                    f,
+                    "Alert {} now over {}: {rates}",
+                    alert.id,
+                    names(exceeded)
+                )?;
+                told(f, signature)
+            }
             Self::Cleared {
                 alert, end, peak, ..
             } => write!(f, "Alert {} cleared, ended {end}: peak {peak}", alert.id),
         }
+    }
+}
+
+fn told(f: &mut fmt::Formatter<'_>, signature: &Option<Signature>) -> fmt::Result {
+    match signature {
+        Some(signature) => write!(f, "; {signature}"),
+        None => Ok(()),
     }
 }
 

@@ -34,6 +34,15 @@ pub struct Timing {
     pub clear: u32,
 }
 
+/// How to tell what most of a rule's traffic has in common, for its alert.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SignatureSettings {
+    /// The percentage of the traffic a signature has to carry.
+    pub share: u8,
+    /// The most patterns a signature is made of.
+    pub top: u8,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rule {
     pub name: String,
@@ -43,6 +52,8 @@ pub struct Rule {
     pub(crate) r#match: BTreeMap<String, Values>,
     pub threshold: Threshold,
     pub timing: Timing,
+    /// `None` for alerts without a signature.
+    pub signature: Option<SignatureSettings>,
 }
 
 /// The rules of a rules file.

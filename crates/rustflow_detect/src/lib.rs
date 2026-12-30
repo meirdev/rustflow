@@ -12,6 +12,7 @@ mod notify;
 mod probe;
 mod rule;
 mod sampling;
+mod signature;
 mod stats;
 mod track;
 mod values;
@@ -23,14 +24,15 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use anyhow::{Context, Result};
-use detector::{Detector, Hit};
+use detector::{Capturing, Detector, Hit};
 pub use event::Rates;
 use log::info;
 use notify::Notify;
 pub use notify::{AlertCommand, is_runnable};
 pub use probe::Probe;
 use rule::Matching;
-pub use rule::{Rule, Rules, Threshold, Timing};
+pub use rule::{Rule, Rules, SignatureSettings, Threshold, Timing};
+use signature::Sample;
 pub use stats::{RuleSnapshot, Snapshot, Stats};
 
 /// Batches waiting for the detection thread before probes block.
@@ -53,6 +55,8 @@ struct Batch {
     now: i64,
     version: u64,
     hits: Vec<Hit>,
+    /// The flows of the hits of rules that are captured.
+    samples: Vec<Sample>,
     /// Of `hits`, those of records without a sampling rate that the rules
     /// file gave one.
     assumed: u64,
@@ -72,24 +76,27 @@ enum Message {
 struct Published {
     /// The version in `current`, for probes to check without locking.
     version: AtomicU64,
-    current: Mutex<(u64, Arc<Matching>)>,
+    current: Mutex<(u64, Arc<Matching>, Arc<Capturing>)>,
 }
 
 impl Published {
-    fn new(matching: Matching) -> Self {
+    fn new(matching: Matching, capturing: Arc<Capturing>) -> Self {
         Self {
             version: AtomicU64::new(0),
-            current: Mutex::new((0, Arc::new(matching))),
+            current: Mutex::new((0, Arc::new(matching), capturing)),
         }
     }
 
-    fn current(&self) -> (u64, Arc<Matching>) {
-        let (version, matching) = &*self.current.lock().unwrap_or_else(|e| e.into_inner());
-        (*version, Arc::clone(matching))
+    fn current(&self) -> (u64, Arc<Matching>, Arc<Capturing>) {
+        self.current
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
-    fn publish(&self, version: u64, matching: Matching) {
-        *self.current.lock().unwrap_or_else(|e| e.into_inner()) = (version, Arc::new(matching));
+    fn publish(&self, version: u64, matching: Matching, capturing: Arc<Capturing>) {
+        *self.current.lock().unwrap_or_else(|e| e.into_inner()) =
+            (version, Arc::new(matching), capturing);
         self.version.store(version, Ordering::Release);
     }
 }
@@ -115,7 +122,7 @@ impl Detection {
             detector: detector.counters(),
             target: notify.counters(),
         };
-        let published = Arc::new(Published::new(rules.matching));
+        let published = Arc::new(Published::new(rules.matching, detector.capturing()));
         let (tx, rx) = mpsc::sync_channel(QUEUE_BATCHES);
         let thread_published = Arc::clone(&published);
         let thread = thread::Builder::new()
@@ -180,13 +187,16 @@ fn run(mut detector: Detector, notify: Notify, published: &Published, rx: Receiv
                 for hit in batch.hits {
                     detector.add(batch.version, hit);
                 }
+                for sample in batch.samples {
+                    detector.sample(batch.version, sample);
+                }
                 detector.count_unrated(batch.assumed, batch.unscaled);
                 detector.tick(batch.probe, batch.now, &mut events);
             }
             Message::Left(probe) => detector.leave(probe, &mut events),
             Message::Reload(rules) => {
                 let version = detector.reload(rules.rules, &mut events);
-                published.publish(version, rules.matching);
+                published.publish(version, rules.matching, detector.capturing());
             }
         }
         for event in events.drain(..) {
@@ -280,6 +290,71 @@ rules:
             }
         });
         assert_eq!(events, [raised("dns", 0, 1000)]);
+    }
+
+    #[test]
+    fn an_alert_tells_what_its_flows_have_in_common() {
+        let rules = "
+defaults: { window: 1s, raise: 2s, signature: true }
+rules:
+  - name: dns
+    match: { dst_addr: 192.0.2.53 }
+    threshold: { pps: 1000 }
+";
+        let (tx, rx) = mpsc::channel();
+        let notify = Notify::to(move |alert| tx.send(alert.to_string()).unwrap());
+        let detection = Detection::start(Rules::parse(rules).unwrap(), notify).unwrap();
+        let mut probe = detection.probe();
+        let flood = |probe: &mut Probe, second: i64| {
+            for source in 0..10 {
+                let mut flow = flow("192.0.2.53", 100);
+                flow.src_addr = Some([198, 51, 100, source].into());
+                flow.proto = Some(17);
+                flow.dst_port = Some(53);
+                flow.bytes = Some(6000);
+                let received = at(second * 1000 + i64::from(source) * 100);
+                probe.observe(received, &[flow]).unwrap();
+            }
+        };
+
+        flood(&mut probe, 0);
+        probe.idle(at(1000)).unwrap();
+        // The probes are asked for the flows once the detection thread has
+        // seen a second over the threshold, which is a moment after it ends.
+        let (.., capturing) = detection.published.current();
+        for _ in 0..1000 {
+            if capturing.has(0) {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+        flood(&mut probe, 1);
+        probe.idle(at(2000)).unwrap();
+        drop(probe);
+        detection.finish().unwrap();
+
+        let alerts: Vec<Value> = (rx.iter())
+            .map(|alert| serde_json::from_str(&alert).unwrap())
+            .collect();
+        let [raised] = &alerts[..] else {
+            panic!("{alerts:?}");
+        };
+        assert_eq!(raised["event"], "raised");
+        assert_eq!(raised["detected"], second(1));
+        assert_eq!(
+            raised["signature"],
+            serde_json::json!({
+                "by": "packets",
+                "records": 10,
+                "dominant": true,
+                "top": [{
+                    "share": 1.0,
+                    "match": { "dst_addr": "192.0.2.53", "dst_port": 53, "proto": 17 },
+                    "packet_length": { "min": 60, "max": 60 },
+                    "samplers": [{ "sampler_address": "198.51.100.1", "share": 1.0 }],
+                }],
+            })
+        );
     }
 
     #[test]

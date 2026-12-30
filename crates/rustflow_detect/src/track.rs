@@ -4,6 +4,7 @@ use std::ops::{AddAssign, SubAssign};
 use jiff::Timestamp;
 
 use crate::event::{AlertInfo, Event, Rates};
+use crate::signature::{Capture, Key, Measure, Record, Signature};
 use crate::values::MAX_SECONDS;
 use crate::{MAX_LAG, Rule, Threshold};
 
@@ -78,9 +79,38 @@ struct Alert {
     /// Every threshold reached so far. Not to be told from `peak`: a
     /// reload may have changed the rule's threshold since.
     exceeded: BTreeSet<&'static str>,
+    /// What the patterns of the signature last told match.
+    told: Vec<Key>,
+    /// The seconds over the threshold in a row whose flows are captured.
+    captured: u32,
 }
 
 impl Alert {
+    /// The signature of the window just judged, once its flows are all
+    /// captured and unless its patterns are those last told. Only a window
+    /// over the threshold is asked for one, so that the traffic a pattern
+    /// is of is the traffic the alert is about.
+    fn refreshed(&mut self, rule: &Rule, capture: &mut Option<Capture>) -> Option<Signature> {
+        let settings = rule.signature?;
+        let Some(window) = capture else {
+            *capture = Some(Capture::default());
+            self.captured = 0;
+            return None;
+        };
+        self.captured += 1;
+        if self.captured < rule.timing.window {
+            return None;
+        }
+        self.captured = 0;
+        let signature = std::mem::take(window).signature(settings, Measure::of(&self.exceeded))?;
+        let matches = signature.matches();
+        if matches == self.told {
+            return None;
+        }
+        self.told = matches;
+        Some(signature)
+    }
+
     fn info(&self, rule: &Rule) -> AlertInfo {
         AlertInfo {
             id: self.id.clone(),
@@ -139,6 +169,10 @@ pub(crate) struct Track {
     /// The rates of the last window judged.
     judged: Rates,
     state: State,
+    /// The flows of a rule that asks for a signature, while it is over
+    /// its threshold: until its alert is raised, and then a window at a
+    /// time.
+    capture: Option<Capture>,
 }
 
 impl Track {
@@ -150,6 +184,7 @@ impl Track {
             current: now,
             judged: Rates::default(),
             state: State::QUIET,
+            capture: None,
         }
     }
 
@@ -163,6 +198,17 @@ impl Track {
 
     pub fn is_alerting(&self) -> bool {
         matches!(self.state, State::Active(_))
+    }
+
+    pub fn is_capturing(&self) -> bool {
+        self.capture.is_some()
+    }
+
+    /// Keeps a flow record for the signature, while there is one to tell.
+    pub fn sample(&mut self, record: Record) {
+        if let Some(capture) = &mut self.capture {
+            capture.add(record);
+        }
     }
 
     /// The rates of the window that ends with `current`.
@@ -214,6 +260,7 @@ impl Track {
         }
         resized.judged = self.judged;
         resized.state = self.state;
+        resized.capture = self.capture;
         resized
     }
 
@@ -231,6 +278,7 @@ impl Track {
         self.window = Bucket::default();
         self.current = now;
         self.judged = Rates::default();
+        self.capture = None;
         match &mut self.state {
             State::Idle { .. } => self.state = State::QUIET,
             State::Active(alert) => {
@@ -261,36 +309,53 @@ impl Track {
         let rates = self.rates();
         self.judged = rates;
         let exceeded = rule.threshold.exceeded(rates);
+        if rule.signature.is_none() {
+            self.capture = None;
+        }
         match &mut self.state {
             State::Idle { .. } if exceeded.is_empty() => {
                 self.state = State::QUIET;
+                self.capture = None;
                 None
             }
             State::Idle { run, peak } => {
                 *run += 1;
                 *peak = peak.max(rates);
                 if *run < rule.timing.raise {
+                    if rule.signature.is_some() && self.capture.is_none() {
+                        self.capture = Some(Capture::default());
+                    }
                     return None;
                 }
                 let first_over = second - i64::from(*run) + 1;
                 let start = first_over - i64::from(rule.timing.window) + 1;
-                let alert = Alert {
+                let mut alert = Alert {
                     id: format!("{}@{}", rule.name, timestamp(start)),
                     start,
                     last_over: second,
                     peak: *peak,
                     exceeded: rule.threshold.exceeded(*peak),
+                    told: Vec::new(),
+                    captured: 0,
                 };
+                let signature =
+                    (rule.signature.zip(self.capture.as_mut())).and_then(|(settings, capture)| {
+                        let by = Measure::of(&alert.exceeded);
+                        std::mem::take(capture).signature(settings, by)
+                    });
+                alert.told = signature.as_ref().map_or_else(Vec::new, Signature::matches);
                 let event = Event::Raised {
                     alert: alert.info(rule),
                     detected: timestamp(second),
                     rates: alert.peak,
                     exceeded: alert.exceeded.clone(),
+                    signature,
                 };
                 self.state = State::Active(alert);
                 Some(event)
             }
             State::Active(alert) if exceeded.is_empty() => {
+                self.capture = None;
                 if second - alert.last_over < i64::from(rule.timing.clear) {
                     return None;
                 }
@@ -303,11 +368,13 @@ impl Track {
                 alert.peak = alert.peak.max(rates);
                 let before = alert.exceeded.len();
                 alert.exceeded.extend(exceeded);
-                (alert.exceeded.len() > before).then(|| Event::Updated {
+                let signature = alert.refreshed(rule, &mut self.capture);
+                (alert.exceeded.len() > before || signature.is_some()).then(|| Event::Updated {
                     alert: alert.info(rule),
                     detected: timestamp(second),
                     rates,
                     exceeded: alert.exceeded.clone(),
+                    signature,
                 })
             }
         }

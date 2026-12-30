@@ -222,7 +222,8 @@ share an `id`.
 
 - `raised` means the rule met at least one threshold for `raise` consecutive
   seconds.
-- `updated` means the same alert reached another threshold for the first time.
+- `updated` means the same alert reached another threshold for the first
+  time, or its [signature](#signature) changed.
 - `cleared` means all rates stayed below their thresholds for `clear`
   consecutive seconds. Removing an active rule also clears its alert.
 
@@ -248,11 +249,97 @@ later, the bit rate reaches its threshold and RustFlow sends an update.
 | `rates`     | Peak rates so far on `raised` and current window rates on `updated`.              |
 | `exceeded`  | All thresholds reached since the alert began.                                     |
 | `peak`      | Highest rate for each measure across the entire alert. Only present on `cleared`. |
+| `signature` | What most of the traffic has in common. On `raised`, and on `updated` when it changed; see [Signature](#signature). |
 
 To investigate a cleared alert, filter the collector's output to records
 that match the rule and whose `time_received_ns` falls between `start` and
 `end`. The `detected` timestamps tell you when RustFlow reported each
 event, which can be later.
+
+### Signature
+
+A rule can match far more than the traffic that set it off. With
+`signature`, a `raised` event also says what most of that traffic has in
+common, so your script can act on the attack and leave the rest alone.
+
+Turn it on under `defaults`, or for single rules.
+
+```yaml
+defaults:
+  signature: true
+
+rules:
+  - name: acme-web-total
+    match: { dst_addr: 192.0.2.0/24 }
+    threshold: { pps: 300k }
+    signature: { share: 70%, top: 3 }
+
+  - name: acme-dns-udp
+    match: { dst_addr: 192.0.2.53, proto: udp, dst_port: 53 }
+    threshold: { pps: 20k }
+    signature: false
+```
+
+| Setting | Default | Meaning                                                              |
+| ------- | ------- | -------------------------------------------------------------------- |
+| `share` | `50%`   | How much of the traffic the signature must cover.                    |
+| `top`   | `5`     | Most patterns to report when no single one covers `share`, up to 10. |
+
+Here a SYN flood on one web server set off `acme-web-total`.
+
+```json
+"signature":{"by":"packets","records":1840,"dominant":true,"top":[{"share":0.83,"match":{"etype":2048,"dst_addr":"192.0.2.10","dst_port":443,"proto":6,"tcp_flags":2},"packet_length":{"min":60,"max":64},"samplers":[{"sampler_address":"198.51.100.1","share":0.7},{"sampler_address":"198.51.100.2","share":0.3}]}]}
+```
+
+| Field            | Meaning                                                                                      |
+| ---------------- | -------------------------------------------------------------------------------------------- |
+| `by`             | What the shares count: `bytes` if `bps` was exceeded, else `packets` for `pps`, else `records`. |
+| `records`        | Flow records the signature was drawn from.                                                   |
+| `dominant`       | Whether a single pattern covers `share`.                                                     |
+| `top`            | The patterns, largest first: one if `dominant`, otherwise up to `top`.                       |
+| `share`          | The pattern's part of the traffic, from 0 to 1.                                              |
+| `match`          | Values its flows share, as numbers, under the names of the collector's output.               |
+| `packet_length`  | The smallest and largest bytes per packet among its flow records.                            |
+| `samplers`       | The exporters that reported the pattern and each one's part of it, largest first.            |
+
+RustFlow tries the sets of fields below in order, from the narrowest to
+the widest. The signature is the first set where one combination of values
+covers `share`. Every set also has `etype`, and `tcp_flags` is only told
+for TCP.
+
+1. `src_addr`, `src_port`, `dst_addr`, `dst_port`, `proto`, `tcp_flags`
+2. `src_addr`, `dst_addr`, `dst_port`, `proto`, `tcp_flags`
+3. `dst_addr`, `dst_port`, `proto`, `tcp_flags`
+4. `src_addr`, `src_port`, `proto`, `tcp_flags`
+5. `src_port`, `dst_addr`, `proto`, `tcp_flags`
+6. `dst_addr`, `proto`, `tcp_flags`
+7. `src_addr`, `proto`, `tcp_flags`
+8. `dst_port`, `proto`, `tcp_flags`
+9. `src_port`, `proto`, `tcp_flags`
+10. `src_addr`
+11. `dst_addr`
+12. `proto`, `tcp_flags`
+
+If no set has such a combination, `dominant` is `false` and `top` lists
+the most common combinations of the first set where they cover `share`
+together.
+
+While the alert is active, RustFlow draws the signature again from every
+`window` that is over the threshold. When its patterns are not the ones it
+last sent, an `updated` event carries the new signature.
+
+- A signature is drawn from the flows that arrive between the first second
+  over the threshold and the raise, so the rule needs a `raise` of at
+  least `2s`. A short `raise` gives it few flow records to go by; check
+  `records`.
+- RustFlow keeps up to 4,096 flow records per rule, an even sample when
+  there are more.
+- Up to 256 rules are followed at once, each for as long as it is over its
+  threshold. A rule that goes over while they all are raises its alert
+  without a signature, and gets one in an `updated` event once another
+  rule is under its threshold.
+- A capture file is read faster than detection reacts, so alerts from a
+  replay usually have no signature.
 
 ### Alert commands
 

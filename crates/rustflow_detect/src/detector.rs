@@ -1,12 +1,61 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use log::{Level, debug, info, log_enabled, warn};
 
 use crate::event::{Event, Rates};
+use crate::signature::Sample;
 use crate::track::{Bucket, Track};
 use crate::{MAX_LAG, Rule};
+
+/// Rules whose flows are captured at once. One that goes over its
+/// threshold while that many are raises its alert without a signature,
+/// and has one to tell once another is no longer captured.
+const MAX_CAPTURES: usize = 256;
+
+/// The rules whose matching flows the probes hand over, and not just their
+/// traffic: a rule that asks for a signature is captured while it is over
+/// its threshold. Set by the detector alone.
+#[derive(Debug)]
+pub(crate) struct Capturing {
+    /// How many of `rules` are set: none most of the time, which spares
+    /// the probes a look at every rule a flow matches.
+    count: AtomicUsize,
+    rules: Box<[AtomicBool]>,
+}
+
+impl Capturing {
+    pub fn none(rules: usize) -> Self {
+        Self {
+            count: AtomicUsize::new(0),
+            rules: (0..rules).map(|_| AtomicBool::new(false)).collect(),
+        }
+    }
+
+    pub fn any(&self) -> bool {
+        self.count.load(Ordering::Relaxed) > 0
+    }
+
+    pub fn has(&self, rule: u32) -> bool {
+        self.rules[rule as usize].load(Ordering::Relaxed)
+    }
+
+    /// Captures `rule` while its flows are `wanted`, as long as no more
+    /// than [`MAX_CAPTURES`] rules are.
+    fn set(&self, rule: usize, wanted: bool) {
+        let count = self.count.load(Ordering::Relaxed);
+        let captured = &self.rules[rule];
+        let set = captured.load(Ordering::Relaxed);
+        if wanted && !set && count < MAX_CAPTURES {
+            captured.store(true, Ordering::Relaxed);
+            self.count.store(count + 1, Ordering::Relaxed);
+        } else if !wanted && set {
+            captured.store(false, Ordering::Relaxed);
+            self.count.store(count - 1, Ordering::Relaxed);
+        }
+    }
+}
 
 /// One flow record's traffic for a rule.
 #[derive(Clone, Copy, Debug)]
@@ -58,6 +107,7 @@ pub(crate) struct Detector {
     rules: Arc<[Rule]>,
     /// Only rules with traffic in their window, or an alert, have one.
     tracks: Vec<Option<Box<Track>>>,
+    capturing: Arc<Capturing>,
     /// The alerts each rule has raised.
     raised: Vec<u64>,
     /// The version of `rules`, one more on every reload.
@@ -79,6 +129,7 @@ pub(crate) struct Detector {
 impl Detector {
     pub fn new(rules: Vec<Rule>) -> Self {
         let tracks = rules.iter().map(|_| None).collect();
+        let capturing = Arc::new(Capturing::none(rules.len()));
         let raised = vec![0; rules.len()];
         let rules: Arc<[Rule]> = rules.into();
         let counters = Arc::new(Counters {
@@ -94,6 +145,7 @@ impl Detector {
         Self {
             rules,
             tracks,
+            capturing,
             raised,
             version: 0,
             previous: Vec::new(),
@@ -107,6 +159,11 @@ impl Detector {
 
     pub fn counters(&self) -> Arc<Counters> {
         Arc::clone(&self.counters)
+    }
+
+    /// For the probes to read.
+    pub fn capturing(&self) -> Arc<Capturing> {
+        Arc::clone(&self.capturing)
     }
 
     /// Lets other threads see the rules as they stand.
@@ -162,8 +219,13 @@ impl Detector {
             rules.len() - kept,
             self.rules.len() - kept
         );
+        self.capturing = Arc::new(Capturing::none(rules.len()));
         self.rules = rules.into();
         self.tracks = tracks;
+        for (rule, track) in self.tracks.iter().enumerate() {
+            let wanted = track.as_ref().is_some_and(|track| track.is_capturing());
+            self.capturing.set(rule, wanted);
+        }
         self.raised = raised;
         self.previous = previous;
         self.version += 1;
@@ -210,9 +272,10 @@ impl Detector {
                 "The clock flows are received by went back {} seconds; rates are counted over from there",
                 self.now - now
             );
-            for slot in &mut self.tracks {
+            for (rule, slot) in self.tracks.iter_mut().enumerate() {
                 if let Some(track) = slot {
                     track.restart(now);
+                    self.capturing.set(rule, track.is_capturing());
                     if track.is_quiet() {
                         *slot = None;
                     }
@@ -230,8 +293,9 @@ impl Detector {
             .rules
             .iter()
             .zip(&mut self.tracks)
-            .zip(&mut self.raised);
-        for ((rule, slot), raised) in tracked {
+            .zip(&mut self.raised)
+            .enumerate();
+        for (index, ((rule, slot), raised)) in tracked {
             let Some(track) = slot else {
                 continue;
             };
@@ -244,6 +308,7 @@ impl Detector {
                     break;
                 }
                 let event = track.close(rule);
+                self.capturing.set(index, track.is_capturing());
                 *raised += u64::from(matches!(event, Some(Event::Raised { .. })));
                 events.extend(event);
             }
@@ -260,19 +325,33 @@ impl Detector {
             .fetch_add(unscaled, Ordering::Relaxed);
     }
 
-    /// Counts `hit`, matched by the rules of `version`.
-    pub fn add(&mut self, version: u64, hit: Hit) {
-        self.matches += 1;
-        let rule = if version == self.version {
-            Some(hit.rule)
+    /// The rule that `rule` of the rules of `version` is now, if any.
+    fn current(&self, version: u64, rule: u32) -> Option<u32> {
+        if version == self.version {
+            Some(rule)
         } else if version + 1 == self.version {
-            self.previous[hit.rule as usize]
+            self.previous[rule as usize]
         } else {
             // Matched by rules two reloads old: only a probe that sent
             // nothing through both can hold such hits.
             None
-        };
-        let Some(rule) = rule else {
+        }
+    }
+
+    /// Keeps `sample`, matched by the rules of `version`, for the
+    /// signature of its rule's alert.
+    pub fn sample(&mut self, version: u64, sample: Sample) {
+        let track = (self.current(version, sample.rule))
+            .and_then(|rule| self.tracks[rule as usize].as_mut());
+        if let Some(track) = track {
+            track.sample(sample.record);
+        }
+    }
+
+    /// Counts `hit`, matched by the rules of `version`.
+    pub fn add(&mut self, version: u64, hit: Hit) {
+        self.matches += 1;
+        let Some(rule) = self.current(version, hit.rule) else {
             return;
         };
         let hit = Hit { rule, ..hit };
@@ -315,8 +394,9 @@ mod tests {
 
     use super::*;
     use crate::event::names;
+    use crate::signature::{Key, Record};
     use crate::track::SECOND_MAX;
-    use crate::{Threshold, Timing};
+    use crate::{SignatureSettings, Threshold, Timing};
 
     const T0: i64 = 1_800_000_000;
 
@@ -339,6 +419,7 @@ mod tests {
                 raise: 3,
                 clear: 60,
             },
+            signature: None,
         }
     }
 
@@ -368,6 +449,246 @@ mod tests {
             }
         }
         out
+    }
+
+    /// A rule that asks for a signature.
+    fn signed(name: &str) -> Rule {
+        Rule {
+            name: name.into(),
+            signature: Some(SignatureSettings { share: 50, top: 5 }),
+            ..rule(1000, 1)
+        }
+    }
+
+    /// A second of `rule` over its threshold, in one flow record.
+    fn hit(detector: &mut Detector, version: u64, rule: u32, second: i64) {
+        let hit = Hit {
+            rule,
+            second: T0 + second,
+            bytes: 100_000,
+            packets: 1000,
+        };
+        detector.add(version, hit);
+    }
+
+    /// The flow of that record, to port `dst_port`.
+    fn sample(detector: &mut Detector, version: u64, rule: u32, dst_port: u16) {
+        let record = Record {
+            key: Key {
+                dst_port: Some(dst_port),
+                ..Key::default()
+            },
+            sampler: [203, 0, 113, 1].into(),
+            bytes: 100_000,
+            packets: 1000,
+        };
+        detector.sample(version, Sample { rule, record });
+    }
+
+    /// What a probe hands over of such a record.
+    fn flood_to(detector: &mut Detector, rule: u32, second: i64, dst_port: u16) {
+        hit(detector, detector.version, rule, second);
+        if capturing(detector)[rule as usize] {
+            sample(detector, detector.version, rule, dst_port);
+        }
+    }
+
+    fn flood(detector: &mut Detector, rule: u32, second: i64) {
+        flood_to(detector, rule, second, 53);
+    }
+
+    fn capturing(detector: &Detector) -> Vec<bool> {
+        let capturing = &detector.capturing;
+        Vec::from_iter((0..capturing.rules.len()).map(|rule| capturing.has(rule as u32)))
+    }
+
+    /// The flow records the signature of each alert raised is drawn from.
+    fn signatures(events: &[Event]) -> Vec<Option<u64>> {
+        let records = |event: &Event| match event {
+            Event::Raised { signature, .. } => Some(signature.as_ref().map(|s| s.records)),
+            _ => None,
+        };
+        events.iter().filter_map(records).collect()
+    }
+
+    /// Of each update that tells a signature: its rule, when, the flow
+    /// records it is drawn from and the port of its first pattern.
+    fn refreshes(events: &[Event]) -> Vec<(&str, i64, u64, Option<u16>)> {
+        let mut refreshes = Vec::new();
+        for event in events {
+            if let Event::Updated {
+                alert,
+                detected,
+                signature: Some(signature),
+                ..
+            } = event
+            {
+                refreshes.push((
+                    alert.rule.as_str(),
+                    detected.as_second() - T0,
+                    signature.records,
+                    signature.top[0].r#match.dst_port,
+                ));
+            }
+        }
+        refreshes
+    }
+
+    #[test]
+    fn flows_are_captured_from_the_first_second_over() {
+        let mut detector = Detector::new(vec![signed("signed"), rule(1000, 1)]);
+        let mut events = Vec::new();
+        let mut asked = Vec::new();
+        for second in 0..5 {
+            detector.advance(T0 + second, &mut events);
+            asked.push(capturing(&detector));
+            flood(&mut detector, 0, second);
+            flood(&mut detector, 1, second);
+        }
+        // Asked for after second 0, the first over; raised after second 2,
+        // with the flows of seconds 1 and 2.
+        assert_eq!(
+            asked,
+            [
+                [false, false],
+                [true, false],
+                [true, false],
+                [true, false],
+                [true, false]
+            ]
+        );
+        assert_eq!(signatures(&events), [Some(2), None]);
+        assert_eq!(refreshes(&events), []);
+    }
+
+    #[test]
+    fn a_signature_that_changes_updates_the_alert_once() {
+        let mut detector = Detector::new(vec![signed("signed")]);
+        let mut events = Vec::new();
+        for second in 0..12 {
+            detector.advance(T0 + second, &mut events);
+            flood_to(&mut detector, 0, second, if second < 6 { 53 } else { 123 });
+        }
+        assert_eq!(signatures(&events), [Some(2)]);
+        assert_eq!(refreshes(&events), [("signed", 6, 1, Some(123))]);
+        assert_eq!(events.len(), 2, "{events:?}");
+    }
+
+    #[test]
+    fn a_signature_is_refreshed_from_a_whole_window() {
+        let mut windowed = signed("signed");
+        windowed.timing = Timing {
+            window: 3,
+            raise: 2,
+            clear: 60,
+        };
+        let mut detector = Detector::new(vec![windowed]);
+        let mut events = Vec::new();
+        // Over from second 2, raised after second 3; the windows after are
+        // of seconds 4 to 6, 7 to 9 and 10 to 12.
+        for second in 0..13 {
+            detector.advance(T0 + second, &mut events);
+            flood_to(&mut detector, 0, second, if second < 5 { 53 } else { 123 });
+        }
+        detector.advance(T0 + 13, &mut events);
+        assert_eq!(signatures(&events), [Some(1)]);
+        assert_eq!(refreshes(&events), [("signed", 6, 3, Some(123))]);
+    }
+
+    #[test]
+    fn a_window_under_the_threshold_tells_no_signature() {
+        let mut detector = Detector::new(vec![signed("signed")]);
+        let mut events = Vec::new();
+        let mut asked = Vec::new();
+        // Raised after second 2, under in second 3, and over again after.
+        for second in 0..7 {
+            detector.advance(T0 + second, &mut events);
+            asked.push(capturing(&detector)[0]);
+            if second != 3 {
+                flood_to(&mut detector, 0, second, if second < 3 { 53 } else { 123 });
+            }
+        }
+        assert_eq!(asked, [false, true, true, true, false, true, true]);
+        assert_eq!(refreshes(&events), [("signed", 5, 1, Some(123))]);
+    }
+
+    #[test]
+    fn a_rule_that_no_longer_asks_for_a_signature_is_no_longer_captured() {
+        let mut detector = Detector::new(vec![signed("signed")]);
+        let mut events = Vec::new();
+        for second in 0..4 {
+            detector.advance(T0 + second, &mut events);
+            flood(&mut detector, 0, second);
+        }
+        assert_eq!(capturing(&detector), [true]);
+
+        let unsigned = Rule {
+            signature: None,
+            ..signed("signed")
+        };
+        detector.reload(vec![unsigned], &mut events);
+        for second in 4..8 {
+            detector.advance(T0 + second, &mut events);
+            flood_to(&mut detector, 0, second, 123);
+        }
+        assert_eq!(capturing(&detector), [false]);
+        assert_eq!(refreshes(&events), []);
+    }
+
+    #[test]
+    fn a_rule_under_its_threshold_again_is_no_longer_captured() {
+        let mut detector = Detector::new(vec![signed("signed")]);
+        let mut events = Vec::new();
+        detector.advance(T0, &mut events);
+        flood(&mut detector, 0, 0);
+        detector.advance(T0 + 1, &mut events);
+        assert_eq!(capturing(&detector), [true]);
+        detector.advance(T0 + 2, &mut events);
+        assert_eq!(capturing(&detector), [false]);
+        assert_eq!(events, []);
+    }
+
+    #[test]
+    fn a_reload_keeps_what_is_captured() {
+        let mut detector = Detector::new(vec![signed("signed")]);
+        let mut events = Vec::new();
+        detector.advance(T0, &mut events);
+        flood(&mut detector, 0, 0);
+        detector.advance(T0 + 1, &mut events);
+
+        let version = detector.reload(vec![rule(1000, 1), signed("signed")], &mut events);
+        assert_eq!(capturing(&detector), [false, true]);
+        // From a probe that has not seen the reload yet, and from one that
+        // has.
+        hit(&mut detector, version - 1, 0, 1);
+        sample(&mut detector, version - 1, 0, 53);
+        flood(&mut detector, 1, 2);
+        detector.advance(T0 + 3, &mut events);
+        assert_eq!(signatures(&events), [Some(2)]);
+        assert_eq!(capturing(&detector), [false, true]);
+    }
+
+    #[test]
+    fn rules_past_the_most_captured_at_once_raise_without_a_signature() {
+        let rules = (0..=MAX_CAPTURES).map(|rule| signed(&rule.to_string()));
+        let mut detector = Detector::new(rules.collect());
+        let mut events = Vec::new();
+        // Rule 0 stops after second 3, which leaves the last rule its place.
+        for second in 0..7 {
+            detector.advance(T0 + second, &mut events);
+            for rule in usize::from(second > 3)..=MAX_CAPTURES {
+                flood(&mut detector, rule as u32, second);
+            }
+        }
+        let signatures = signatures(&events);
+        assert_eq!(signatures.len(), MAX_CAPTURES + 1);
+        assert_eq!(signatures.iter().flatten().count(), MAX_CAPTURES);
+        assert_eq!(signatures.last(), Some(&None));
+        assert_eq!(refreshes(&events), [("256", 5, 1, Some(53))]);
+
+        detector.advance(T0 + 1000, &mut events);
+        assert!(!detector.capturing.any());
+        assert!(!capturing(&detector).contains(&true));
     }
 
     fn raised(event: &Event) -> Option<(Timestamp, Timestamp, Rates)> {

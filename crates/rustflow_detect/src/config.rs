@@ -6,10 +6,10 @@ use serde::Deserialize;
 use crate::matcher::{ByteSet, Conditions};
 use crate::sampling::Sampling;
 use crate::values::{
-    Scalar, Values, exporter_networks, networks, number, ports, protocol, rate, sampling_rate,
-    seconds_or, tcp_flags,
+    Scalar, Values, exporter_networks, networks, number, percentage, ports, protocol, rate,
+    sampling_rate, seconds_or, tcp_flags,
 };
-use crate::{Rule, Threshold, Timing};
+use crate::{Rule, SignatureSettings, Threshold, Timing};
 
 /// A minute's window is at least the usual active timeout, so the reports
 /// of long flows average out instead of spiking.
@@ -18,6 +18,11 @@ const DEFAULT_TIMING: Timing = Timing {
     raise: 3,
     clear: 60,
 };
+
+const DEFAULT_SIGNATURE: SignatureSettings = SignatureSettings { share: 50, top: 5 };
+
+/// The most patterns a signature may be asked to tell.
+const MAX_TOP: u8 = 10;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +41,25 @@ struct Defaults {
     raise: Option<Scalar>,
     clear: Option<Scalar>,
     sampling: Option<Scalar>,
+    signature: Option<SignatureConfig>,
+}
+
+/// Whether alerts have a signature, or the settings of one that differ.
+#[derive(Deserialize)]
+#[serde(
+    untagged,
+    expecting = "expected true, false, or a map of share and top"
+)]
+enum SignatureConfig {
+    Enabled(bool),
+    Settings(SignatureFields),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignatureFields {
+    share: Option<Scalar>,
+    top: Option<Scalar>,
 }
 
 #[derive(Deserialize)]
@@ -60,6 +84,7 @@ struct RuleConfig {
     window: Option<Scalar>,
     raise: Option<Scalar>,
     clear: Option<Scalar>,
+    signature: Option<SignatureConfig>,
 }
 
 /// The rules of a file, ready to match against.
@@ -83,6 +108,7 @@ pub(crate) fn parse(text: &str) -> Result<Parsed> {
         DEFAULT_TIMING,
     )
     .context("defaults")?;
+    let signature = parse_signature(&defaults.signature, None).context("defaults: signature")?;
 
     let mut names = HashSet::new();
     let mut rules = Vec::with_capacity(file.rules.len());
@@ -92,7 +118,7 @@ pub(crate) fn parse(text: &str) -> Result<Parsed> {
         ensure!(!name.trim().is_empty(), "a rule has an empty name");
         ensure!(names.insert(name), "rule '{name}' is defined twice");
         let (parsed, matching) =
-            parse_rule(rule, timing).with_context(|| format!("rule '{name}'"))?;
+            parse_rule(rule, timing, signature).with_context(|| format!("rule '{name}'"))?;
         rules.push(parsed);
         conditions.push(matching);
     }
@@ -137,14 +163,51 @@ fn parse_sampling(default: &Option<Scalar>, exporters: &[ExporterConfig]) -> Res
     Ok(Sampling::new(rates, default))
 }
 
-fn parse_rule(rule: &RuleConfig, defaults: Timing) -> Result<(Rule, Conditions)> {
+/// The settings of `config`, which takes what it leaves out from
+/// `defaults`.
+fn parse_signature(
+    config: &Option<SignatureConfig>,
+    defaults: Option<SignatureSettings>,
+) -> Result<Option<SignatureSettings>> {
+    let inherited = defaults.unwrap_or(DEFAULT_SIGNATURE);
+    let fields = match config {
+        None => return Ok(defaults),
+        Some(SignatureConfig::Enabled(false)) => return Ok(None),
+        Some(SignatureConfig::Enabled(true)) => return Ok(Some(inherited)),
+        Some(SignatureConfig::Settings(fields)) => fields,
+    };
+    let share = fields.share.as_ref().map(percentage).transpose();
+    let top = fields.top.as_ref().map(number::<u8>).transpose();
+    let top = top.context("top")?.unwrap_or(inherited.top);
+    ensure!(
+        (1..=MAX_TOP).contains(&top),
+        "top: '{top}' is not between 1 and {MAX_TOP}"
+    );
+    Ok(Some(SignatureSettings {
+        share: share.context("share")?.unwrap_or(inherited.share),
+        top,
+    }))
+}
+
+fn parse_rule(
+    rule: &RuleConfig,
+    timing: Timing,
+    signature: Option<SignatureSettings>,
+) -> Result<(Rule, Conditions)> {
     let parsed = Rule {
-        timing: parse_timing(&rule.window, &rule.raise, &rule.clear, defaults)?,
+        timing: parse_timing(&rule.window, &rule.raise, &rule.clear, timing)?,
         threshold: parse_threshold(&rule.threshold).context("threshold")?,
         name: rule.name.clone(),
         labels: parse_labels(&rule.labels).context("labels")?,
         r#match: rule.r#match.clone(),
+        signature: parse_signature(&rule.signature, signature).context("signature")?,
     };
+    // A signature is told from the flows that arrive between the first
+    // second over the threshold and the raise.
+    ensure!(
+        parsed.signature.is_none() || parsed.timing.raise >= 2,
+        "signature: needs a raise of 2s or more, or 'signature: false'"
+    );
     Ok((parsed, parse_match(&rule.r#match)?))
 }
 
@@ -418,6 +481,54 @@ rules:
             assert!(error.starts_with("rule 'r'"), "{error}");
             assert!(error.contains(expected), "{error}");
         }
+    }
+
+    #[test]
+    fn reads_whether_alerts_have_a_signature() {
+        let signatures = |defaults: &str, rule: &str| {
+            let text = format!(
+                "defaults: {{ {defaults} }}\nrules:\n  - name: r\n    threshold: {{ pps: 1k }}\n    \
+                 {rule}\n  - name: plain\n    threshold: {{ pps: 1k }}\n"
+            );
+            parse(&text).map(|parsed| [0, 1].map(|rule| parsed.rules[rule].signature))
+        };
+        let settings = |share, top| Some(SignatureSettings { share, top });
+        let read = |defaults: &str, rule: &str| signatures(defaults, rule).unwrap();
+        assert_eq!(read("", ""), [None, None]);
+        assert_eq!(read("", "signature: true"), [settings(50, 5), None]);
+        assert_eq!(
+            read("signature: true", "signature: false"),
+            [None, settings(50, 5)]
+        );
+        // What a rule leaves out is as the defaults have it.
+        assert_eq!(
+            read("signature: { top: 3 }", "signature: { share: 80% }"),
+            [settings(80, 3), settings(50, 3)]
+        );
+        assert_eq!(
+            read("signature: { share: 70 }", "signature: { top: 1 }"),
+            [settings(70, 1), settings(70, 5)]
+        );
+
+        let error =
+            |defaults: &str, rule: &str| format!("{:#}", signatures(defaults, rule).err().unwrap());
+        for share in ["0", "101", "half", "50.5%"] {
+            let found = error(&format!("signature: {{ share: {share} }}"), "");
+            assert!(found.contains("defaults: signature: share"), "{found}");
+        }
+        for top in ["0", "11"] {
+            let found = error("", &format!("signature: {{ top: {top} }}"));
+            assert!(found.contains("rule 'r': signature: top"), "{found}");
+        }
+        assert!(signatures("", "signature: { fields: 2 }").is_err());
+        // There are no flows to tell it from when an alert is raised by
+        // the first second over.
+        let found = error("signature: true", "raise: 1s");
+        assert!(
+            found.contains("rule 'r': signature: needs a raise"),
+            "{found}"
+        );
+        assert!(signatures("signature: true", "raise: 1s\n    signature: false").is_ok());
     }
 
     #[test]
