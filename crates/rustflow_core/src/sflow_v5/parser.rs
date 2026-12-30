@@ -8,7 +8,7 @@ use winnow::{Parser as _, Result};
 
 use super::*;
 use crate::ParseError;
-use crate::mac_address::{MacAddress, mac_address};
+use crate::mac_address::MacAddress;
 
 pub fn parse(mut input: &[u8]) -> Result<Packet, ParseError> {
     parse_packet.parse_next(&mut input).map_err(ParseError)
@@ -100,10 +100,9 @@ fn parse_ipv6(input: &mut &[u8]) -> Result<Ipv6Addr> {
 /// A MAC address, padded to eight bytes as XDR pads fixed-length opaque
 /// data.
 fn parse_mac(input: &mut &[u8]) -> Result<MacAddress> {
-    let mac = mac_address(input)?;
-    take(xdr_padding(6)).parse_next(input)?;
+    let [a, b, c, d, e, f, _, _] = be_u64.map(u64::to_be_bytes).parse_next(input)?;
 
-    Ok(mac)
+    Ok(MacAddress::from([a, b, c, d, e, f]))
 }
 
 /// A sample or a record: its format, then its data, which `standard` parses if

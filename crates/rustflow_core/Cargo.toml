@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 description = "NetFlow, IPFIX and sFlow: parsing, encoding, conversion to common flows, and readers for sockets and pcap files"
 
+[package.metadata.docs.rs]
+all-features = true
+
 [features]
 pcap = ["dep:pcap-file"]
 serde = ["dep:serde", "dep:hex"]
@@ -31,6 +34,7 @@ required-features = ["pcap"]
 
 [dev-dependencies]
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
 
 [[test]]
 name = "round_trip"

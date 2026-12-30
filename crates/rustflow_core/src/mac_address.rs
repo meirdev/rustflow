@@ -1,8 +1,5 @@
 use std::fmt;
 
-use winnow::token::take;
-use winnow::{Parser as _, Result};
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MacAddress([u8; 6]);
 
@@ -27,16 +24,7 @@ impl fmt::Display for MacAddress {
 
 #[cfg(feature = "serde")]
 impl serde::Serialize for MacAddress {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
     }
-}
-
-pub(crate) fn mac_address(input: &mut &[u8]) -> Result<MacAddress> {
-    take(6usize)
-        .map(|octets: &[u8]| MacAddress(octets.try_into().expect("took 6 octets")))
-        .parse_next(input)
 }

@@ -6,6 +6,7 @@ use winnow::error::{ContextError, StrContext, StrContextValue};
 pub struct ParseError(pub(crate) ContextError);
 
 impl ParseError {
+    /// The part of the packet that does not parse, such as `set length`.
     pub fn label(&self) -> Option<&'static str> {
         self.0.context().find_map(|context| match context {
             StrContext::Label(label) => Some(*label),
@@ -13,11 +14,10 @@ impl ParseError {
         })
     }
 
+    /// What that part should have been, where that can be said.
     pub fn expected(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.0.context().filter_map(|context| match context {
-            StrContext::Expected(
-                StrContextValue::Description(text) | StrContextValue::StringLiteral(text),
-            ) => Some(*text),
+            StrContext::Expected(StrContextValue::Description(text)) => Some(*text),
             _ => None,
         })
     }
@@ -49,11 +49,7 @@ impl fmt::Display for ParseError {
     }
 }
 
-impl error::Error for ParseError {
-    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
-        self.0.cause().map(|cause| cause as _)
-    }
-}
+impl error::Error for ParseError {}
 
 #[cfg(test)]
 mod tests {

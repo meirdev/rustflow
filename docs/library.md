@@ -17,7 +17,7 @@ Bind a UDP socket and call `flows()` to iterate over normalized
 [common flows](output.md#common-flow). This example prints the addresses and
 byte count for each flow received on port 9995.
 
-```rust
+```rust,no_run
 use rustflow_core::reader::NetflowReader;
 
 fn main() -> std::io::Result<()> {
@@ -43,7 +43,7 @@ Call `read()` if you need to handle timeouts or inspect decoding errors. For
 example, you can use a one-second timeout to check for shutdown even when
 there's no traffic.
 
-```rust
+```rust,no_run
 use std::time::Duration;
 
 use rustflow_core::reader::{NetflowReader, Read};
@@ -88,7 +88,7 @@ For per-datagram metrics, call `read_datagram()`. Each `Batch` groups the
 flows with the sender, receive time, payload length, and a `Summary` of the
 datagram.
 
-```rust
+```rust,no_run
 use rustflow_core::reader::{NetflowReader, Read};
 
 fn main() -> std::io::Result<()> {
@@ -163,7 +163,7 @@ Enable the `pcap` feature to read UDP datagrams from pcap or pcapng files
 with `NetflowPcapReader` or `SflowPcapReader`. The iterator stops at the end
 of the file, so you can sum the bytes across the whole capture in one loop.
 
-```rust
+```rust,no_run
 use rustflow_core::reader::NetflowPcapReader;
 
 fn main() -> std::io::Result<()> {
@@ -198,7 +198,7 @@ tokio = { version = "1", features = ["full"] }
 Call `read().await` for the next flow. To limit how long you wait, wrap the
 call in `tokio::time::timeout`. Both readers also implement `Stream`.
 
-```rust
+```rust,no_run
 use rustflow_core::reader::{AsyncNetflowReader, Read};
 
 #[tokio::main]
@@ -219,7 +219,7 @@ Register enterprise-specific IPFIX Information Elements before you build the
 processor. The collector uses the same registry for
 [`--ie-mapping`](collector.md#custom-information-elements).
 
-```rust
+```rust,no_run
 use std::borrow::Cow;
 
 use rustflow_core::information_element::{DataType, ElementId, InformationElement, Registry};
@@ -254,7 +254,7 @@ fields, add it to the processor with `with_extra_fields`. The values in
 `flow.extra()` follow the order you specified. A missing element gives you
 `None` in that position.
 
-```rust
+```rust,no_run
 use rustflow_core::common_flow::ExtraFields;
 use rustflow_core::information_element::ElementId;
 use rustflow_core::reader::{NetflowProcessor, NetflowReader, Reader, UdpSource};
@@ -293,7 +293,7 @@ IPFIX data record. The library caches templates for 30 minutes by default.
 The same limit applies to sampling rates and other details an exporter sends
 about itself. This example shortens it to 10 minutes.
 
-```rust
+```rust,no_run
 use std::time::Duration;
 
 use rustflow_core::information_element::Registry;
@@ -317,7 +317,7 @@ Use `packets()` when you need the original packet structure, including
 templates, individual field values, and options records. Use `read_raw()`
 if you also need to handle timeouts and malformed datagrams.
 
-```rust
+```rust,no_run
 use rustflow_core::reader::{NetflowPacket, NetflowReader};
 
 fn main() -> std::io::Result<()> {
@@ -352,7 +352,7 @@ the sender's socket address and UDP payload directly to `NetflowProcessor`.
 For sFlow, use `SflowProcessor`. The example uses `jiff::Timestamp`, so add
 `jiff = "0.2"` to your dependencies.
 
-```rust
+```rust,no_run
 use std::net::SocketAddr;
 use std::time::Instant;
 
@@ -398,7 +398,7 @@ See [Common flow](output.md#common-flow) for the fields and types in
 `rustflow_core::common_flow::CommonFlow`. Optional fields use `Option<T>`.
 Match on them so your code can handle records with missing values.
 
-```rust
+```rust,no_run
 use rustflow_core::common_flow::CommonFlow;
 
 fn describe(flow: &CommonFlow) -> String {

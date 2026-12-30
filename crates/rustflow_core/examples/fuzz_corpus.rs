@@ -46,10 +46,10 @@ fn main() -> io::Result<()> {
         fs::create_dir_all(corpus.join(target))?;
     }
 
+    let fixtures = repository.join("tests/fixtures");
     let mut found = Vec::new();
-    captures(&repository.join("tests/fixtures"), &mut found)?;
+    captures(&fixtures, &mut found)?;
     for capture in &found {
-        let fixtures = repository.join("tests/fixtures");
         let relative = capture.strip_prefix(&fixtures).expect("found under it");
         let name = relative
             .with_extension("")
