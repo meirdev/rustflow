@@ -1,7 +1,7 @@
 [
   {
     "flow_type": "NETFLOW_V9",
-    "time_received_ns": 1700000599000000000,
+    "time_received_ns": 1700001799000000000,
     "sampler_address": "192.0.2.1",
     "sequence_num": 1,
     "sampling_rate": 100,
@@ -14,7 +14,7 @@
   },
   {
     "flow_type": "NETFLOW_V9",
-    "time_received_ns": 1700000662000000000,
+    "time_received_ns": 1700001862000000000,
     "sampler_address": "192.0.2.1",
     "sequence_num": 4,
     "sampling_rate": 100,

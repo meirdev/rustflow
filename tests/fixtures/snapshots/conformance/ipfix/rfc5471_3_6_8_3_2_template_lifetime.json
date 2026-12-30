@@ -13,7 +13,7 @@
   },
   {
     "flow_type": "IPFIX",
-    "time_received_ns": 1700000599000000000,
+    "time_received_ns": 1700001799000000000,
     "sampler_address": "192.0.2.1",
     "sequence_num": 1,
     "bytes": 100,
@@ -25,7 +25,7 @@
   },
   {
     "flow_type": "IPFIX",
-    "time_received_ns": 1700000661000000000,
+    "time_received_ns": 1700001861000000000,
     "sampler_address": "192.0.2.1",
     "sequence_num": 3,
     "bytes": 100,

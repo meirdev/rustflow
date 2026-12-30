@@ -1224,8 +1224,8 @@ def structured_data_rules() -> list[Case]:
             "of it is read by the new definition. A withdrawal of 301 "
             "follows, which a collector ignores over UDP, so the list is "
             "still read. Template 256, which holds the list, is then sent "
-            "again alone; 611 seconds after template 301 was last sent "
-            "(rustflow's template lifetime is 600 seconds by default) the "
+            "again alone; 1811 seconds after template 301 was last sent "
+            "(rustflow's template lifetime is 1800 seconds by default) the "
             "record of 256 is read, and its list is reported with its "
             "Template ID and octets.",
             [
@@ -1250,7 +1250,7 @@ def structured_data_rules() -> list[Case]:
                     sequence_number=2,
                 ),
                 after(
-                    590, message([templates(template(256, outer))], sequence_number=3)
+                    1790, message([templates(template(256, outer))], sequence_number=3)
                 ),
                 after(
                     20,

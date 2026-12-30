@@ -1,6 +1,6 @@
 {
   "reference": "RFC 6313 section 6; RFC 7011 sections 8.1 and 8.4",
-  "description": "A sub template changes and ends as any template does. Template 301 is sent again with another element, and a list of it is read by the new definition. A withdrawal of 301 follows, which a collector ignores over UDP, so the list is still read. Template 256, which holds the list, is then sent again alone; 611 seconds after template 301 was last sent (rustflow's template lifetime is 600 seconds by default) the record of 256 is read, and its list is reported with its Template ID and octets.",
+  "description": "A sub template changes and ends as any template does. Template 301 is sent again with another element, and a list of it is read by the new definition. A withdrawal of 301 follows, which a collector ignores over UDP, so the list is still read. Template 256, which holds the list, is then sent again alone; 1811 seconds after template 301 was last sent (rustflow's template lifetime is 1800 seconds by default) the record of 256 is read, and its list is reported with its Template ID and octets.",
   "datagrams": 5,
   "expected": [
     {

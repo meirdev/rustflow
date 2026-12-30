@@ -1,6 +1,6 @@
 {
   "reference": "RFC 3954 sections 7 and 9",
-  "description": "A template lives for the timeout after it was last received (600 seconds in rustflow by default), and only the template itself refreshes it. Templates 256 and 257 are sent together and 256 again 400 seconds later. Both decode data at 599 seconds. At 601 seconds 256 still does, and 257 does not, although data of it arrived two seconds before. 256 decodes data 599 seconds after its refresh and not 601 seconds after it.",
+  "description": "A template lives for the timeout after it was last received (1800 seconds in rustflow by default), and only the template itself refreshes it. Templates 256 and 257 are sent together and 256 again 1200 seconds later. Both decode data at 1799 seconds. At 1801 seconds 256 still does, and 257 does not, although data of it arrived two seconds before. 256 decodes data 1799 seconds after its refresh and not 1801 seconds after it.",
   "datagrams": 6,
   "expected": [
     {

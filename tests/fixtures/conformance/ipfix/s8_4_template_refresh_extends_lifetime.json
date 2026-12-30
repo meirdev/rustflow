@@ -1,6 +1,6 @@
 {
   "reference": "RFC 7011 section 8.4",
-  "description": "A template the exporter sends again within its lifetime lives on from then; rustflow's lifetime is 600 seconds by default. Template 256 is sent, and again 400 seconds later: data 800 seconds after the first is decoded. A new definition 500 seconds after the refresh replaces it and starts a lifetime of its own: data 500 seconds later is read by it, and data 200 seconds after that, 700 after the template, is left undecoded.",
+  "description": "A template the exporter sends again within its lifetime lives on from then; rustflow's lifetime is 1800 seconds by default. Template 256 is sent, and again 1200 seconds later: data 2400 seconds after the first is decoded. A new definition 1500 seconds after the refresh replaces it and starts a lifetime of its own: data 1500 seconds later is read by it, and data 600 seconds after that, 2100 after the template, is left undecoded.",
   "datagrams": 6,
   "expected": [
     {

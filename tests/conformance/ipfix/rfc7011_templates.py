@@ -437,18 +437,18 @@ def cases() -> list[Case]:
             "s8_4_template_refresh_extends_lifetime",
             "RFC 7011 section 8.4",
             "A template the exporter sends again within its lifetime "
-            "lives on from then; rustflow's lifetime is 600 seconds by "
-            "default. Template 256 is sent, and again 400 seconds later: "
-            "data 800 seconds after the first is decoded. A new "
-            "definition 500 seconds after the refresh replaces it and "
-            "starts a lifetime of its own: data 500 seconds later is "
-            "read by it, and data 200 seconds after that, 700 after the "
+            "lives on from then; rustflow's lifetime is 1800 seconds by "
+            "default. Template 256 is sent, and again 1200 seconds later: "
+            "data 2400 seconds after the first is decoded. A new "
+            "definition 1500 seconds after the refresh replaces it and "
+            "starts a lifetime of its own: data 1500 seconds later is "
+            "read by it, and data 600 seconds after that, 2100 after the "
             "template, is left undecoded.",
             [
                 message([templates(template(256, V4))]),
-                after(400, message([templates(template(256, V4))])),
+                after(1200, message([templates(template(256, V4))])),
                 after(
-                    400,
+                    1200,
                     message(
                         [
                             data(
@@ -460,14 +460,14 @@ def cases() -> list[Case]:
                     ),
                 ),
                 after(
-                    100, message([templates(template(256, wide))], sequence_number=1)
+                    300, message([templates(template(256, wide))], sequence_number=1)
                 ),
                 after(
-                    500,
+                    1500,
                     message([data(256, names(wide), [wide_row])], sequence_number=1),
                 ),
                 after(
-                    200,
+                    600,
                     message(
                         [undecoded(256, record(names(wide), wide_row).wire)],
                         sequence_number=2,

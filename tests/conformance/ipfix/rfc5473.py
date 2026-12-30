@@ -394,7 +394,7 @@ def cases() -> list[Case]:
             "RFC 5473 section 6.1",
             "Over UDP common properties live until their lifetime passes "
             "without the exporter sending them again: rustflow's is that of "
-            "templates, 600 seconds by default. A flow 599 seconds after them "
+            "templates, 1800 seconds by default. A flow 1799 seconds after them "
             "has them. Its template is then sent again and the common "
             "properties are not: 2 seconds later a flow that names them is "
             "read without them.",
@@ -405,7 +405,7 @@ def cases() -> list[Case]:
                         *define(256, ports, [[U(1, 8), U(1001, 2), U(80, 2)]]),
                     ]
                 ),
-                after(599, message([*plain, naming(1)], sequence_number=1)),
+                after(1799, message([*plain, naming(1)], sequence_number=1)),
                 after(2, message([naming(1)], sequence_number=2)),
             ],
             flows=[
@@ -457,13 +457,13 @@ def cases() -> list[Case]:
             "rfc5473_6_1_refresh",
             "RFC 5473 section 6.1",
             "Common properties that the exporter sends again within their "
-            "lifetime are not expired: set 1 is sent, and sent again 599 "
-            "seconds later with its templates. A flow 599 seconds after "
-            "that, 1198 seconds after the set was first sent, has its ports.",
+            "lifetime are not expired: set 1 is sent, and sent again 1799 "
+            "seconds later with its templates. A flow 1799 seconds after "
+            "that, 3598 seconds after the set was first sent, has its ports.",
             [
                 message([*plain, *set_1]),
-                after(599, message([*plain, *set_1], sequence_number=1)),
-                after(599, message([naming(1)], sequence_number=2)),
+                after(1799, message([*plain, *set_1], sequence_number=1)),
+                after(1799, message([naming(1)], sequence_number=2)),
             ],
             flows=[{"src_port": 1001, "dst_port": 80}],
         )

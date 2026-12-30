@@ -1,6 +1,6 @@
 {
   "reference": "RFC 3954 section 9",
-  "description": "\"Templates not refreshed from the Exporter within the timeout are expired at the Collector. The Collector MUST NOT attempt to decode the Flow or Options Data Records with an expired Template.\" The timeout is the collector's, and rustflow's is 600 seconds by default (`--template-timeout`). Data and options data 599 seconds after their templates are decoded; a minute later both are left undecoded; the templates sent again and the data after them are read.",
+  "description": "\"Templates not refreshed from the Exporter within the timeout are expired at the Collector. The Collector MUST NOT attempt to decode the Flow or Options Data Records with an expired Template.\" The timeout is the collector's, and rustflow's is 1800 seconds by default (`--template-timeout`). Data and options data 1799 seconds after their templates are decoded; a minute later both are left undecoded; the templates sent again and the data after them are read.",
   "datagrams": 5,
   "expected": [
     {

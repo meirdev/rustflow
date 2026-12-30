@@ -187,7 +187,7 @@ def test_a_stated_sampling_rate_expires_with_the_template_timeout(flows):
     datagrams = [
         packet(0, *templates, rate),
         # The templates again, not the rate.
-        packet(1, *templates, after=590),
+        packet(1, *templates, after=1790),
         packet(2, flows_of(100), after=9),
         packet(3, flows_of(200), after=2),
     ]

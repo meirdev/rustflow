@@ -1,6 +1,6 @@
 {
   "reference": "RFC 5471 section 3.6.8.3.2; RFC 7011 section 8.4",
-  "description": "Over UDP a template lives until its lifetime passes without the exporter sending it again; the lifetime is the collector's to configure, and rustflow's is 600 seconds by default (`--template-timeout`). Data 599 seconds after the template is decoded. Data does not refresh the template, so a minute later its data is left undecoded. The template sent again and its data are read.",
+  "description": "Over UDP a template lives until its lifetime passes without the exporter sending it again; the lifetime is the collector's to configure, and rustflow's is 1800 seconds by default (`--template-timeout`). Data 1799 seconds after the template is decoded. Data does not refresh the template, so a minute later its data is left undecoded. The template sent again and its data are read.",
   "datagrams": 4,
   "expected": [
     {

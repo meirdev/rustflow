@@ -273,10 +273,10 @@ def section_9() -> list[Case]:
             "RFC 7011 section 9.3 (robustness)",
             "A collector may discard what it holds of a UDP session that "
             "has been idle for a time it can configure; rustflow keeps "
-            "what an exporter's options records stated for 600 seconds "
+            "what an exporter's options records stated for 1800 seconds "
             "by default (`--template-timeout`), like its templates. An "
             "exporter states a sampling rate of 100 for its domain, and "
-            "its flow has that rate. After 601 seconds of silence it "
+            "its flow has that rate. After 1801 seconds of silence it "
             "sends its template again, not the rate, with a flow: the "
             "flow has no sampling rate.",
             [
@@ -297,7 +297,7 @@ def section_9() -> list[Case]:
                 ),
                 message([flow], sequence_number=1, domain=1),
                 after(
-                    601,
+                    1801,
                     message(
                         [templates(template(256, V4)), flow],
                         sequence_number=2,

@@ -134,7 +134,7 @@ pub struct CollectArgs {
     /// Template cache timeout, in seconds or with a unit (e.g. `20m`)
     #[arg(
         long,
-        default_value = "600",
+        default_value = "30m",
         value_name = "DURATION",
         value_parser = |value: &str| duration::parse(value.trim())
     )]

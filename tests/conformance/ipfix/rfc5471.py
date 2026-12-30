@@ -130,14 +130,14 @@ def cases() -> list[Case]:
             "RFC 5471 section 3.6.8.3.2; RFC 7011 section 8.4",
             "Over UDP a template lives until its lifetime passes without the "
             "exporter sending it again; the lifetime is the collector's to "
-            "configure, and rustflow's is 600 seconds by default "
-            "(`--template-timeout`). Data 599 seconds after the template "
+            "configure, and rustflow's is 1800 seconds by default "
+            "(`--template-timeout`). Data 1799 seconds after the template "
             "is decoded. Data does not refresh the template, so a minute "
             "later its data is left undecoded. The template sent again "
             "and its data are read.",
             [
                 message([templates(template(256, V4)), data(256, names(V4), [row])]),
-                after(599, message([data(256, names(V4), [row])], sequence_number=1)),
+                after(1799, message([data(256, names(V4), [row])], sequence_number=1)),
                 after(
                     61,
                     message(

@@ -1,6 +1,6 @@
 {
   "reference": "RFC 5473 section 6.1",
-  "description": "Common properties that the exporter sends again within their lifetime are not expired: set 1 is sent, and sent again 599 seconds later with its templates. A flow 599 seconds after that, 1198 seconds after the set was first sent, has its ports.",
+  "description": "Common properties that the exporter sends again within their lifetime are not expired: set 1 is sent, and sent again 1799 seconds later with its templates. A flow 1799 seconds after that, 3598 seconds after the set was first sent, has its ports.",
   "datagrams": 3,
   "expected": [
     {

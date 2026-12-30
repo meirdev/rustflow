@@ -168,13 +168,15 @@ the output.
 ## Template cache
 
 NetFlow v9 and IPFIX exporters send templates that describe how to decode
-their data records. The collector caches each template for 600 seconds by
-default. This example extends the timeout to 20 minutes.
+their data records. The collector caches each template for 30 minutes by
+default. Set the timeout to at least three times the exporter's template
+refresh interval, or templates may expire before they are sent again. This
+example extends it to one hour.
 
 ```bash
 rustflow collect \
   --input netflow://:4739 \
-  --template-timeout 1200
+  --template-timeout 1h
 ```
 
 ### Exporters per source port

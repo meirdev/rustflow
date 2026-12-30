@@ -653,13 +653,13 @@ def collector_side() -> list[Case]:
             "are expired at the Collector. The Collector MUST NOT attempt "
             "to decode the Flow or Options Data Records with an expired "
             "Template.\" The timeout is the collector's, and rustflow's is "
-            "600 seconds by default (`--template-timeout`). Data and "
-            "options data 599 seconds after their templates are decoded; a "
+            "1800 seconds by default (`--template-timeout`). Data and "
+            "options data 1799 seconds after their templates are decoded; a "
             "minute later both are left undecoded; the templates sent again "
             "and the data after them are read.",
             [
                 packet(2, both),
-                after(599, packet(2, [flows, rate], sequence_number=1)),
+                after(1799, packet(2, [flows, rate], sequence_number=1)),
                 after(
                     61,
                     packet(
@@ -682,26 +682,26 @@ def collector_side() -> list[Case]:
             "s9_template_refresh_restarts_lifetime",
             "RFC 3954 sections 7 and 9",
             "A template lives for the timeout after it was last received "
-            "(600 seconds in rustflow by default), and only the template "
+            "(1800 seconds in rustflow by default), and only the template "
             "itself refreshes it. Templates 256 and 257 are sent together "
-            "and 256 again 400 seconds later. Both decode data at 599 "
-            "seconds. At 601 seconds 256 still does, and 257 does not, "
+            "and 256 again 1200 seconds later. Both decode data at 1799 "
+            "seconds. At 1801 seconds 256 still does, and 257 does not, "
             "although data of it arrived two seconds before. 256 decodes "
-            "data 599 seconds after its refresh and not 601 seconds after "
+            "data 1799 seconds after its refresh and not 1801 seconds after "
             "it.",
             [
                 packet(2, [templates(template(256, V4), template(257, V4))]),
                 after(
-                    400, packet(1, [templates(template(256, V4))], sequence_number=1)
+                    1200, packet(1, [templates(template(256, V4))], sequence_number=1)
                 ),
                 after(
-                    199,
+                    599,
                     packet(2, [flows, data(257, V4_NAMES, [row])], sequence_number=2),
                 ),
                 after(
                     2, packet(2, [flows, undecoded(257, row_wire)], sequence_number=3)
                 ),
-                after(398, packet(1, [flows], sequence_number=4)),
+                after(1198, packet(1, [flows], sequence_number=4)),
                 after(2, packet(1, [undecoded(256, row_wire)], sequence_number=5)),
             ],
         )

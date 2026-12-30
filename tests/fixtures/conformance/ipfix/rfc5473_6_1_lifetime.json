@@ -1,6 +1,6 @@
 {
   "reference": "RFC 5473 section 6.1",
-  "description": "Over UDP common properties live until their lifetime passes without the exporter sending them again: rustflow's is that of templates, 600 seconds by default. A flow 599 seconds after them has them. Its template is then sent again and the common properties are not: 2 seconds later a flow that names them is read without them.",
+  "description": "Over UDP common properties live until their lifetime passes without the exporter sending them again: rustflow's is that of templates, 1800 seconds by default. A flow 1799 seconds after them has them. Its template is then sent again and the common properties are not: 2 seconds later a flow that names them is read without them.",
   "datagrams": 3,
   "expected": [
     {
