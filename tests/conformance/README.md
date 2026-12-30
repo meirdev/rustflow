@@ -129,6 +129,21 @@ Left out, because a capture cannot show them:
 Left out, because rustflow does not read it: common properties scoped to
 several commonPropertiesIds at once (RFC 5473 figure 7).
 
+Not tested anywhere yet:
+
+- Integers sent in more octets than their type has (RFC 7373 sections 4.2
+  and 4.3): whether to print a value out of the type's range is undecided.
+- The octets the IPFIX encoder writes for lists. RFC 6313 section 4.5.1
+  recommends the three-octet length for every list, and the encoder writes
+  the one-octet length for a short one.
+- That `rustflow export` sends its templates before the first data and
+  again every `--template-interval`: capturing needs root.
+- What happens past 4096 exporters.
+- That the table of IANA elements still matches the registry.
+
+What rustflow does not support, or does its own way, is in
+[docs/protocols.md](../../docs/protocols.md#limits-and-choices).
+
 Cases marked "(robustness)" in the index cover what the specification
 leaves open, such as a NetFlow v9 FlowSet that runs past its datagram.
 Their expected results state rustflow's documented behaviour rather than
