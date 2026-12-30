@@ -1,4 +1,4 @@
-.PHONY: fmt fix captures bench fuzz fuzz-corpus compile-musl compile-musl-pcap
+.PHONY: fmt fix captures record-flows bench fuzz fuzz-corpus compile-musl compile-musl-pcap
 
 # CI formats with the same nightly; a newer rustfmt formats some code
 # differently.
@@ -16,6 +16,10 @@ captures:
 	uv run --project tests python tests/conformance/generate.py
 	uv run --project tests python tests/edge_cases/generate.py
 	bun fmt './tests/**/*.json'
+
+record-flows:
+	cargo build -p rustflow_cli
+	uv run --project tests python tests/conformance/check.py --record --bin target/debug/rustflow
 
 bench:
 	cargo bench -p rustflow_core --features pcap --bench process -- $(BENCH_ARGS)

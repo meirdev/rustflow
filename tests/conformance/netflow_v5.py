@@ -6,7 +6,7 @@ followed by `count` 48-byte flow records (table "Version 5 Flow Record
 Format").
 """
 
-from case import Case, case
+from case import NS, Case, case
 
 from packets.netflow_v5 import header, packet, record
 from packets.wire import Datagram
@@ -63,6 +63,36 @@ def cases() -> list[Case]:
             "holds a different value, so each must be read from its own "
             "offset and width.",
             [(datagram, text)],
+            flows=[
+                {
+                    "sampler_address": "192.0.2.1",
+                    "sequence_num": 0x2E2F_3031,
+                    "sampling_rate": 0x64,
+                    "time_flow_start_ns": 0x2627_2829 * NS
+                    + 0x2A2B_2C2D
+                    - (0x2223_2425 - 0x0D0E_0F10) * 1_000_000,
+                    "time_flow_end_ns": 0x2627_2829 * NS
+                    + 0x2A2B_2C2D
+                    - (0x2223_2425 - 0x1112_1314) * 1_000_000,
+                    "bytes": 0x090A_0B0C,
+                    "packets": 0x0506_0708,
+                    "src_addr": "192.0.2.17",
+                    "dst_addr": "198.51.100.34",
+                    "etype": 0x0800,
+                    "proto": 0x1A,
+                    "src_port": 0x1516,
+                    "dst_port": 0x1718,
+                    "in_if": 0x0102,
+                    "out_if": 0x0304,
+                    "ip_tos": 0x1B,
+                    "tcp_flags": 0x19,
+                    "src_as": 0x1C1D,
+                    "dst_as": 0x1E1F,
+                    "next_hop": "203.0.113.51",
+                    "src_net": 0x20,
+                    "dst_net": 0x21,
+                }
+            ],
             tshark={
                 "cflow.version": ["5"],
                 "cflow.count": ["1"],
@@ -202,6 +232,12 @@ def cases() -> list[Case]:
             "remaining 14 the interval. Four datagrams: 0/0, 1/1, 2/1024 and "
             "3/16383.",
             list(zip(datagrams, texts)),
+            flows=[
+                {"sampling_rate": None},
+                {"sampling_rate": 1},
+                {"sampling_rate": 1024},
+                {"sampling_rate": 16383},
+            ],
             tshark={
                 "cflow.samplingmode": ["0", "1", "2", "3"],
                 "cflow.samplerate": ["0", "1", "1024", "16383"],

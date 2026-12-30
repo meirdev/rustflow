@@ -194,39 +194,9 @@
     }
   ],
   "flows": [
-    {
-      "flow_type": "NETFLOW_V9",
-      "time_received_ns": 1700000004000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 2,
-      "observation_domain_id": 1,
-      "src_addr": "192.0.2.1",
-      "bytes": 10,
-      "sampling_rate": 100,
-      "etype": 2048
-    },
-    {
-      "flow_type": "NETFLOW_V9",
-      "time_received_ns": 1700000004000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 2,
-      "observation_domain_id": 1,
-      "src_addr": "192.0.2.2",
-      "bytes": 20,
-      "sampling_rate": 1000,
-      "etype": 2048
-    },
-    {
-      "flow_type": "NETFLOW_V9",
-      "time_received_ns": 1700000005000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 2,
-      "observation_domain_id": 2,
-      "src_addr": "192.0.2.3",
-      "bytes": 30,
-      "sampling_rate": 500,
-      "etype": 2048
-    }
+    { "sampling_rate": 100 },
+    { "sampling_rate": 1000 },
+    { "sampling_rate": 500 }
   ],
   "tshark": {
     "cflow.sampler_id": ["1", "2", "1", "1", "2", "1"],

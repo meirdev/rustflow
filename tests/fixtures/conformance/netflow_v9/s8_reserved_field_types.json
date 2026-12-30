@@ -74,20 +74,7 @@
       }
     }
   ],
-  "flows": [
-    {
-      "flow_type": "NETFLOW_V9",
-      "time_received_ns": 1700000001000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "observation_domain_id": 0,
-      "src_addr": "192.0.2.1",
-      "ip_ttl": 57,
-      "fragment_id": 48879,
-      "bytes": 100,
-      "etype": 2048
-    }
-  ],
+  "flows": [{ "ip_ttl": 57, "fragment_id": 48879 }],
   "tshark": {
     "cflow.length_min": ["40"],
     "cflow.length_max": ["1500"],

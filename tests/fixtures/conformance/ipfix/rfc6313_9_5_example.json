@@ -110,7 +110,6 @@
       }
     }
   ],
-  "flows": [],
   "tshark": {
     "cflow.flowset_length": ["26", "16", "16", "20", "68"]
   }

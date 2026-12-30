@@ -73,20 +73,6 @@
       }
     }
   ],
-  "flows": [
-    {
-      "flow_type": "NETFLOW_V9",
-      "time_received_ns": 1700000001000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "observation_domain_id": 0,
-      "src_addr": "192.0.2.1",
-      "dst_addr": "198.51.100.1",
-      "packets": 1,
-      "bytes": 100,
-      "sampling_rate": 250,
-      "etype": 2048
-    }
-  ],
+  "flows": [{ "sampling_rate": 250 }],
   "clean": false
 }

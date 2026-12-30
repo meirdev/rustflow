@@ -28,18 +28,5 @@
       }
     }
   ],
-  "flows": [
-    {
-      "flow_type": "NETFLOW_V9",
-      "time_received_ns": 1700000001000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "observation_domain_id": 0,
-      "proto": 6,
-      "src_port": 443,
-      "ip_tos": 0,
-      "etype": 2048
-    }
-  ],
   "clean": false
 }

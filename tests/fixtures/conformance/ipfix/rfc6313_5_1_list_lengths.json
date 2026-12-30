@@ -112,26 +112,6 @@
       }
     }
   ],
-  "flows": [
-    {
-      "flow_type": "IPFIX",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 0,
-      "observation_domain_id": 0,
-      "in_if": 1,
-      "out_if": 11
-    },
-    {
-      "flow_type": "IPFIX",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 0,
-      "observation_domain_id": 0,
-      "in_if": 2,
-      "out_if": 12
-    }
-  ],
   "tshark": {
     "cflow.inputint": ["1", "2"],
     "cflow.outputint": ["11", "12"]

@@ -122,6 +122,12 @@ def cases() -> list[Case]:
                     uptime=2**32 - 1,
                 ),
             ],
+            flows=[
+                {"sampler_address": "192.0.2.10"},
+                {"sampler_address": "2001:db8::10"},
+                {"sampler_address": "0.0.0.0"},
+                {"sampler_address": "255.255.255.255"},
+            ],
             tshark={
                 "sflow_245.version": ["5"] * 5,
                 "sflow_245.agent": ["192.0.2.10", "192.0.2.10", "255.255.255.255"],
@@ -252,6 +258,15 @@ def cases() -> list[Case]:
                     ]
                 )
             ],
+            flows=[
+                {"in_if": 2, "out_if": None},
+                {"in_if": 3, "out_if": None},
+                {"in_if": 4, "out_if": None},
+                {"in_if": 5, "out_if": None},
+                {"in_if": 6, "out_if": None},
+                {"in_if": None, "out_if": 7},
+                {"in_if": 8, "out_if": None},
+            ],
             tshark={
                 "sflow.flow_sample.source_id_class": [
                     "0",
@@ -356,6 +371,7 @@ def cases() -> list[Case]:
                     ]
                 )
             ],
+            flows=[{"in_if": None, "out_if": 3}, {"in_if": 3, "out_if": None}],
             tshark={"sflow.flow_sample.sequence_number": ["1", "2"]},
         )
     )
@@ -520,6 +536,25 @@ def cases() -> list[Case]:
                     ]
                 )
             ],
+            flows=[
+                *[
+                    {
+                        "bytes": octets,
+                        "src_mac": "02:00:00:00:00:01",
+                        "src_addr": "192.0.2.50",
+                        "src_port": 40000,
+                    }
+                    for octets in (1518, 64, 9018, 2**32 - 1)
+                ],
+                {
+                    "bytes": 30,
+                    "src_mac": None,
+                    "src_addr": "192.0.2.50",
+                    "src_port": 40000,
+                },
+                {"bytes": 100, "src_addr": None},
+                {"bytes": 60, "src_addr": None},
+            ],
             tshark={
                 "sflow_245.header_protocol": ["1", "1", "1", "1", "11", "99", "1"],
                 "sflow_245.header.frame_length": [
@@ -622,6 +657,39 @@ def cases() -> list[Case]:
                     ]
                 )
             ],
+            flows=[
+                {
+                    "bytes": 1518,
+                    "src_mac": "02:00:00:00:00:aa",
+                    "dst_mac": "02:00:00:00:00:bb",
+                    "etype": 0x0800,
+                    "src_addr": "192.0.2.1",
+                    "dst_addr": "198.51.100.1",
+                    "proto": 6,
+                    "src_port": 51000,
+                    "dst_port": 443,
+                    "tcp_flags": 27,
+                    "ip_tos": 184,
+                },
+                {
+                    "bytes": 86,
+                    "src_mac": "02:11:22:33:44:55",
+                    "dst_mac": "ff:ff:ff:ff:ff:ff",
+                    "etype": 0x86DD,
+                    "src_addr": "2001:db8:1::1",
+                    "dst_addr": "2001:db8:2::2",
+                    "proto": 17,
+                    "src_port": 53,
+                    "dst_port": 5353,
+                },
+                {
+                    "bytes": 2**32 - 1,
+                    "src_mac": None,
+                    "etype": 0x0800,
+                    "src_addr": "255.255.255.255",
+                    "dst_addr": "0.0.0.0",
+                },
+            ],
             tshark={
                 "sflow_245.ethernet.length": ["1518", "86"],
                 "sflow_245.ethernet.packet_type": ["0x00000800", "0x000086dd"],
@@ -692,6 +760,26 @@ def cases() -> list[Case]:
                         ),
                     ]
                 )
+            ],
+            flows=[
+                {
+                    "src_vlan": 100,
+                    "dst_vlan": 200,
+                    "next_hop": "203.0.113.1",
+                    "src_net": 24,
+                    "dst_net": 16,
+                    "bgp_next_hop": "203.0.113.254",
+                    "src_as": 64497,
+                    "dst_as": 4200000000,
+                },
+                {
+                    "next_hop": "2001:db8:ffff::1",
+                    "src_net": 48,
+                    "dst_net": 64,
+                    "bgp_next_hop": "2001:db8:ffff::fe",
+                    "dst_as": None,
+                },
+                {"next_hop": None, "bgp_next_hop": None, "dst_as": 64510},
             ],
             tshark={
                 "sflow_245.vlan.in": ["100"],
@@ -1192,6 +1280,48 @@ def cases() -> list[Case]:
                     ]
                 )
             ],
+            flows=[
+                {
+                    "src_addr": "10.0.0.1",
+                    "dst_addr": "10.0.0.2",
+                    "proto": 6,
+                    "src_port": 40000,
+                    "dst_port": 443,
+                },
+                {
+                    "src_addr": "192.0.2.1",
+                    "dst_addr": "198.51.100.1",
+                    "proto": 4,
+                    "src_port": None,
+                },
+                {
+                    "src_addr": "192.0.2.1",
+                    "dst_addr": "198.51.100.1",
+                    "proto": 4,
+                    "src_port": None,
+                },
+                {
+                    "src_addr": "10.0.0.1",
+                    "dst_addr": "10.0.0.2",
+                    "proto": 6,
+                    "src_port": 40000,
+                    "dst_port": 443,
+                },
+                {
+                    "src_addr": "192.0.2.1",
+                    "dst_addr": "198.51.100.1",
+                    "proto": 17,
+                    "src_port": 49152,
+                    "dst_port": 4789,
+                },
+                {
+                    "src_addr": "192.0.2.1",
+                    "dst_addr": "198.51.100.1",
+                    "proto": 17,
+                    "src_port": 49152,
+                    "dst_port": 4789,
+                },
+            ],
             clean=False,
         )
     )
@@ -1236,6 +1366,33 @@ def cases() -> list[Case]:
                     ]
                 )
             ],
+            flows=[
+                {
+                    "src_mac": None,
+                    "etype": 0x0800,
+                    "src_addr": "192.0.2.50",
+                    "src_port": 40000,
+                },
+                {
+                    "src_mac": None,
+                    "etype": 0x86DD,
+                    "src_addr": "2001:db8::50",
+                    "src_port": 40000,
+                },
+                {
+                    "src_mac": None,
+                    "etype": 0x0800,
+                    "src_addr": "192.0.2.50",
+                    "src_port": 40000,
+                },
+                {"src_mac": None, "etype": None, "src_addr": None, "src_port": None},
+                {
+                    "src_mac": "02:00:00:00:00:01",
+                    "etype": 0x0800,
+                    "src_addr": "192.0.2.50",
+                    "src_port": 40000,
+                },
+            ],
             tshark={
                 "sflow_245.header_protocol": ["13", "13", "13", "13", "1"],
                 "mpls.label": ["200", "100", "200", "100", "200", "100", "200"],
@@ -1277,6 +1434,22 @@ def cases() -> list[Case]:
                         for n, header in enumerate(fragments, 1)
                     ]
                 )
+            ],
+            flows=[
+                {
+                    "proto": 17,
+                    "src_port": 40000,
+                    "dst_port": 50000,
+                    "fragment_offset": 0,
+                },
+                {
+                    "proto": 17,
+                    "src_port": None,
+                    "dst_port": None,
+                    "fragment_offset": 185,
+                },
+                {"proto": 17, "src_port": 40000, "dst_port": 50000},
+                {"proto": 17, "src_port": None, "dst_port": None},
             ],
             tshark={
                 "ipv6.fraghdr.nxt": ["17", "17"],

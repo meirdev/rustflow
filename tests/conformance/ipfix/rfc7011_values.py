@@ -3,7 +3,7 @@ sections 4 to 7."""
 
 from datetime import UTC, datetime
 
-from case import Case, case
+from case import NS, Case, case
 
 from packets.ipfix import (
     PEN,
@@ -183,6 +183,20 @@ def section_4_and_5() -> list[Case]:
                     sequence_number=2,
                 ),
             ],
+            flows=[
+                {
+                    "time_flow_start_ns": (1_700_000_000 - 5) * NS,
+                    "time_flow_end_ns": 1_700_000_000 * NS,
+                },
+                # The seconds come after the offsets in the record and so
+                # replace them. The highest is nearest the export as the
+                # second before the epoch.
+                {"time_flow_start_ns": 0, "time_flow_end_ns": -1 * NS},
+                {
+                    "time_flow_start_ns": (2**32 + 951_782_400) * NS,
+                    "time_flow_end_ns": (2**32 + 951_868_799) * NS,
+                },
+            ],
             tshark={"cflow.srcaddr": ["192.0.2.1", "192.0.2.2", "192.0.2.3"]},
         ),
         case(
@@ -210,6 +224,16 @@ def section_4_and_5() -> list[Case]:
                     ],
                     export_time=1_700_000_000,
                 )
+            ],
+            flows=[
+                {
+                    "time_flow_start_ns": (1_700_000_000 - 5) * NS,
+                    "time_flow_end_ns": 1_700_000_000 * NS - 1000,
+                },
+                {
+                    "time_flow_start_ns": 1_700_000_000 * NS - (2**32 - 1) * 1000,
+                    "time_flow_end_ns": 1_700_000_000 * NS,
+                },
             ],
             tshark={"cflow.srcaddr": ["192.0.2.1", "192.0.2.2"]},
         ),
@@ -620,6 +644,10 @@ def encoding_limits() -> list[Case]:
                     sequence_number=1,
                 ),
             ],
+            flows=[
+                {"time_flow_start_ns": (2**32 + 5 - ntp_unix) * NS},
+                {"time_flow_start_ns": (2**32 + 2**31 - ntp_unix) * NS},
+            ],
             tshark={"cflow.inputint": ["1", "2"]},
         )
     )
@@ -686,6 +714,13 @@ def encoding_limits() -> list[Case]:
                         ),
                     ]
                 )
+            ],
+            flows=[
+                {"time_flow_start_ns": None, "time_flow_end_ns": None},
+                {
+                    "time_flow_start_ns": 1_700_000_000 * NS,
+                    "time_flow_end_ns": 1_700_000_000 * NS + NS // 2,
+                },
             ],
         )
     )

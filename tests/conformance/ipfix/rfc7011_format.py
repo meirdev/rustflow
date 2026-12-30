@@ -3,7 +3,7 @@
 
 import dataclasses
 
-from case import Case, case
+from case import NS, Case, case
 
 from packets import netflow_v5, netflow_v9
 from packets.ipfix import (
@@ -965,6 +965,31 @@ def flow_values() -> list[Case]:
                     ]
                 )
             ],
+            flows=[
+                {
+                    "src_addr": "192.0.2.10",
+                    "dst_addr": "198.51.100.20",
+                    "src_net": 24,
+                    "dst_net": 25,
+                    "next_hop": "192.0.2.254",
+                    "bgp_next_hop": "203.0.113.1",
+                    "icmp_type": 3,
+                    "icmp_code": 1,
+                    "etype": 0x0800,
+                },
+                {
+                    "src_addr": "2001:db8:1::10",
+                    "dst_addr": "2001:db8:2::20",
+                    "src_net": 48,
+                    "dst_net": 56,
+                    "next_hop": "2001:db8:1::fe",
+                    "bgp_next_hop": "2001:db8:3::1",
+                    "icmp_type": 128,
+                    "icmp_code": 0,
+                    "etype": 0x86DD,
+                },
+            ]
+            * 2,
         )
     )
 
@@ -1005,6 +1030,7 @@ def flow_values() -> list[Case]:
                     ]
                 )
             ],
+            flows=[{"etype": 0x8847}, {"etype": 0x8847}, {"etype": 0x86DD}],
         )
     )
 
@@ -1032,6 +1058,11 @@ def flow_values() -> list[Case]:
                         data(258, names(dot1q + vlan), [dot1q_values + vlan_values]),
                     ]
                 )
+            ],
+            flows=[
+                {"src_vlan": 100, "dst_vlan": 200},
+                {"src_vlan": 10, "dst_vlan": 20},
+                {"src_vlan": 10, "dst_vlan": 20},
             ],
         )
     )
@@ -1105,6 +1136,38 @@ def flow_values() -> list[Case]:
                 ),
                 flows(7, 0),
                 flows(5, 3),
+            ],
+            flows=[
+                {
+                    "observation_domain_id": 5,
+                    "sampling_rate": 100,
+                    "time_flow_start_ns": None,
+                },
+                {
+                    "observation_domain_id": 6,
+                    "sampling_rate": None,
+                    "time_flow_start_ns": None,
+                },
+                {
+                    "observation_domain_id": 5,
+                    "sampling_rate": 100,
+                    "time_flow_start_ns": None,
+                },
+                {
+                    "observation_domain_id": 6,
+                    "sampling_rate": 200,
+                    "time_flow_start_ns": None,
+                },
+                {
+                    "observation_domain_id": 7,
+                    "sampling_rate": 300,
+                    "time_flow_start_ns": 1_699_990_001 * NS,
+                },
+                {
+                    "observation_domain_id": 5,
+                    "sampling_rate": 100,
+                    "time_flow_start_ns": 1_699_990_001 * NS,
+                },
             ],
         )
     )
@@ -1181,6 +1244,45 @@ def flow_values() -> list[Case]:
             "takes their rates, and a metering process is of the domain "
             "it is sent in.",
             [*scoped(5, 0), *scoped(0, len(scopes))],
+            flows=[
+                {"observation_domain_id": domain, "sampling_rate": rate}
+                # The rates of a flow of template 256, of one of 257 and of one in
+                # domain 9, after each of `scopes`.
+                for sent_in, rates in [
+                    (
+                        5,
+                        [
+                            (100, 100, None),
+                            (101, 101, None),
+                            (102, 102, None),
+                            (103, 102, None),
+                            (103, 102, None),
+                            (103, 105, None),
+                            (103, 106, None),
+                            (103, 106, None),
+                        ],
+                    ),
+                    (
+                        0,
+                        [
+                            (None, None, None),
+                            (101, 101, 101),
+                            (102, 102, 101),
+                            (103, 102, 101),
+                            (103, 102, 101),
+                            (103, 105, 105),
+                            (103, 106, 106),
+                            (103, 106, 106),
+                        ],
+                    ),
+                ]
+                for of_256, of_257, elsewhere in rates
+                for domain, rate in [
+                    (sent_in, of_256),
+                    (sent_in, of_257),
+                    (9, elsewhere),
+                ]
+            ],
         )
     )
 

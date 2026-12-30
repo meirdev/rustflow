@@ -1,0 +1,38 @@
+[
+  {
+    "flow_type": "NETFLOW_V9",
+    "time_received_ns": 1700000001000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 1,
+    "sampling_rate": 100,
+    "bytes": 1500,
+    "packets": 3,
+    "src_mac": "02:00:00:00:00:aa",
+    "dst_mac": "02:00:00:00:00:bb",
+    "etype": 2048,
+    "in_if": 5,
+    "icmp_type": 3,
+    "icmp_code": 3,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "NETFLOW_V9",
+    "time_received_ns": 1700000001000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 1,
+    "src_addr": "192.0.2.1",
+    "src_mac": "02:00:00:00:00:03",
+    "dst_mac": "02:00:00:00:00:01",
+    "etype": 2048,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "NETFLOW_V9",
+    "time_received_ns": 1700000001000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 1,
+    "bytes": 80,
+    "etype": 34525,
+    "observation_domain_id": 0
+  }
+]

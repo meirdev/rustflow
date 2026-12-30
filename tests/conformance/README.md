@@ -14,6 +14,8 @@ fixtures/conformance/
   netflow_v9/  ipfix/  sflow_v5/
   vendors/<case>.pcap         how an exporter seen in the field departs from
   vendors/<case>.json         the common reading, rebuilt (see below)
+fixtures/snapshots/conformance/
+  <protocol>/<case>.json      the common flows rustflow made of it (see below)
 ```
 
 `fixtures/conformance/INDEX.md` is the list of cases.
@@ -57,15 +59,27 @@ captures stay as they are.
 
 ## The flows
 
-Every case also lists `flows`: the common flows `rustflow collect --format
-common` must make of the capture, compared whole. They are not written by
-hand but derived from the case's expected packets by `flows.py`, a model of
-the conversion documented in [docs/output.md](../../docs/output.md):
-which element or record fills which field, the era of a timestamp, which
-sampling rate a record gets, and how a sampled packet header is read. The
-model is written apart from rustflow and imports nothing from it, so a
-disagreement is a bug in one of the two. A change to the conversion means
-changing the model to match, which shows in the regenerated flows.
+The common flows `rustflow collect --format common` makes of each capture
+are checked in two ways:
+
+- **Every case has its flows recorded** from rustflow, whole, under
+  `fixtures/snapshots/conformance/`. They show what a change to the
+  conversion changes, and say nothing of whether it is right.
+- **A case about the conversion states its flows**: `flows` holds, for each
+  flow, the fields the case is about, written by hand like the expected
+  packets; `None` is a field the flow must not have. Recording does not
+  touch them. Examples are which sampling rate a record gets, the era of a
+  timestamp, and how a sampled packet header is read.
+
+After a change to the conversion, record the flows again and **review the
+diff**, as nothing else checks the flows of a case that states none:
+
+```sh
+make record-flows
+git diff tests/fixtures/snapshots/conformance
+```
+
+A new rule of the conversion needs a case that states its flows.
 
 A case that rustflow is known not to satisfy carries a `deviation` note
 saying why; it is reported as an expected failure, and as an error once it
@@ -92,11 +106,12 @@ case; what such an exporter gets wrong mostly shows in its flows.
 
 Edit the protocol's module (`netflow_v5.py`, `netflow_v9.py`, `sflow_v5.py`
 or `vendors.py`), or for IPFIX the module of the RFC in `ipfix/`, then
-regenerate and check the captures:
+regenerate, check the captures and record their flows:
 
 ```sh
 make captures
 python3 tests/conformance/check.py --captures
+make record-flows
 ```
 
 The generator is deterministic: it rewrites every capture, and a run with

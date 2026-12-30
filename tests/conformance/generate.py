@@ -59,8 +59,9 @@ def write_case(directory: Path, case: Case) -> None:
         "description": case.description,
         "datagrams": len(case.datagrams),
         "expected": case.expected,
-        "flows": case.flows,
     }
+    if case.flows is not None:
+        document["flows"] = case.flows
     if case.tshark:
         document["tshark"] = case.tshark
     if not case.clean:

@@ -72,6 +72,22 @@ def cases() -> list[Case]:
                     ]
                 )
             ],
+            flows=[
+                {
+                    "dst_addr": address,
+                    "dst_port": port,
+                    "packets": packets,
+                    "bytes": octets,
+                }
+                for address, port, packets, octets in [
+                    ("2001:db8:80ad:5800:58:800:2023:1d71", 80, 30, 6000),
+                    ("2001:db8:80ad:5800:58:800:2023:1d71", 80, 50, 9500),
+                    ("2001:db8:80ad:5800:58:aa:b7:af2b", 1932, 60, 8000),
+                    ("2001:db8:80ad:5800:58:800:2023:1d71", 80, 40, 6500),
+                    ("2001:db8:80ad:5800:58:800:2023:1d71", 80, 60, 9500),
+                    ("2001:db8:80ad:5800:58:aa:b7:af2b", 1932, 54, 7600),
+                ]
+            ],
         )
     )
 
@@ -117,6 +133,17 @@ def cases() -> list[Case]:
                     ]
                 )
             ],
+            flows=[
+                {
+                    "src_addr": "192.0.2.1",
+                    "dst_addr": "198.51.100.1",
+                    "ip_tos": 184,
+                    "proto": 17,
+                    "src_port": 5004,
+                    "dst_port": 5006,
+                }
+            ]
+            * 2,
         )
     )
 
@@ -162,6 +189,36 @@ def cases() -> list[Case]:
                     ]
                 )
             ],
+            flows=[
+                {
+                    "src_addr": "192.0.2.1",
+                    "src_port": 1001,
+                    "dst_addr": "198.51.100.2",
+                    "dst_port": 2002,
+                    "bytes": 100,
+                },
+                {
+                    "src_addr": "192.0.2.1",
+                    "src_port": 1001,
+                    "dst_addr": "198.51.100.3",
+                    "dst_port": 2003,
+                    "bytes": 200,
+                },
+                {
+                    "src_addr": "192.0.2.4",
+                    "src_port": 1004,
+                    "dst_addr": "198.51.100.2",
+                    "dst_port": 2002,
+                    "bytes": 300,
+                },
+                {
+                    "src_addr": "192.0.2.4",
+                    "src_port": 1004,
+                    "dst_addr": "198.51.100.3",
+                    "dst_port": 2003,
+                    "bytes": 400,
+                },
+            ],
         )
     )
 
@@ -199,6 +256,10 @@ def cases() -> list[Case]:
                         ),
                     ]
                 )
+            ],
+            flows=[
+                {"src_addr": "192.0.2.1", "dst_addr": "198.51.100.1", "dst_port": 443},
+                {"src_addr": None, "dst_addr": None, "dst_port": 53},
             ],
         )
     )
@@ -245,6 +306,15 @@ def cases() -> list[Case]:
                     ],
                     sequence_number=2,
                 ),
+            ],
+            flows=[
+                {"src_addr": "192.0.2.1", "dst_addr": "198.51.100.1", "dst_port": 443},
+                {
+                    "src_addr": "203.0.113.9",
+                    "dst_addr": "203.0.113.10",
+                    "dst_port": 443,
+                },
+                {"src_addr": None, "dst_addr": None, "dst_port": 443},
             ],
         )
     )
@@ -305,6 +375,16 @@ def cases() -> list[Case]:
                     [*define(259, [], [[U(1, 8)]]), naming(1, 2)], sequence_number=7
                 ),
             ],
+            flows=[
+                {"src_port": None, "dst_port": None},
+                {"src_port": 1001, "dst_port": 80},
+                {"src_port": 1003, "dst_port": 8080},
+                {"src_port": 1002, "dst_port": 443},
+                {"observation_domain_id": 9, "src_port": 1004, "dst_port": 53},
+                {"observation_domain_id": 9, "src_port": None, "dst_port": None},
+                {"src_port": None, "dst_port": None},
+                {"src_port": 1002, "dst_port": 443},
+            ],
         )
     )
 
@@ -327,6 +407,10 @@ def cases() -> list[Case]:
                 ),
                 after(599, message([*plain, naming(1)], sequence_number=1)),
                 after(2, message([naming(1)], sequence_number=2)),
+            ],
+            flows=[
+                {"src_port": 1001, "dst_port": 80},
+                {"src_port": None, "dst_port": None},
             ],
         )
     )
@@ -359,6 +443,11 @@ def cases() -> list[Case]:
                     ]
                 )
             ],
+            flows=[
+                {"bytes": 100, "sampling_rate": 100},
+                {"bytes": 200, "sampling_rate": 1000},
+                {"bytes": 100, "sampling_rate": None},
+            ],
         )
     )
 
@@ -376,6 +465,7 @@ def cases() -> list[Case]:
                 after(599, message([*plain, *set_1], sequence_number=1)),
                 after(599, message([naming(1)], sequence_number=2)),
             ],
+            flows=[{"src_port": 1001, "dst_port": 80}],
         )
     )
 
@@ -396,6 +486,10 @@ def cases() -> list[Case]:
                     ],
                     sequence_number=2,
                 ),
+            ],
+            flows=[
+                {"src_addr": None, "src_port": 1001, "dst_port": 80},
+                {"src_addr": "192.0.2.7", "src_port": None, "dst_port": None},
             ],
         )
     )
@@ -428,6 +522,10 @@ def cases() -> list[Case]:
                     ]
                 )
             ],
+            flows=[
+                {"src_port": 1001, "dst_port": 80},
+                {"src_port": 1002, "dst_port": 443},
+            ],
         )
     )
 
@@ -448,6 +546,7 @@ def cases() -> list[Case]:
                 message([*define(259, [], [[U(1, 8)]])], sequence_number=1),
                 message([naming(1)], sequence_number=1, domain=9),
             ],
+            flows=[{"observation_domain_id": 9, "src_port": 1004, "dst_port": 53}],
         )
     )
 
@@ -492,6 +591,12 @@ def cases() -> list[Case]:
                     sequence_number=3,
                 ),
             ],
+            flows=[
+                {"src_port": 2222},
+                {"src_port": 1111},
+                {"dst_port": 80},
+                {"dst_port": 443},
+            ],
         )
     )
 
@@ -524,6 +629,7 @@ def cases() -> list[Case]:
                     ]
                 )
             ],
+            flows=[{"src_port": 3333}, {"src_port": 2222}],
         )
     )
     return out

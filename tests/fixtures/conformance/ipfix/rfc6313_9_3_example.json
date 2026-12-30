@@ -83,21 +83,6 @@
       }
     }
   ],
-  "flows": [
-    {
-      "flow_type": "IPFIX",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 0,
-      "observation_domain_id": 0,
-      "src_addr": "192.0.2.1",
-      "dst_addr": "192.0.2.105",
-      "src_port": 1025,
-      "dst_port": 80,
-      "proto": 6,
-      "etype": 2048
-    }
-  ],
   "tshark": {
     "cflow.flowset_length": ["16", "32", "83"],
     "cflow.srcport": ["1025"],

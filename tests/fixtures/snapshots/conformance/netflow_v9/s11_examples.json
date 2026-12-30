@@ -1,0 +1,41 @@
+[
+  {
+    "flow_type": "NETFLOW_V9",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "bytes": 5344385,
+    "packets": 5009,
+    "src_addr": "198.168.1.12",
+    "dst_addr": "10.5.12.254",
+    "etype": 2048,
+    "next_hop": "192.168.1.1",
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "NETFLOW_V9",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "bytes": 388934,
+    "packets": 748,
+    "src_addr": "192.168.1.27",
+    "dst_addr": "10.5.12.23",
+    "etype": 2048,
+    "next_hop": "192.168.1.1",
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "NETFLOW_V9",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "bytes": 6534,
+    "packets": 5,
+    "src_addr": "192.168.1.56",
+    "dst_addr": "10.5.12.65",
+    "etype": 2048,
+    "next_hop": "192.168.1.1",
+    "observation_domain_id": 0
+  }
+]

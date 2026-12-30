@@ -1,6 +1,6 @@
 """NetFlow v9 cases, by section of RFC 3954."""
 
-from case import Case, case
+from case import NS, Case, case
 
 from packets.netflow_v9 import (
     CACHE,
@@ -102,6 +102,25 @@ def more_cases() -> list[Case]:
                     sequence_number=1,
                 ),
             ],
+            flows=[
+                {
+                    "icmp_type": 3,
+                    "icmp_code": 3,
+                    "bytes": 1500,
+                    "packets": 3,
+                    "src_mac": "02:00:00:00:00:aa",
+                    "dst_mac": "02:00:00:00:00:bb",
+                    "sampling_rate": 100,
+                    "etype": 0x0800,
+                },
+                {
+                    "src_mac": "02:00:00:00:00:03",
+                    "dst_mac": "02:00:00:00:00:01",
+                    "sampling_rate": None,
+                    "etype": 0x0800,
+                },
+                {"etype": 0x86DD},
+            ],
             tshark={"cflow.icmp_type_code_ipv4": ["0x0303"]},
         )
     )
@@ -183,6 +202,7 @@ def more_cases() -> list[Case]:
                     sequence_number=1,
                 ),
             ],
+            flows=[{"sampling_rate": None}],
             clean=False,
         )
     )
@@ -290,6 +310,9 @@ def more_field_types() -> list[Case]:
                     [data(256, [name(t) for t, _ in rest], [rest_row])],
                     sequence_number=1,
                 ),
+            ],
+            flows=[
+                {"dst_vlan": 200, "bgp_next_hop": "2001:db8::99", "sampling_rate": 512}
             ],
             tshark={
                 "cflow.mulpackets": ["7"],
@@ -433,6 +456,11 @@ def more_field_types() -> list[Case]:
                     source_id=2,
                 ),
             ],
+            flows=[
+                {"sampling_rate": 100},
+                {"sampling_rate": 1000},
+                {"sampling_rate": 500},
+            ],
             tshark={
                 "cflow.sampler_id": ["1", "2", "1", "1", "2", "1"],
                 "cflow.sampler_random_interval": ["100", "1000", "500"],
@@ -519,6 +547,18 @@ def more_field_types() -> list[Case]:
                     source_id=2,
                 ),
             ],
+            flows=[
+                {"observation_domain_id": domain, "sampling_rate": rate}
+                for domain, rate in [
+                    (1, 100),
+                    (1, 1000),
+                    (1, None),
+                    (1, None),
+                    (1, None),
+                    (2, 1000),
+                    (2, None),
+                ]
+            ],
             tshark={
                 "cflow.sampler_id": ["1", "2", "1", "2", "0", "9", "2", "9"],
                 "cflow.sampler_random_interval": ["100", "1000"],
@@ -582,6 +622,7 @@ def more_field_types() -> list[Case]:
                     sequence_number=1,
                 ),
             ],
+            flows=[{"ip_ttl": 57, "fragment_id": 48879}],
             tshark={
                 "cflow.length_min": ["40"],
                 "cflow.length_max": ["1500"],
@@ -698,6 +739,7 @@ def collector_side() -> list[Case]:
                     sequence_number=1,
                 ),
             ],
+            flows=[{"sampling_rate": None}],
         )
     )
 
@@ -726,6 +768,7 @@ def collector_side() -> list[Case]:
                     sequence_number=1,
                 ),
             ],
+            flows=[{"sampling_rate": 250}],
             clean=False,
         )
     )
@@ -1538,6 +1581,48 @@ def cases() -> list[Case]:
                     ],
                     sequence_number=1,
                 ),
+            ],
+            flows=[
+                {
+                    "bytes": 123456,
+                    "packets": 789,
+                    "proto": 6,
+                    "ip_tos": 184,
+                    "tcp_flags": 27,
+                    "src_addr": "192.0.2.1",
+                    "src_net": 24,
+                    "src_port": 51000,
+                    "src_as": 64496,
+                    "in_if": 11,
+                    "dst_addr": "198.51.100.1",
+                    "dst_net": 22,
+                    "dst_port": 443,
+                    "dst_as": 64511,
+                    "out_if": 21,
+                    "next_hop": "203.0.113.1",
+                    "bgp_next_hop": "203.0.113.254",
+                    "time_flow_start_ns": 1_699_999_990 * NS,
+                    "time_flow_end_ns": 1_699_999_999 * NS,
+                    "src_mac": "02:00:00:00:00:aa",
+                    "dst_mac": "02:00:00:00:00:bb",
+                    "src_vlan": 100,
+                    "etype": 0x0800,
+                },
+                {
+                    "bytes": 2**40,
+                    "packets": 2**33,
+                    "src_addr": "2001:db8:a::1",
+                    "src_net": 48,
+                    "src_as": 4200000001,
+                    "in_if": 2**24 + 1,
+                    "dst_addr": "2001:db8:b::2",
+                    "dst_net": 64,
+                    "dst_as": 4200000002,
+                    "out_if": 2**24 + 2,
+                    "next_hop": "fe80::1",
+                    "ipv6_flow_label": 0xABCDE,
+                    "etype": 0x86DD,
+                },
             ],
             tshark={
                 "cflow.octets": ["123456", str(2**40)],

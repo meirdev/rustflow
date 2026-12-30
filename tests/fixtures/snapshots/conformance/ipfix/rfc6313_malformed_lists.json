@@ -1,0 +1,146 @@
+[
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "in_if": 1,
+    "out_if": 101,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "in_if": 2,
+    "out_if": 102,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "in_if": 3,
+    "out_if": 103,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "in_if": 4,
+    "out_if": 104,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "in_if": 5,
+    "out_if": 105,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "in_if": 6,
+    "out_if": 106,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "in_if": 7,
+    "out_if": 107,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "in_if": 8,
+    "out_if": 108,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "in_if": 9,
+    "out_if": 109,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "in_if": 10,
+    "out_if": 110,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "in_if": 11,
+    "out_if": 111,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "in_if": 12,
+    "out_if": 112,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "in_if": 13,
+    "out_if": 113,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "in_if": 14,
+    "out_if": 114,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "in_if": 15,
+    "out_if": 115,
+    "observation_domain_id": 0
+  },
+  {
+    "flow_type": "IPFIX",
+    "time_received_ns": 1700000000000000000,
+    "sampler_address": "192.0.2.1",
+    "sequence_num": 0,
+    "in_if": 16,
+    "out_if": 116,
+    "observation_domain_id": 0
+  }
+]

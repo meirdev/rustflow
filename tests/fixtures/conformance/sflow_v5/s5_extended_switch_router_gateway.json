@@ -124,14 +124,6 @@
   ],
   "flows": [
     {
-      "flow_type": "SFLOW_V5",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "sampling_rate": 1000,
-      "in_if": 3,
-      "out_if": 4,
-      "packets": 1,
       "src_vlan": 100,
       "dst_vlan": 200,
       "next_hop": "203.0.113.1",
@@ -142,34 +134,13 @@
       "dst_as": 4200000000
     },
     {
-      "flow_type": "SFLOW_V5",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "sampling_rate": 1000,
-      "in_if": 3,
-      "out_if": 4,
-      "packets": 1,
       "next_hop": "2001:db8:ffff::1",
       "src_net": 48,
       "dst_net": 64,
       "bgp_next_hop": "2001:db8:ffff::fe",
-      "src_as": 0
+      "dst_as": null
     },
-    {
-      "flow_type": "SFLOW_V5",
-      "time_received_ns": 1700000000000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "sampling_rate": 1000,
-      "in_if": 3,
-      "out_if": 4,
-      "packets": 1,
-      "src_net": 0,
-      "dst_net": 0,
-      "src_as": 2,
-      "dst_as": 64510
-    }
+    { "next_hop": null, "bgp_next_hop": null, "dst_as": 64510 }
   ],
   "tshark": {
     "sflow_245.vlan.in": ["100"],

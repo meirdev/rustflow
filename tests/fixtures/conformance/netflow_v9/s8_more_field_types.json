@@ -99,41 +99,22 @@
   ],
   "flows": [
     {
-      "flow_type": "NETFLOW_V9",
-      "time_received_ns": 1700000001000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "observation_domain_id": 0,
       "icmp_type": 3,
       "icmp_code": 3,
       "bytes": 1500,
       "packets": 3,
-      "dst_mac": "02:00:00:00:00:bb",
       "src_mac": "02:00:00:00:00:aa",
-      "in_if": 5,
+      "dst_mac": "02:00:00:00:00:bb",
       "sampling_rate": 100,
       "etype": 2048
     },
     {
-      "flow_type": "NETFLOW_V9",
-      "time_received_ns": 1700000001000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "observation_domain_id": 0,
-      "src_addr": "192.0.2.1",
-      "dst_mac": "02:00:00:00:00:01",
       "src_mac": "02:00:00:00:00:03",
+      "dst_mac": "02:00:00:00:00:01",
+      "sampling_rate": null,
       "etype": 2048
     },
-    {
-      "flow_type": "NETFLOW_V9",
-      "time_received_ns": 1700000001000000000,
-      "sampler_address": "192.0.2.1",
-      "sequence_num": 1,
-      "observation_domain_id": 0,
-      "etype": 34525,
-      "bytes": 80
-    }
+    { "etype": 34525 }
   ],
   "tshark": {
     "cflow.icmp_type_code_ipv4": ["0x0303"]

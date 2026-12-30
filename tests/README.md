@@ -28,7 +28,7 @@ conformance/        the conformance cases, and what writes their captures
 edge_cases/         what writes the edge-case captures
 fixtures/
   pcap/             one capture per protocol: netflow_v5, netflow_v9, ipfix, sflow_v5
-  snapshots/        expected output, <pcap>.<variant>.<ext>
+  snapshots/        expected output, <pcap>.<variant>.<ext>, and the flows of the conformance cases
   conformance/      one capture per section of the protocol specifications
   edge_cases/       captures of what an exporter does not decide, such as pcapng timestamps
   csv/              networks.csv (prefix lookup), protocols.csv (exact lookup)
@@ -110,7 +110,10 @@ make captures
 
 ## Updating a snapshot
 
-When an output change is intended, regenerate the affected snapshot with
+The flows of the conformance cases are recorded with `make record-flows`
+(see [conformance/README.md](conformance/README.md#the-flows)).
+
+For the others, when an output change is intended, regenerate the affected snapshot with
 the same command the test runs and review the diff before committing:
 
 ```sh

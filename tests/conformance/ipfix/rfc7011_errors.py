@@ -305,6 +305,7 @@ def section_9() -> list[Case]:
                     ),
                 ),
             ],
+            flows=[{"sampling_rate": 100}, {"sampling_rate": None}],
             tshark={"cflow.sampling_interval": ["100"]},
         )
     )

@@ -2,9 +2,9 @@
 
 from dataclasses import dataclass, field
 
-from flows import common_flows
+from packets.wire import Datagram
 
-from packets.wire import Datagram, capture_times
+NS = 1_000_000_000
 
 
 @dataclass
@@ -16,8 +16,9 @@ class Case:
     `tshark` maps Wireshark field names to every value the field takes in
     the capture, in order: a second, unrelated reading of the same bytes.
     `clean` says Wireshark must find nothing malformed in the capture.
-    `flows` is the common flows `rustflow collect --format common` prints,
-    which `case` derives from `expected` (see flows.py).
+    `flows`, for a case about the conversion to common flows, is the fields
+    it is about in each flow `rustflow collect --format common` prints,
+    `None` for one the flow must not have.
     `deviation` says why rustflow is known not to give `expected`.
     """
 
@@ -28,25 +29,18 @@ class Case:
     expected: list[dict]
     tshark: dict[str, list[str]] = field(default_factory=dict)
     clean: bool = True
-    flows: list[dict] = field(default_factory=list)
+    flows: list[dict] | None = None
     deviation: str | None = None
 
 
 def case(name, reference, description, packets, **kwargs) -> Case:
     """A case from its datagrams in capture order, each with the packet the
     collector prints for it, or `None` for one it must discard."""
-    times = capture_times([datagram for datagram, _ in packets])
-    received = [
-        (time, datagram.src, text)
-        for time, (datagram, text) in zip(times, packets)
-        if text is not None
-    ]
     return Case(
         name,
         reference,
         description,
         [datagram for datagram, _ in packets],
-        [text for _, _, text in received],
-        flows=common_flows(received),
+        [text for _, text in packets if text is not None],
         **kwargs,
     )

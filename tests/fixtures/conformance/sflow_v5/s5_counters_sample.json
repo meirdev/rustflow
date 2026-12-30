@@ -167,7 +167,6 @@
       }
     }
   ],
-  "flows": [],
   "tshark": {
     "sflow.counters_sample.sequence_number": ["16909060", "2", "3", "4"],
     "sflow_245.ifindex": ["100", "4294967295"],
