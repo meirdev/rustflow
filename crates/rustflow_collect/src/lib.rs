@@ -71,7 +71,6 @@ pub fn run(args: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
         .map(|input| Feed::open(input, args.recv_buffer as usize))
         .collect::<Result<Vec<_>>>()?;
     if listens {
-        // Detached; it serves until the process exits.
         metrics::start_metrics_server(Arc::clone(&metrics), args.metrics_host, args.metrics_port)
             .context("Failed to start the metrics server")?;
     }

@@ -5,12 +5,13 @@ use prometheus_client::metrics::family::Family;
 use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::registry::Registry;
 
+use crate::metrics::register;
+
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 pub struct TableLabel {
     source: String,
 }
 
-#[derive(Clone, Default)]
 pub struct TableMetrics {
     loaded_rows: Family<TableLabel, Gauge>,
     last_load: Family<TableLabel, Gauge>,
@@ -19,27 +20,29 @@ pub struct TableMetrics {
 }
 
 impl TableMetrics {
-    pub fn register(&self, registry: &mut Registry) {
-        registry.register(
-            "enrichment_loaded_rows",
-            "Number of rows currently loaded from an enrichment source",
-            self.loaded_rows.clone(),
-        );
-        registry.register(
-            "enrichment_last_reload_timestamp_seconds",
-            "Unix timestamp of the latest successful enrichment load",
-            self.last_load.clone(),
-        );
-        registry.register(
-            "enrichment_loads",
-            "Number of successful enrichment loads",
-            self.loads.clone(),
-        );
-        registry.register(
-            "enrichment_reload_failures",
-            "Number of failed enrichment reloads",
-            self.reload_failures.clone(),
-        );
+    pub fn new(registry: &mut Registry) -> Self {
+        Self {
+            loaded_rows: register(
+                registry,
+                "enrichment_loaded_rows",
+                "Number of rows currently loaded from an enrichment source",
+            ),
+            last_load: register(
+                registry,
+                "enrichment_last_reload_timestamp_seconds",
+                "Unix timestamp of the latest successful enrichment load",
+            ),
+            loads: register(
+                registry,
+                "enrichment_loads",
+                "Number of successful enrichment loads",
+            ),
+            reload_failures: register(
+                registry,
+                "enrichment_reload_failures",
+                "Number of failed enrichment reloads",
+            ),
+        }
     }
 
     pub fn for_source(&self, source: &str) -> SourceMetrics {

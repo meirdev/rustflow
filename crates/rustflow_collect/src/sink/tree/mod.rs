@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::time::Duration;
 
 use expire::{Expirer, Expiry};
-use hook::{FileHook, Hook, Job};
+use hook::{FileHook, Job};
 use jiff::Timestamp;
 pub use layout::{LEVEL_3_MINUTES, Layout, MAX_PARTITION_LEVEL, Partitioning};
 
@@ -91,15 +91,15 @@ impl Tree {
         now: Timestamp,
     ) -> io::Result<Self> {
         let layout = config.layout;
-        let hook = |hook, command: Option<String>| {
+        let hook = |option, command: Option<String>| {
             command
-                .map(|command| FileHook::spawn(hook, &command, &layout.root, metrics))
+                .map(|command| FileHook::spawn(option, &command, &layout.root, metrics))
                 .transpose()
         };
         // Before the first file, so that a command that cannot run leaves
         // none.
-        let exec = hook(Hook::Exec, config.exec)?;
-        let expire_exec = hook(Hook::ExpireExec, config.expire_exec)?;
+        let exec = hook("-x", config.exec)?;
+        let expire_exec = hook("--expire-exec", config.expire_exec)?;
 
         let current = Current::open(&layout, &encoding, now)?;
         let expirer = config
@@ -109,8 +109,9 @@ impl Tree {
                     layout: layout.clone(),
                     max_age,
                     hook: expire_exec,
+                    metrics: metrics.clone(),
                 };
-                Expirer::spawn(expiry, metrics)
+                Expirer::spawn(expiry)
             })
             .transpose()?;
         Ok(Self {

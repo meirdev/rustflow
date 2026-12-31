@@ -2,80 +2,61 @@ use prometheus_client::metrics::counter::Counter;
 use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::registry::Registry;
 
+use crate::metrics::register;
+
 #[derive(Clone, Debug, Default)]
 pub struct OutputMetrics {
     pub flows: Counter,
-    /// Bytes written to the destination, after encoding and compression.
+    /// After encoding and compression.
     pub bytes: Counter,
-    /// Files written in a rotated output tree.
     pub files: Counter,
-    /// Failed writes and flushes.
     pub write_errors: Counter,
     pub rotate_errors: Counter,
-    /// `-x` commands running right now.
+    /// The `hook` metrics are of `-x` and `--expire-exec` alike.
     pub hook_running: Gauge,
-    /// `-x` commands that exited successfully.
     pub hook_completed: Counter,
-    /// `-x` commands that failed or could not run.
     pub hook_errors: Counter,
-    /// Files removed by `--expire`.
     pub expired_files: Counter,
-    /// Files `--expire` could not remove.
     pub expire_errors: Counter,
 }
 
 impl OutputMetrics {
-    /// Counters are registered without `_total`; the encoder appends it.
-    pub fn register(&self, registry: &mut Registry) {
-        registry.register(
-            "output_flows",
-            "Flows handed to the output sink",
-            self.flows.clone(),
-        );
-        registry.register(
-            "output_bytes",
-            "Bytes written to the output destination",
-            self.bytes.clone(),
-        );
-        registry.register(
-            "output_files",
-            "Files written in the rotated output tree",
-            self.files.clone(),
-        );
-        registry.register(
-            "output_write_errors",
-            "Failed output writes and flushes",
-            self.write_errors.clone(),
-        );
-        registry.register(
-            "output_rotate_errors",
-            "Failed output file rotations",
-            self.rotate_errors.clone(),
-        );
-        registry.register(
-            "output_hook_running",
-            "Running -x commands",
-            self.hook_running.clone(),
-        );
-        registry.register(
-            "output_hook_completed",
-            "Successful -x commands",
-            self.hook_completed.clone(),
-        );
-        registry.register(
-            "output_hook_errors",
-            "Failed -x commands",
-            self.hook_errors.clone(),
-        );
-        registry.register(
-            "output_expired_files",
-            "Files removed by --expire",
-            self.expired_files.clone(),
-        );
-        registry.register(
-            "output_expire_errors",
-            "Files --expire could not remove",
-            self.expire_errors.clone(),
-        );
+    pub fn new(registry: &mut Registry) -> Self {
+        Self {
+            flows: register(registry, "output_flows", "Flows handed to the output sink"),
+            bytes: register(
+                registry,
+                "output_bytes",
+                "Bytes written to the output destination",
+            ),
+            files: register(
+                registry,
+                "output_files",
+                "Files written in the rotated output tree",
+            ),
+            write_errors: register(
+                registry,
+                "output_write_errors",
+                "Failed output writes and flushes",
+            ),
+            rotate_errors: register(
+                registry,
+                "output_rotate_errors",
+                "Failed output file rotations",
+            ),
+            hook_running: register(registry, "output_hook_running", "Running -x commands"),
+            hook_completed: register(registry, "output_hook_completed", "Successful -x commands"),
+            hook_errors: register(registry, "output_hook_errors", "Failed -x commands"),
+            expired_files: register(
+                registry,
+                "output_expired_files",
+                "Files removed by --expire",
+            ),
+            expire_errors: register(
+                registry,
+                "output_expire_errors",
+                "Files --expire could not remove",
+            ),
+        }
     }
 }
