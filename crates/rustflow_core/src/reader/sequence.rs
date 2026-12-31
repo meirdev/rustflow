@@ -102,7 +102,7 @@ impl Stream {
     }
 }
 
-impl<K: Hash + Eq + Clone> Sequences<K> {
+impl<K: Hash + Eq> Sequences<K> {
     /// Follows `capacity` streams at most, each for `ttl` after its last
     /// datagram.
     pub(super) fn new(capacity: usize, ttl: Duration) -> Self {
