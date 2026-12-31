@@ -1,10 +1,11 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use arrayvec::ArrayVec;
+use log::info;
 
-use crate::enrich::config::{EnrichmentConfig, FieldMapping, MAX_KEYS};
+use crate::enrich::config::{EnrichmentConfig, FieldMapping, MAX_KEYS, parse_enrich_arg};
 use crate::enrich::table::Table;
 use crate::enrich::table::metrics::TableMetrics;
 use crate::enrich::{Key, Source};
@@ -37,9 +38,31 @@ impl EnrichmentEngine {
         }
     }
 
+    /// Loads the tables of the `--enrich` arguments. Their lookup keys are
+    /// the flow's fields and `extra`, the extra fields. Setting `stop` gives
+    /// up on a command still running.
+    pub fn load(
+        args: &[String],
+        extra: &[Field],
+        metrics: &TableMetrics,
+        stop: &AtomicBool,
+    ) -> Result<Self> {
+        let mut engine = Self::new(metrics.clone());
+        for arg in args {
+            let config = parse_enrich_arg(arg, extra)
+                .with_context(|| format!("Invalid --enrich '{arg}'"))?;
+            let source = config.source.path.display().to_string();
+            let count = engine
+                .add(config, stop)
+                .with_context(|| format!("Failed to load enrichment from {source}"))?;
+            info!("Loaded {count} rows from {source}");
+        }
+        Ok(engine)
+    }
+
     /// Loads the table of `config`, and returns how many rows it has.
     /// Setting `stop` gives up on a command still running.
-    pub fn add(&mut self, config: EnrichmentConfig, stop: &AtomicBool) -> Result<usize> {
+    fn add(&mut self, config: EnrichmentConfig, stop: &AtomicBool) -> Result<usize> {
         let mut groups = Vec::new();
         for FieldMapping { keys, fields } in config.mappings {
             let fields = (fields.into_iter())

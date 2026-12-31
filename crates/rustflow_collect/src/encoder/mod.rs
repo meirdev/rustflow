@@ -6,13 +6,13 @@ mod ndjson;
 mod parquet;
 mod protobuf;
 
-pub use arrow::ArrowIpc;
-pub use discard::Discard;
-pub use ndjson::Ndjson;
-pub use protobuf::Protobuf;
+use arrow::ArrowIpc;
+use discard::Discard;
+use ndjson::Ndjson;
+use protobuf::Protobuf;
 
-pub use self::csv::Csv;
-pub use self::parquet::Parquet;
+use self::csv::Csv;
+use self::parquet::Parquet;
 use crate::field::Value;
 use crate::schema::Schema;
 

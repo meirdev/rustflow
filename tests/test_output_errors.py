@@ -114,8 +114,8 @@ def test_an_output_continues_where_a_failed_write_stopped(
         preexec_fn=limit_files, restore_signals=False,
     )  # fmt: skip
 
-    # A flood fills the buffer, and then each flow is an error of its own.
-    errors = 3 if flows == 1 else 3000
+    # A flood fills the buffer, and then each datagram is an error of its own.
+    errors = 3 if flows == 1 else 30
     collector.send_until(
         lambda: collector.metric("output_write_errors_total") >= errors,
         "writes to fail",

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
-use log::warn;
+use log::{info, warn};
 use rustflow_core::information_element::{ElementId, InformationElement, Registry};
 use serde::Deserialize;
 
@@ -38,8 +38,22 @@ impl Row {
     }
 }
 
+/// IANA's elements, and those of the CSV file at `path`.
+pub fn load_registry(path: Option<&Path>) -> Result<Registry> {
+    let mut registry = Registry::iana();
+    if let Some(path) = path {
+        let count = load(&mut registry, path)
+            .with_context(|| format!("Failed to load IE mappings from {}", path.display()))?;
+        info!(
+            "Loaded {count} custom IE definitions from {}",
+            path.display()
+        );
+    }
+    Ok(registry)
+}
+
 /// Adds the elements of the CSV file at `path`; returns how many.
-pub fn load(registry: &mut Registry, path: &Path) -> Result<usize> {
+fn load(registry: &mut Registry, path: &Path) -> Result<usize> {
     let mut reader = csv::ReaderBuilder::new()
         .trim(csv::Trim::All)
         .from_path(path)?;

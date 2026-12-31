@@ -43,17 +43,11 @@ impl FromStr for ExtraFieldArg {
     }
 }
 
-/// An extra field with its element found in the registry.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExtraField {
-    pub id: ElementId,
-    pub field: Field,
-}
-
 impl ExtraFieldArg {
-    /// The element is a name, an ID, or `enterprise/ID`. It must be in
-    /// the registry, which gives it the data type its values decode as.
-    pub fn resolve(&self, registry: &Registry) -> Result<ExtraField> {
+    /// The element to read, and the field for its values. The element is a
+    /// name, an ID, or `enterprise/ID`. It must be in the registry, which
+    /// gives it the data type its values decode as.
+    pub fn resolve(&self, registry: &Registry) -> Result<(ElementId, Field)> {
         let Self {
             name,
             element,
@@ -74,14 +68,12 @@ impl ExtraFieldArg {
                 element.data_type
             )
         })?;
-        Ok(ExtraField {
-            id,
-            field: Field {
-                name: name.clone(),
-                kind,
-                number: *number,
-            },
-        })
+        let field = Field {
+            name: name.clone(),
+            kind,
+            number: *number,
+        };
+        Ok((id, field))
     }
 }
 

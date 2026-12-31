@@ -18,8 +18,7 @@ use stream::Stream;
 use tree::Tree;
 pub use tree::{LEVEL_3_MINUTES, Layout, MAX_PARTITION_LEVEL, Partitioning, TreeConfig};
 
-use crate::encoder::{Discard, Serialization};
-use crate::field::Value;
+use crate::encoder::Serialization;
 use crate::schema::Schema;
 
 /// Where the output goes, as the arguments say.
@@ -34,8 +33,7 @@ pub enum Output {
 /// How flows are encoded, for a tree to start a stream for each file.
 struct Encoding {
     serialization: Serialization,
-    /// `None` when what is written comes encoded already.
-    schema: Option<Schema>,
+    schema: Schema,
     /// Counts the bytes written.
     bytes: Counter,
 }
@@ -43,10 +41,7 @@ struct Encoding {
 impl Encoding {
     fn start(&self, out: impl Write + Send + 'static) -> Stream {
         let mut buffer = Vec::new();
-        let encoder = match &self.schema {
-            Some(schema) => self.serialization.start(schema, &mut buffer),
-            None => Box::new(Discard),
-        };
+        let encoder = self.serialization.start(&self.schema, &mut buffer);
         Stream::new(encoder, buffer, out, self.bytes.clone())
     }
 }
@@ -55,8 +50,7 @@ impl Encoding {
 /// errors are counted and logged here, and returned only when no write can
 /// succeed any more.
 pub struct Sink {
-    serialization: Serialization,
-    schema: Option<Schema>,
+    schema: Schema,
     stdout: bool,
     target: Target,
     errors: SinkErrors,
@@ -80,11 +74,10 @@ impl Target {
 
 impl Sink {
     /// Creates the output's first file, so that a bad path fails at startup.
-    /// Without a `schema` it takes no flows, only what is serialized already.
     pub fn open(
         output: Output,
         mut serialization: Serialization,
-        schema: Option<Schema>,
+        schema: Schema,
         metrics: &OutputMetrics,
     ) -> io::Result<Self> {
         let stdout = matches!(output, Output::Stdout);
@@ -110,7 +103,6 @@ impl Sink {
             }
         };
         Ok(Self {
-            serialization,
             schema,
             stdout,
             target,
@@ -118,25 +110,18 @@ impl Sink {
         })
     }
 
-    pub fn serialization(&self) -> Serialization {
-        self.serialization
+    pub fn schema(&self) -> &Schema {
+        &self.schema
     }
 
-    pub fn schema(&self) -> Option<&Schema> {
-        self.schema.as_ref()
-    }
-
-    /// Writes a flow: `row` holds its values, at the `index` of each column.
-    pub fn write(&mut self, row: &[Option<Value<'_>>]) -> io::Result<()> {
-        let stream = self.target.stream();
-        let written = stream.and_then(|stream| stream.write(row));
-        self.observe(written)
-    }
-
-    /// Writes packets already serialized as JSON lines.
-    pub fn write_raw(&mut self, lines: &[u8]) -> io::Result<()> {
-        let stream = self.target.stream();
-        let written = stream.and_then(|stream| stream.write_raw(lines));
+    /// Writes what `encode` gives the stream. When the stream cannot take
+    /// more, `encode` is not called and its flows are lost.
+    pub fn write(&mut self, encode: impl FnOnce(&mut Stream)) -> io::Result<()> {
+        let written = self.target.stream().and_then(|stream| {
+            stream.make_room()?;
+            encode(stream);
+            Ok(())
+        });
         self.observe(written)
     }
 

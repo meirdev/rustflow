@@ -34,7 +34,8 @@ pub struct Column {
     pub index: usize,
 }
 
-#[derive(Debug, Clone)]
+/// The default has no columns: for packets, which are not made of fields.
+#[derive(Debug, Clone, Default)]
 pub struct Schema {
     columns: Vec<Column>,
     /// The kinds of the extra fields.

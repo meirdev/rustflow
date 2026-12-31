@@ -4,8 +4,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::{io, thread};
 
-use detect::DetectMetrics;
-use jiff::Timestamp;
+pub use detect::DetectMetrics;
 use log::info;
 use prometheus_client::encoding::{EncodeLabelSet, text};
 use prometheus_client::metrics::counter::Counter;
@@ -13,7 +12,7 @@ use prometheus_client::metrics::family::Family;
 use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::registry::Registry;
 use rustc_hash::FxHashMap;
-use rustflow_core::reader::{ReadError, Sequence, Summary};
+use rustflow_core::reader::{Datagram, ReadError, Sequence, Summary};
 use tiny_http::{Response, Server};
 
 use crate::enrich::TableMetrics;
@@ -193,14 +192,9 @@ impl ExporterMetrics {
 
     /// Counts a datagram after what came of it, so that whoever sees the
     /// datagram counted finds its flows and errors counted too.
-    pub fn record(
-        &mut self,
-        src: IpAddr,
-        bytes: usize,
-        received: Timestamp,
-        processed: &Result<Summary, ReadError>,
-    ) {
-        match processed {
+    pub fn record(&mut self, datagram: &Datagram<'_>, decoded: &Result<Summary, ReadError>) {
+        let src = datagram.from.ip();
+        match decoded {
             Ok(summary) => self.version(src, summary.flow_type.name()).record(summary),
             Err(ReadError::Parse { flow_type, .. }) => {
                 self.version(src, flow_type.name()).parse_errors.inc();
@@ -210,8 +204,8 @@ impl ExporterMetrics {
             }
         }
         let source = self.source(src);
-        source.bytes_received.inc_by(bytes as u64);
-        source.last_seen.set(received.as_second());
+        source.bytes_received.inc_by(datagram.payload.len() as u64);
+        source.last_seen.set(datagram.received.as_second());
         source.packets_received.inc();
     }
 
