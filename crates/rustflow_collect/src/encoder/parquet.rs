@@ -1,4 +1,3 @@
-use std::io;
 use std::sync::Arc;
 
 use arrow_schema::{DataType, Schema as ArrowSchema};
@@ -9,7 +8,7 @@ use parquet::schema::types::ColumnPath;
 use rustflow_core::common_flow::CommonFlow;
 
 use super::columns::{BATCH_ROWS, Columns};
-use super::{Encoder, Writer};
+use super::{Encoder, IN_MEMORY, move_written};
 use crate::field::Value;
 use crate::schema::Schema;
 
@@ -28,13 +27,12 @@ const HIGH_CARDINALITY: &[&str] = &[
 ];
 
 /// Snappy-compressed Apache Parquet. Rows accumulate in per-column
-/// builders and go to the writer every `BATCH_ROWS`; the footer is written
-/// by `finish`, so the file is unreadable until then.
+/// builders and go to the writer every `BATCH_ROWS`; it gives a row group
+/// every million rows or so, and `finish` the footer, without which the
+/// file is unreadable.
 pub struct Parquet {
-    writer: ArrowWriter<Writer>,
+    writer: ArrowWriter<Vec<u8>>,
     columns: Columns,
-    batch_rows: usize,
-    finished: bool,
 }
 
 /// Statistics only on the timestamp columns: readers prune row groups of
@@ -60,83 +58,36 @@ fn writer_properties(schema: &ArrowSchema) -> WriterProperties {
 }
 
 impl Parquet {
-    pub fn open(out: Writer, schema: &Schema) -> io::Result<Self> {
-        Self::open_with_batch_rows(out, schema, BATCH_ROWS)
-    }
-
-    /// `open` with `BATCH_ROWS`; smaller batches make row-group behaviour
-    /// testable.
-    pub fn open_with_batch_rows(
-        out: Writer,
-        schema: &Schema,
-        batch_rows: usize,
-    ) -> io::Result<Self> {
+    pub fn new(schema: &Schema) -> Self {
         let columns = Columns::new(schema);
-        let props = writer_properties(columns.schema());
-        let writer = ArrowWriter::try_new(out, Arc::clone(columns.schema()), Some(props))
-            .map_err(io::Error::other)?;
-
-        Ok(Self {
-            writer,
-            columns,
-            batch_rows: batch_rows.max(1),
-            finished: false,
-        })
+        let arrow_schema = Arc::clone(columns.schema());
+        let props = writer_properties(&arrow_schema);
+        let writer = ArrowWriter::try_new(Vec::new(), arrow_schema, Some(props)).expect(IN_MEMORY);
+        Self { writer, columns }
     }
 
-    fn flush_batch(&mut self) -> io::Result<()> {
-        let rows = self.columns.rows();
-
-        let Some(batch) = self.columns.take_batch()? else {
-            return Ok(());
-        };
-
-        self.writer
-            .write(&batch)
-            .map_err(|e| io::Error::other(format!("row group of {rows} rows lost: {e}")))
-    }
-
-    /// The footer goes out even when the last row group cannot be written:
-    /// the row groups already on disk stay readable, and that partial batch
-    /// is lost either way.
-    fn write_footer(&mut self) -> io::Result<()> {
-        self.finished = true;
-        let flushed = self.flush_batch();
-        let closed = self.writer.finish().map(drop).map_err(io::Error::other);
-        match (flushed, closed) {
-            (Err(flush), Err(close)) => Err(io::Error::new(
-                flush.kind(),
-                format!("{flush}; footer: {close}"),
-            )),
-            (flushed, closed) => flushed.and(closed),
-        }
-    }
-}
-
-/// A panic on the encoder thread still leaves a readable file.
-impl Drop for Parquet {
-    fn drop(&mut self) {
-        if !self.finished {
-            let _ = self.write_footer();
+    fn write_batch(&mut self) {
+        if let Some(batch) = self.columns.take_batch() {
+            self.writer.write(&batch).expect(IN_MEMORY);
         }
     }
 }
 
 impl Encoder for Parquet {
-    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()> {
+    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>], out: &mut Vec<u8>) {
         self.columns.append(flow, added);
-        if self.columns.rows() >= self.batch_rows {
-            self.flush_batch()?;
+        if self.columns.rows() >= BATCH_ROWS {
+            self.write_batch();
+            move_written(self.writer.inner_mut(), out);
         }
-        Ok(())
     }
 
-    /// Row groups flush themselves; nothing to push mid-stream.
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
+    // No `flush`: it would end the row group, and small ones compress and
+    // read badly.
 
-    fn finish(&mut self) -> io::Result<()> {
-        self.write_footer()
+    fn finish(&mut self, out: &mut Vec<u8>) {
+        self.write_batch();
+        self.writer.finish().expect(IN_MEMORY);
+        move_written(self.writer.inner_mut(), out);
     }
 }

@@ -1,9 +1,7 @@
-use std::io::{self, BufWriter, Write};
-
 use rustflow_core::common_flow::CommonFlow;
 use rustflow_core::for_each_flow_field;
 
-use super::{Encoder, WRITE_BUFFER_BYTES, Writer};
+use super::Encoder;
 use crate::field::Value;
 use crate::schema::{FlowFields, Schema};
 use crate::text::Text;
@@ -11,11 +9,7 @@ use crate::text::Text;
 /// Comma-separated values with a header row: the flow's fields followed by
 /// the fields added to it.
 pub struct Csv {
-    out: BufWriter<Writer>,
     schema: Schema,
-    /// One record, written in a single call so a failed write leaves no
-    /// partial record behind.
-    record: Vec<u8>,
 }
 
 macro_rules! field {
@@ -66,55 +60,39 @@ fn write_field(record: &mut Vec<u8>, value: &str) {
 }
 
 impl Csv {
-    pub fn open(out: Writer, schema: &Schema) -> io::Result<Self> {
-        let mut csv = Self {
-            out: BufWriter::with_capacity(WRITE_BUFFER_BYTES, out),
-            schema: schema.clone(),
-            record: Vec::with_capacity(1024),
-        };
+    pub fn start(schema: &Schema, out: &mut Vec<u8>) -> Self {
         for name in schema.names() {
-            write_field(&mut csv.record, name);
+            write_field(out, name);
         }
-        csv.write_record()?;
-        Ok(csv)
+        end_record(out);
+        Self {
+            schema: schema.clone(),
+        }
     }
+}
 
-    /// Replaces the last field's comma with the line end, moves the record
-    /// to `out`, and starts the next.
-    fn write_record(&mut self) -> io::Result<()> {
-        if let Some(last) = self.record.last_mut() {
-            *last = b'\n';
-        }
-        let written = self.out.write_all(&self.record);
-        self.record.clear();
-        written
+/// Replaces the comma after the last field with the line end.
+fn end_record(record: &mut [u8]) {
+    if let Some(last) = record.last_mut() {
+        *last = b'\n';
     }
 }
 
 impl Encoder for Csv {
-    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()> {
-        let record = &mut self.record;
+    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>], out: &mut Vec<u8>) {
         self.schema
-            .with_flow(|selected| write_flow(record, flow, selected));
+            .with_flow(|selected| write_flow(out, flow, selected));
         for field in self.schema.added() {
             match field.value(added) {
                 // Only a string can hold what needs quoting.
-                Some(Value::Text(value)) => write_field(record, value),
+                Some(Value::Text(value)) => write_field(out, value),
                 Some(value) => {
-                    value.write_text(record);
-                    record.push(b',');
+                    value.write_text(out);
+                    out.push(b',');
                 }
-                None => record.push(b','),
+                None => out.push(b','),
             }
         }
-        self.write_record()
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.out.flush()
-    }
-
-    fn finish(&mut self) -> io::Result<()> {
-        self.flush()
+        end_record(out);
     }
 }

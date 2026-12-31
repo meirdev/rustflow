@@ -1,4 +1,3 @@
-use std::io::{self, BufWriter, Write};
 use std::net::IpAddr;
 
 use prost::encoding::{WireType, encode_key, encode_varint};
@@ -6,7 +5,7 @@ use rustflow_core::common_flow::{CommonFlow, FlowType};
 use rustflow_core::for_each_flow_field;
 use rustflow_core::mac_address::MacAddress;
 
-use super::{Encoder, WRITE_BUFFER_BYTES, Writer};
+use super::Encoder;
 use crate::field::Value;
 use crate::schema::{FlowFields, Schema};
 
@@ -134,45 +133,31 @@ fn encode_added(buf: &mut Vec<u8>, number: u32, value: &Value<'_>) {
 /// Length-delimited protobuf, one `rustflow.CommonFlow` per record: each
 /// field that has a value, under its field number.
 pub struct Protobuf {
-    out: BufWriter<Writer>,
     schema: Schema,
-    /// One message, written in a single call.
-    buf: Vec<u8>,
-    length: Vec<u8>,
+    /// One message, whose length goes before it.
+    message: Vec<u8>,
 }
 
 impl Protobuf {
-    pub fn open(out: Writer, schema: &Schema) -> io::Result<Self> {
-        Ok(Self {
-            out: BufWriter::with_capacity(WRITE_BUFFER_BYTES, out),
+    pub fn new(schema: &Schema) -> Self {
+        Self {
             schema: schema.clone(),
-            buf: Vec::with_capacity(512),
-            length: Vec::with_capacity(4),
-        })
+            message: Vec::with_capacity(512),
+        }
     }
 }
 
 impl Encoder for Protobuf {
-    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()> {
-        self.buf.clear();
+    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>], out: &mut Vec<u8>) {
+        self.message.clear();
         self.schema
-            .with_flow(|selected| encode_flow(&mut self.buf, flow, selected));
+            .with_flow(|selected| encode_flow(&mut self.message, flow, selected));
         for field in self.schema.added() {
             if let Some(value) = field.value(added) {
-                encode_added(&mut self.buf, field.number, value);
+                encode_added(&mut self.message, field.number, value);
             }
         }
-        self.length.clear();
-        encode_varint(self.buf.len() as u64, &mut self.length);
-        self.out.write_all(&self.length)?;
-        self.out.write_all(&self.buf)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.out.flush()
-    }
-
-    fn finish(&mut self) -> io::Result<()> {
-        self.out.flush()
+        encode_varint(self.message.len() as u64, out);
+        out.extend_from_slice(&self.message);
     }
 }

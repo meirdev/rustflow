@@ -1,5 +1,3 @@
-use std::io::{self, Write};
-
 use prometheus_client::metrics::counter::Counter;
 use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::registry::Registry;
@@ -79,29 +77,5 @@ impl OutputMetrics {
             "Files --expire could not remove",
             self.expire_errors.clone(),
         );
-    }
-}
-
-/// A `Write` that counts the bytes passing through it.
-pub(crate) struct CountingWriter<W> {
-    inner: W,
-    bytes: Counter,
-}
-
-impl<W: Write> CountingWriter<W> {
-    pub(crate) fn new(inner: W, bytes: Counter) -> Self {
-        Self { inner, bytes }
-    }
-}
-
-impl<W: Write> Write for CountingWriter<W> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let n = self.inner.write(buf)?;
-        self.bytes.inc_by(n as u64);
-        Ok(n)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
     }
 }

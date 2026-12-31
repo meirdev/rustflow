@@ -6,8 +6,6 @@ mod ndjson;
 mod parquet;
 mod protobuf;
 
-use std::io::{self, Write};
-
 pub use arrow::ArrowIpc;
 pub use discard::Discard;
 pub use ndjson::Ndjson;
@@ -55,42 +53,42 @@ impl Serialization {
         matches!(self, Self::Ndjson | Self::Discard)
     }
 
-    /// Opens the encoder over `out`; the header is written right away.
-    pub fn open(self, out: Writer, schema: &Schema) -> io::Result<Box<dyn Encoder>> {
-        Ok(match self {
-            Self::Ndjson => Box::new(Ndjson::open(out, schema)?),
-            Self::Csv => Box::new(Csv::open(out, schema)?),
-            Self::Parquet => Box::new(Parquet::open(out, schema)?),
-            Self::ArrowIpc => Box::new(ArrowIpc::open(out, schema)?),
-            Self::Protobuf => Box::new(Protobuf::open(out, schema)?),
-            Self::Discard => Box::new(Discard::open(out, schema)?),
-        })
+    /// An encoder for one output, which starts with what this appends to
+    /// `out`.
+    pub fn start(self, schema: &Schema, out: &mut Vec<u8>) -> Box<dyn Encoder> {
+        match self {
+            Self::Ndjson => Box::new(Ndjson::new(schema)),
+            Self::Csv => Box::new(Csv::start(schema, out)),
+            Self::Parquet => Box::new(Parquet::new(schema)),
+            Self::ArrowIpc => Box::new(ArrowIpc::start(schema, out)),
+            Self::Protobuf => Box::new(Protobuf::new(schema)),
+            Self::Discard => Box::new(Discard),
+        }
     }
 }
 
-/// Records are not flushed individually; this bounds how often the
-/// encoder calls into the kernel.
-pub(crate) const WRITE_BUFFER_BYTES: usize = 256 * 1024;
-
-pub type Writer = Box<dyn Write + Send>;
-
-/// Turns records into bytes in one format. Knows nothing about files,
-/// rotation, or threads. Every encoder's `open` writes its header right
-/// away, so a rotated file is well-formed even when empty.
+/// Turns flows into the bytes of one format. Encoding is in memory and
+/// cannot fail; what becomes of the bytes is the sink's business.
 pub trait Encoder: Send {
-    /// Writes `flow` with `added`, its value for each of the added fields.
-    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()>;
+    /// Appends `flow` with `added`, its value for each of the added fields,
+    /// to `out`; or keeps it, for a format that encodes many flows at once.
+    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>], out: &mut Vec<u8>);
 
-    /// Records the ingest thread already serialized as JSON lines
-    /// (`--format raw`); only NDJSON and discard take them.
-    fn write_raw(&mut self, _lines: &[u8]) -> io::Result<()> {
-        Err(io::Error::other(
-            "raw records need --serialization ndjson or discard",
-        ))
+    /// Appends the flows kept, if the format can encode them early.
+    fn flush(&mut self, _out: &mut Vec<u8>) {}
+
+    /// Appends the flows kept, and what the format ends with.
+    fn finish(&mut self, _out: &mut Vec<u8>) {}
+}
+
+const IN_MEMORY: &str = "encoding in memory cannot fail";
+
+/// Moves what the writer of a format wrote to `out`. An empty `out` takes
+/// the memory instead of a copy: a Parquet row group is many megabytes.
+fn move_written(written: &mut Vec<u8>, out: &mut Vec<u8>) {
+    if out.is_empty() {
+        std::mem::swap(written, out);
+    } else {
+        out.append(written);
     }
-
-    fn flush(&mut self) -> io::Result<()>;
-
-    /// Ends the stream (Parquet footer).
-    fn finish(&mut self) -> io::Result<()>;
 }

@@ -3,6 +3,7 @@
 mod errors;
 mod file;
 mod metrics;
+mod stream;
 mod tree;
 
 use std::io::{self, ErrorKind, Write};
@@ -11,14 +12,14 @@ use std::path::PathBuf;
 use errors::SinkErrors;
 use jiff::Timestamp;
 use log::warn;
-use metrics::CountingWriter;
 pub use metrics::OutputMetrics;
 use prometheus_client::metrics::counter::Counter;
 use rustflow_core::common_flow::CommonFlow;
+use stream::Stream;
 use tree::Tree;
 pub use tree::{LEVEL_3_MINUTES, Layout, MAX_PARTITION_LEVEL, Partitioning, TreeConfig};
 
-use crate::encoder::{Encoder, Serialization};
+use crate::encoder::Serialization;
 use crate::field::Value;
 use crate::schema::Schema;
 
@@ -31,7 +32,7 @@ pub enum Output {
     Tree(TreeConfig),
 }
 
-/// How flows are encoded, for a tree to open an encoder for each file.
+/// How flows are encoded, for a tree to start a stream for each file.
 struct Encoding {
     serialization: Serialization,
     schema: Schema,
@@ -40,15 +41,16 @@ struct Encoding {
 }
 
 impl Encoding {
-    fn open(&self, out: impl Write + Send + 'static) -> io::Result<Box<dyn Encoder>> {
-        let out = CountingWriter::new(out, self.bytes.clone());
-        self.serialization.open(Box::new(out), &self.schema)
+    fn start(&self, out: impl Write + Send + 'static) -> Stream {
+        let mut buffer = Vec::new();
+        let encoder = self.serialization.start(&self.schema, &mut buffer);
+        Stream::new(encoder, buffer, out, self.bytes.clone())
     }
 }
 
-/// The encoder thread's output. What could not be written is lost, and the
-/// next write tries again: errors are counted and logged here, and returned
-/// only when no write can succeed any more.
+/// The encoder thread's output. After an error the next write tries again:
+/// errors are counted and logged here, and returned only when no write can
+/// succeed any more.
 pub struct Sink {
     serialization: Serialization,
     stdout: bool,
@@ -58,16 +60,16 @@ pub struct Sink {
 
 enum Target {
     /// Stdout or one file, until the end.
-    Stream(Box<dyn Encoder>),
+    Stream(Stream),
     Tree(Box<Tree>),
 }
 
 impl Target {
-    /// The encoder to write to.
-    fn encoder(&mut self) -> io::Result<&mut dyn Encoder> {
+    /// The stream to write to.
+    fn stream(&mut self) -> io::Result<&mut Stream> {
         match self {
-            Self::Stream(encoder) => Ok(&mut **encoder),
-            Self::Tree(tree) => tree.encoder(),
+            Self::Stream(stream) => Ok(stream),
+            Self::Tree(tree) => tree.stream(),
         }
     }
 }
@@ -93,10 +95,10 @@ impl Sink {
         let target = match output {
             // Not even an empty file is written.
             _ if serialization == Serialization::Discard => {
-                Target::Stream(encoding.open(io::sink())?)
+                Target::Stream(encoding.start(io::sink()))
             }
-            Output::Stdout => Target::Stream(encoding.open(io::stdout())?),
-            Output::File(path) => Target::Stream(encoding.open(file::create(&path)?)?),
+            Output::Stdout => Target::Stream(encoding.start(io::stdout())),
+            Output::File(path) => Target::Stream(encoding.start(file::create(&path)?)),
             Output::Tree(config) => {
                 let tree = Tree::open(config, encoding, metrics, Timestamp::now())?;
                 Target::Tree(Box::new(tree))
@@ -116,15 +118,15 @@ impl Sink {
 
     /// Writes `flow` with `added`, its value for each of the added fields.
     pub fn write(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()> {
-        let encoder = self.target.encoder();
-        let written = encoder.and_then(|encoder| encoder.encode(flow, added));
+        let stream = self.target.stream();
+        let written = stream.and_then(|stream| stream.write(flow, added));
         self.observe(written)
     }
 
     /// Writes packets already serialized as JSON lines.
     pub fn write_raw(&mut self, lines: &[u8]) -> io::Result<()> {
-        let encoder = self.target.encoder();
-        let written = encoder.and_then(|encoder| encoder.write_raw(lines));
+        let stream = self.target.stream();
+        let written = stream.and_then(|stream| stream.write_raw(lines));
         self.observe(written)
     }
 
@@ -137,7 +139,7 @@ impl Sink {
 
     pub fn flush(&mut self) -> io::Result<()> {
         let flushed = match &mut self.target {
-            Target::Stream(encoder) => encoder.flush(),
+            Target::Stream(stream) => stream.flush(),
             Target::Tree(tree) => tree.flush(),
         };
         self.observe(flushed)
@@ -161,7 +163,7 @@ impl Sink {
     /// complete.
     pub fn finish(self) -> io::Result<()> {
         match self.target {
-            Target::Stream(mut encoder) => encoder.finish(),
+            Target::Stream(mut stream) => stream.finish(),
             Target::Tree(tree) => tree.finish(),
         }
     }

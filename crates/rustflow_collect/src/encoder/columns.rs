@@ -1,4 +1,3 @@
-use std::io;
 use std::sync::Arc;
 
 use arrow_array::builder::{
@@ -10,6 +9,7 @@ use arrow_schema::{DataType, Field, Schema as ArrowSchema, TimeUnit};
 use rustflow_core::common_flow::CommonFlow;
 use rustflow_core::for_each_flow_field;
 
+use super::IN_MEMORY;
 use crate::field::{Kind, Value};
 use crate::schema::{FlowFields, Schema};
 use crate::text::Text;
@@ -273,15 +273,13 @@ impl Columns {
 
     /// The rows appended so far as one batch, leaving the builders empty;
     /// `None` when there are none.
-    pub fn take_batch(&mut self) -> io::Result<Option<RecordBatch>> {
+    pub fn take_batch(&mut self) -> Option<RecordBatch> {
         if self.rows == 0 {
-            return Ok(None);
+            return None;
         }
         self.rows = 0;
         let mut columns = self.flow.finish(self.schema.flow());
         columns.extend(self.added.iter_mut().map(Builder::finish));
-        RecordBatch::try_new(Arc::clone(&self.arrow_schema), columns)
-            .map(Some)
-            .map_err(io::Error::other)
+        Some(RecordBatch::try_new(Arc::clone(&self.arrow_schema), columns).expect(IN_MEMORY))
     }
 }

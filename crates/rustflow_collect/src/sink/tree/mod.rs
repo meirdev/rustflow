@@ -14,8 +14,8 @@ use jiff::Timestamp;
 pub use layout::{LEVEL_3_MINUTES, Layout, MAX_PARTITION_LEVEL, Partitioning};
 
 use super::file::PendingRename;
+use super::stream::Stream;
 use super::{Encoding, OutputMetrics};
-use crate::encoder::Encoder;
 
 /// A tree as the arguments describe it.
 #[derive(Clone, Debug)]
@@ -42,7 +42,7 @@ pub struct Tree {
 
 /// The file being written.
 struct Current {
-    encoder: Box<dyn Encoder>,
+    stream: Stream,
     file: PendingRename,
     window: Range<Timestamp>,
     /// Whether it holds anything besides a header.
@@ -54,7 +54,7 @@ impl Current {
         let window = layout.window(now);
         let (out, file) = PendingRename::create(layout.path_for(window.start))?;
         Ok(Self {
-            encoder: encoding.open(out)?,
+            stream: encoding.start(out),
             file,
             window,
             written: false,
@@ -66,7 +66,7 @@ impl Current {
     /// than one hidden behind a `.tmp` name. A file nothing was written to
     /// is removed.
     fn close(mut self, hook: Option<&FileHook>) -> io::Result<()> {
-        let finished = self.encoder.finish();
+        let finished = self.stream.finish();
         if !self.written {
             return finished.and(self.file.discard());
         }
@@ -123,8 +123,8 @@ impl Tree {
         })
     }
 
-    /// The encoder of the file to write to, for a write.
-    pub fn encoder(&mut self) -> io::Result<&mut dyn Encoder> {
+    /// The stream of the file to write to, for a write.
+    pub fn stream(&mut self) -> io::Result<&mut Stream> {
         if self.current.is_none() {
             let current = Current::open(&self.layout, &self.encoding, Timestamp::now())?;
             self.current = Some(current);
@@ -134,7 +134,7 @@ impl Tree {
             current.written = true;
             self.metrics.files.inc();
         }
-        Ok(&mut *current.encoder)
+        Ok(&mut current.stream)
     }
 
     /// Closes the current file if `now` is past its window, or before it
@@ -150,7 +150,7 @@ impl Tree {
 
     pub fn flush(&mut self) -> io::Result<()> {
         match &mut self.current {
-            Some(current) => current.encoder.flush(),
+            Some(current) => current.stream.flush(),
             None => Ok(()),
         }
     }
