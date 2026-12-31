@@ -193,7 +193,7 @@ mod tests {
         let metrics = OutputMetrics::default();
         let encoding = Encoding {
             serialization: Serialization::Ndjson,
-            schema: Schema::new(&[], &[]).unwrap(),
+            schema: Some(Schema::new(&[], &[]).unwrap()),
             bytes: metrics.bytes.clone(),
         };
         let time = |seconds| Timestamp::from_second(seconds).unwrap();

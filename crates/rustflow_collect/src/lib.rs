@@ -138,7 +138,8 @@ fn build_schema(extra: &[Field], enriched: &[Field], selected: &[String]) -> Res
 struct Plan {
     decoding: Decoding,
     enrichment: EnrichmentEngine,
-    schema: Schema,
+    /// `None` for `--format raw`, which writes the packets as they came.
+    schema: Option<Schema>,
 }
 
 impl Plan {
@@ -164,8 +165,17 @@ impl Plan {
             return Ok(None);
         }
         let enrichment = enrichment?;
-        let schema = build_schema(&extra, enrichment.output_fields(), &cli.fields)?;
-        if cli.serialization == Serialization::Protobuf {
+        let schema = match cli.format {
+            OutputFormat::Raw => None,
+            OutputFormat::Common => Some(build_schema(
+                &extra,
+                enrichment.output_fields(),
+                &cli.fields,
+            )?),
+        };
+        if let Some(schema) = &schema
+            && cli.serialization == Serialization::Protobuf
+        {
             for line in schema.proto_lines() {
                 info!("Add to CommonFlow in rustflow.proto: {}", line?);
             }
@@ -251,11 +261,11 @@ pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
     let sink = Sink::open(
         cli.output(),
         cli.serialization,
-        plan.schema.clone(),
+        plan.schema,
         &metrics.output,
     )?;
     let flows = metrics.output.flows.clone();
-    let output = Pipeline::spawn(sink, plan.schema, plan.enrichment, flows)
+    let output = Pipeline::spawn(sink, plan.enrichment, flows)
         .context("Failed to start the encoder thread")?;
 
     let threads = feeds

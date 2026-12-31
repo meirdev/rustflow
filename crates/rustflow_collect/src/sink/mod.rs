@@ -18,7 +18,7 @@ use stream::Stream;
 use tree::Tree;
 pub use tree::{LEVEL_3_MINUTES, Layout, MAX_PARTITION_LEVEL, Partitioning, TreeConfig};
 
-use crate::encoder::Serialization;
+use crate::encoder::{Discard, Serialization};
 use crate::field::Value;
 use crate::schema::Schema;
 
@@ -34,7 +34,8 @@ pub enum Output {
 /// How flows are encoded, for a tree to start a stream for each file.
 struct Encoding {
     serialization: Serialization,
-    schema: Schema,
+    /// `None` when what is written comes encoded already.
+    schema: Option<Schema>,
     /// Counts the bytes written.
     bytes: Counter,
 }
@@ -42,7 +43,10 @@ struct Encoding {
 impl Encoding {
     fn start(&self, out: impl Write + Send + 'static) -> Stream {
         let mut buffer = Vec::new();
-        let encoder = self.serialization.start(&self.schema, &mut buffer);
+        let encoder = match &self.schema {
+            Some(schema) => self.serialization.start(schema, &mut buffer),
+            None => Box::new(Discard),
+        };
         Stream::new(encoder, buffer, out, self.bytes.clone())
     }
 }
@@ -52,6 +56,7 @@ impl Encoding {
 /// succeed any more.
 pub struct Sink {
     serialization: Serialization,
+    schema: Option<Schema>,
     stdout: bool,
     target: Target,
     errors: SinkErrors,
@@ -75,10 +80,11 @@ impl Target {
 
 impl Sink {
     /// Creates the output's first file, so that a bad path fails at startup.
+    /// Without a `schema` it takes no flows, only what is serialized already.
     pub fn open(
         output: Output,
         mut serialization: Serialization,
-        schema: Schema,
+        schema: Option<Schema>,
         metrics: &OutputMetrics,
     ) -> io::Result<Self> {
         let stdout = matches!(output, Output::Stdout);
@@ -88,7 +94,7 @@ impl Sink {
         }
         let encoding = Encoding {
             serialization,
-            schema,
+            schema: schema.clone(),
             bytes: metrics.bytes.clone(),
         };
         let target = match output {
@@ -105,6 +111,7 @@ impl Sink {
         };
         Ok(Self {
             serialization,
+            schema,
             stdout,
             target,
             errors: SinkErrors::new(metrics),
@@ -113,6 +120,10 @@ impl Sink {
 
     pub fn serialization(&self) -> Serialization {
         self.serialization
+    }
+
+    pub fn schema(&self) -> Option<&Schema> {
+        self.schema.as_ref()
     }
 
     /// Writes a flow: `row` holds its values, at the `index` of each column.

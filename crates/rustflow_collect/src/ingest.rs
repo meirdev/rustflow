@@ -394,13 +394,12 @@ mod tests {
         let sink = Sink::open(
             Output::Stdout,
             Serialization::Discard,
-            schema.clone(),
+            Some(schema),
             &metrics.output,
         )
         .unwrap();
         let enrichment = EnrichmentEngine::new(metrics.enrichment.clone());
-        let output =
-            Pipeline::spawn(sink, schema, enrichment, metrics.output.flows.clone()).unwrap();
+        let output = Pipeline::spawn(sink, enrichment, metrics.output.flows.clone()).unwrap();
         let ingest = Ingest {
             feed: Feed {
                 name: "fake".into(),

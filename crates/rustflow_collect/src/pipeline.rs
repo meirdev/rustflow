@@ -12,7 +12,6 @@ use serde::Serialize;
 
 use crate::encoder::Serialization;
 use crate::enrich::EnrichmentEngine;
-use crate::schema::Schema;
 use crate::sink::Sink;
 
 /// How often buffered output is pushed out when flows trickle in too slowly
@@ -65,21 +64,16 @@ pub struct Pipeline {
 
 impl Pipeline {
     /// Spawn the encoder thread: it owns enrichment + serialization + writing,
-    /// so the ingest threads only decode. `schema` is the sink's; `written`
-    /// counts the flows handed to the sink.
-    pub fn spawn(
-        sink: Sink,
-        schema: Schema,
-        enrichment: EnrichmentEngine,
-        written: Counter,
-    ) -> io::Result<Self> {
+    /// so the ingest threads only decode. `written` counts the flows handed
+    /// to the sink.
+    pub fn spawn(sink: Sink, enrichment: EnrichmentEngine, written: Counter) -> io::Result<Self> {
         let discard = sink.serialization() == Serialization::Discard;
         let (tx, rx) = mpsc::sync_channel::<Chunk>(PIPELINE_DEPTH);
         // Returns once the channel is closed (ingest ended) and the output
         // is finished; for parquet that includes the footer.
         let handle = thread::Builder::new()
             .name("encoder".into())
-            .spawn(move || encoder_loop(rx, sink, &schema, &enrichment, &written))?;
+            .spawn(move || encoder_loop(rx, sink, &enrichment, &written))?;
         Ok(Self {
             tx,
             handle,
@@ -252,10 +246,10 @@ fn send(tx: &mpsc::SyncSender<Chunk>, chunk: Chunk) -> Result<(), EncoderGone> {
 fn encoder_loop(
     rx: Receiver<Chunk>,
     mut sink: Sink,
-    schema: &Schema,
     enrichment: &EnrichmentEngine,
     written: &Counter,
 ) -> io::Result<()> {
+    let schema = sink.schema().cloned();
     let mut timer = FlushTimer::new(FLUSH_INTERVAL);
 
     loop {
@@ -264,6 +258,7 @@ fn encoder_loop(
                 sink.rotate_if_due(Timestamp::now());
                 match chunk {
                     Chunk::Flows(flows) => {
+                        let schema = schema.as_ref().expect("flows go to a sink with a schema");
                         let tables = enrichment.snapshot();
                         // Made for each chunk: its values borrow from the
                         // chunk's flows and from the tables.
