@@ -5,7 +5,7 @@ It includes the same parsers, readers, and flow conversions as `rustflow collect
 
 ```toml
 [dependencies]
-rustflow_core = "0.26"
+rustflow_core = "0.27"
 ```
 
 Enable the `pcap` feature to read capture files, `tokio` for async I/O, or `serde`
@@ -191,7 +191,7 @@ Enable the `tokio` feature to use `AsyncNetflowReader` and `AsyncSflowReader`.
 
 ```toml
 [dependencies]
-rustflow_core = { version = "0.26", features = ["tokio"] }
+rustflow_core = { version = "0.27", features = ["tokio"] }
 tokio = { version = "1", features = ["full"] }
 ```
 
