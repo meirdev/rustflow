@@ -9,16 +9,10 @@ pub enum Key {
 }
 
 impl Key {
-    /// The kind a table's key column has to look up a field of `kind`:
-    /// addresses and unsigned numbers can be keys.
-    pub fn kind(kind: Kind) -> Option<Kind> {
-        match kind {
-            Kind::Address => Some(Kind::Address),
-            Kind::Unsigned | Kind::Unsigned8 | Kind::Unsigned16 | Kind::Unsigned32 => {
-                Some(Kind::Unsigned)
-            }
-            _ => None,
-        }
+    /// Whether a field of `kind` can be looked up: addresses and unsigned
+    /// numbers can.
+    pub fn accepts(kind: Kind) -> bool {
+        matches!(kind, Kind::Address | Kind::Unsigned)
     }
 
     /// A field's value as a key.

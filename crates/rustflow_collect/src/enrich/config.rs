@@ -60,10 +60,8 @@ impl LookupKey {
         let own = own.iter().map(|column| (column.name.as_str(), column.kind));
         let extra = extra.iter().map(|field| (field.name.as_str(), field.kind));
         let keys: Vec<_> = (own.chain(extra).enumerate())
-            .filter_map(|(index, (name, kind))| {
-                let kind = Key::kind(kind)?;
-                Some((name, Self { index, kind }))
-            })
+            .filter(|(_, (_, kind))| Key::accepts(*kind))
+            .map(|(index, (name, kind))| (name, Self { index, kind }))
             .collect();
         match keys.iter().find(|(known, _)| *known == name) {
             Some((_, key)) => Ok(*key),

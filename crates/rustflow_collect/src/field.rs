@@ -7,31 +7,9 @@ use std::net::IpAddr;
 
 use rustflow_core::common_flow::FlowType;
 use rustflow_core::mac_address::MacAddress;
+use strum::EnumDiscriminants;
 
 use crate::text::Text;
-
-/// The kind of a field's values, which is how they are written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Unsigned,
-    Signed,
-    Float,
-    Boolean,
-    /// Unix time in nanoseconds.
-    Timestamp,
-    Text,
-    /// An IP address: text in its usual notation, octets in protobuf.
-    Address,
-    /// A MAC address: text in its usual notation, octets in protobuf.
-    Mac,
-    /// Text in hex, octets in protobuf.
-    Octets,
-    // Only the flow's own fields are of these.
-    Unsigned8,
-    Unsigned16,
-    Unsigned32,
-    FlowType,
-}
 
 impl Kind {
     /// The type of a field of this kind in a `.proto` file.
@@ -44,7 +22,6 @@ impl Kind {
             Self::Timestamp => "int64",
             Self::Text => "string",
             Self::Address | Self::Mac | Self::Octets => "bytes",
-            Self::Unsigned8 | Self::Unsigned16 | Self::Unsigned32 => "uint32",
             Self::FlowType => "FlowType",
         }
     }
@@ -61,16 +38,24 @@ pub struct Field {
 
 /// A field's value. It borrows its text from the record or the table that
 /// holds it; a table's own values are `Value<'static>`.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// [`Kind`] is the kind of a field's values, which is how they are
+/// written: there is one for each of these, of the same name.
+#[derive(Debug, Clone, PartialEq, EnumDiscriminants)]
+#[strum_discriminants(name(Kind))]
 pub enum Value<'a> {
     Unsigned(u64),
     Signed(i64),
     Float(f64),
     Boolean(bool),
+    /// Unix time in nanoseconds.
     Timestamp(i64),
     Text(Cow<'a, str>),
+    /// An IP address: text in its usual notation, octets in protobuf.
     Address(IpAddr),
+    /// A MAC address: text in its usual notation, octets in protobuf.
     Mac(MacAddress),
+    /// Text in hex, octets in protobuf.
     Octets(&'a [u8]),
     FlowType(FlowType),
 }

@@ -14,33 +14,35 @@ pub const COUNT: usize = CommonFlow::FIELD_NAMES.len();
 /// A type of the flow's fields.
 trait FieldType {
     const KIND: Kind;
+    const COLUMN_BITS: u8 = 64;
 
     fn value(self) -> Value<'static>;
 }
 
 macro_rules! field_type {
-    ($($type:ty: $kind:ident, $value:ident;)*) => {
+    ($($type:ty: $kind:ident $(in $bits:literal bits)?;)*) => {
         $(
             impl FieldType for $type {
                 const KIND: Kind = Kind::$kind;
+                $( const COLUMN_BITS: u8 = $bits; )?
 
                 fn value(self) -> Value<'static> {
-                    Value::$value(self.into())
+                    Value::$kind(self.into())
                 }
             }
         )*
     };
 }
 field_type! {
-    FlowType: FlowType, FlowType;
-    u8: Unsigned8, Unsigned;
-    u16: Unsigned16, Unsigned;
-    u32: Unsigned32, Unsigned;
-    u64: Unsigned, Unsigned;
+    FlowType: FlowType;
+    u8: Unsigned in 8 bits;
+    u16: Unsigned in 16 bits;
+    u32: Unsigned in 32 bits;
+    u64: Unsigned;
     // Only the flow's times are signed.
-    i64: Timestamp, Timestamp;
-    IpAddr: Address, Address;
-    MacAddress: Mac, Mac;
+    i64: Timestamp;
+    IpAddr: Address;
+    MacAddress: Mac;
 }
 
 macro_rules! flow_fields {
@@ -49,13 +51,19 @@ macro_rules! flow_fields {
         /// order as in `rustflow.proto`.
         pub fn columns() -> Vec<Column> {
             let fields = [ $(
-                (stringify!($name), <$type>::KIND, stringify!($presence) == "required"),
+                (
+                    stringify!($name),
+                    <$type>::KIND,
+                    <$type>::COLUMN_BITS,
+                    stringify!($presence) == "required",
+                ),
             )* ];
             let columns = (1..).zip(fields).enumerate();
             columns
-                .map(|(index, (number, (name, kind, required)))| Column {
+                .map(|(index, (number, (name, kind, bits, required)))| Column {
                     name: name.into(),
                     kind,
+                    bits,
                     number,
                     required,
                     index,

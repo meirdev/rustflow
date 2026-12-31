@@ -34,12 +34,14 @@ enum Builder {
 }
 
 impl Builder {
-    fn new(kind: Kind) -> (DataType, Self) {
+    fn new(kind: Kind, bits: u8) -> (DataType, Self) {
         match kind {
-            Kind::Unsigned8 => (DataType::UInt8, Self::Unsigned8(PrimitiveBuilder::new())),
-            Kind::Unsigned16 => (DataType::UInt16, Self::Unsigned16(PrimitiveBuilder::new())),
-            Kind::Unsigned32 => (DataType::UInt32, Self::Unsigned32(PrimitiveBuilder::new())),
-            Kind::Unsigned => (DataType::UInt64, Self::Unsigned(PrimitiveBuilder::new())),
+            Kind::Unsigned => match bits {
+                8 => (DataType::UInt8, Self::Unsigned8(PrimitiveBuilder::new())),
+                16 => (DataType::UInt16, Self::Unsigned16(PrimitiveBuilder::new())),
+                32 => (DataType::UInt32, Self::Unsigned32(PrimitiveBuilder::new())),
+                _ => (DataType::UInt64, Self::Unsigned(PrimitiveBuilder::new())),
+            },
             Kind::Signed => (DataType::Int64, Self::Signed(PrimitiveBuilder::new())),
             Kind::Float => (DataType::Float64, Self::Float(PrimitiveBuilder::new())),
             Kind::Boolean => (DataType::Boolean, Self::Boolean(BooleanBuilder::new())),
@@ -114,7 +116,7 @@ impl Columns {
         let mut fields = Vec::new();
         let mut builders = Vec::new();
         for column in schema.columns() {
-            let (data_type, builder) = Builder::new(column.kind);
+            let (data_type, builder) = Builder::new(column.kind, column.bits);
             fields.push(Field::new(&column.name, data_type, !column.required));
             builders.push(builder);
         }

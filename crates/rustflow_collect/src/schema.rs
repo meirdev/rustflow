@@ -20,6 +20,9 @@ const RESERVED_NUMBERS: std::ops::RangeInclusive<u32> = 19_000..=19_999;
 pub struct Column {
     pub name: String,
     pub kind: Kind,
+    /// The bits an unsigned value of it needs: 64, or fewer for the flow's
+    /// own narrower fields, which the columnar encoders store in as many.
+    pub bits: u8,
     /// Its protobuf field number.
     pub number: u32,
     /// Whether every flow has it.
@@ -78,6 +81,7 @@ impl Schema {
             columns.push(Column {
                 name: field.name.clone(),
                 kind: field.kind,
+                bits: 64,
                 number,
                 required: false,
                 index: columns.len(),
