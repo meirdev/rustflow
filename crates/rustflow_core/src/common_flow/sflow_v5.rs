@@ -16,50 +16,48 @@ const INTERFACE_FORMAT_INDEX: u32 = 0;
 /// compact samples only, but Host sFlow sends it in expanded ones too.
 const INTERFACE_INTERNAL: u32 = 0x3fff_ffff;
 
-/// A flow for each flow sample of `packet`, the packet of `datagram`.
-pub fn from_sflow_v5(packet: &Packet, datagram: &Datagram<'_>) -> impl Iterator<Item = CommonFlow> {
-    let time_received_ns = datagram.received_ns();
+/// Adds a flow to `flows` for each flow sample of `packet`, the packet of
+/// `datagram`.
+pub fn from_sflow_v5(packet: &Packet, datagram: &Datagram<'_>, flows: &mut Vec<CommonFlow>) {
     let header = &packet.header;
     // An agent address of the unknown type carries no address.
     let sampler_address = header
         .agent_address
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-    let flow_samples = packet.samples.iter().filter_map(|sample| match sample {
-        Sample::Flow(sample) | Sample::ExpandedFlow(sample) => Some(sample),
-        _ => None,
-    });
-    flow_samples.map(move |sample| {
-        let flow = CommonFlow::new(
+    let base = CommonFlow {
+        packets: Some(1),
+        ..CommonFlow::new(
             FlowType::SflowV5,
-            time_received_ns,
+            datagram.received_ns(),
             sampler_address,
             header.sequence_number,
-        );
-        flow_of(flow, sample)
-    })
+        )
+    };
+    for sample in &packet.samples {
+        if let Sample::Flow(sample) | Sample::ExpandedFlow(sample) = sample {
+            // Filled in place: a flow is large, and slow to move once it is
+            // written field by field.
+            sample_flow(flows.push_mut(base.clone()), sample);
+        }
+    }
 }
 
-fn flow_of(flow: CommonFlow, sample: &FlowSample) -> CommonFlow {
-    let mut flow = CommonFlow {
-        sampling_rate: (sample.sampling_rate != 0).then_some(sample.sampling_rate),
-        in_if: interface(sample.input),
-        out_if: interface(sample.output),
-        packets: Some(1),
-        ..flow
-    };
+fn sample_flow(flow: &mut CommonFlow, sample: &FlowSample) {
+    flow.sampling_rate = (sample.sampling_rate != 0).then_some(sample.sampling_rate);
+    flow.in_if = interface(sample.input);
+    flow.out_if = interface(sample.output);
     for record in &sample.records {
         match record {
-            FlowRecord::SampledHeader(header) => add_header(&mut flow, header),
-            FlowRecord::SampledEthernet(ethernet) => add_ethernet(&mut flow, ethernet),
-            FlowRecord::SampledIpv4(ipv4) => add_ipv4(&mut flow, ipv4),
-            FlowRecord::SampledIpv6(ipv6) => add_ipv6(&mut flow, ipv6),
-            FlowRecord::ExtendedSwitch(switch) => add_switch(&mut flow, switch),
-            FlowRecord::ExtendedRouter(router) => add_router(&mut flow, router),
-            FlowRecord::ExtendedGateway(gateway) => add_gateway(&mut flow, gateway),
+            FlowRecord::SampledHeader(header) => add_header(flow, header),
+            FlowRecord::SampledEthernet(ethernet) => add_ethernet(flow, ethernet),
+            FlowRecord::SampledIpv4(ipv4) => add_ipv4(flow, ipv4),
+            FlowRecord::SampledIpv6(ipv6) => add_ipv6(flow, ipv6),
+            FlowRecord::ExtendedSwitch(switch) => add_switch(flow, switch),
+            FlowRecord::ExtendedRouter(router) => add_router(flow, router),
+            FlowRecord::ExtendedGateway(gateway) => add_gateway(flow, gateway),
             _ => {}
         }
     }
-    flow
 }
 
 /// The ifIndex of an interface, unless it is unknown (0), the agent itself,

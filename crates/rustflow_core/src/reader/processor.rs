@@ -483,7 +483,7 @@ impl Processor for SflowProcessor {
         flows: &mut Vec<CommonFlow>,
     ) {
         match packet {
-            SflowPacket::V5(packet) => flows.extend(from_sflow_v5(packet, datagram)),
+            SflowPacket::V5(packet) => from_sflow_v5(packet, datagram, flows),
         }
     }
 }
