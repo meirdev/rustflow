@@ -20,11 +20,11 @@ use std::sync::atomic::AtomicBool;
 
 use anyhow::{Context, Result, bail};
 pub use args::CollectArgs;
-use args::InputSource;
+use args::{InputSource, OutputFormat};
 use encoder::Serialization;
 use enrich::{EnrichmentEngine, parse_enrich_arg};
 use field::Field;
-use ingest::{Decoding, Feed, Ingest, Shutdown};
+use ingest::{Decoding, Downstream, Feed, Ingest, Shutdown};
 use log::{error, info};
 use pipeline::Pipeline;
 use prometheus_client::metrics::counter::Counter;
@@ -196,7 +196,6 @@ pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
     let output = Pipeline::spawn(sink, schema, enrichment, metrics.output.flows.clone())
         .context("Failed to start the encoder thread")?;
     let decoding = Decoding {
-        format: cli.format,
         registry,
         template_timeout: cli.template_timeout,
         extra_fields: ExtraFields::new(extra_fields.iter().map(|field| field.id)),
@@ -206,12 +205,18 @@ pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
         .into_iter()
         .enumerate()
         .map(|(index, feed)| {
+            let downstream = match cli.format {
+                OutputFormat::Raw => Downstream::Packets(output.packets()),
+                OutputFormat::Common => Downstream::Flows {
+                    output: output.flows(),
+                    probe: detection.as_ref().map(|(detection, _)| detection.probe()),
+                },
+            };
             Ingest {
                 feed,
                 decoding: decoding.clone(),
                 metrics: Arc::clone(&metrics),
-                output: output.producer(),
-                probe: detection.as_ref().map(|(detection, _)| detection.probe()),
+                downstream,
                 shutdown: shutdown.clone(),
             }
             .spawn(index)

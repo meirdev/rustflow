@@ -53,7 +53,7 @@ enum Chunk {
 }
 
 /// The encoder thread and the channel feeding it. Each ingest thread gets
-/// a [`Producer`]; once every producer is dropped the channel closes, the
+/// a producer; once every producer is dropped the channel closes, the
 /// encoder drains every queued chunk, finalizes the output, and `drain`
 /// returns — so nothing decoded before shutdown is lost.
 pub struct Pipeline {
@@ -87,14 +87,22 @@ impl Pipeline {
         })
     }
 
-    /// An ingest thread's end of the pipeline.
-    pub fn producer(&self) -> Producer {
-        Producer {
+    /// An ingest thread's end of the pipeline, for flows.
+    pub fn flows(&self) -> FlowProducer {
+        FlowProducer {
             tx: self.tx.clone(),
             flows: Vec::with_capacity(CHUNK_RECORDS),
-            raw: Vec::new(),
-            raw_records: 0,
-            raw_flows: 0,
+            chunk_started: Instant::now(),
+        }
+    }
+
+    /// An ingest thread's end of the pipeline, for raw packets.
+    pub fn packets(&self) -> PacketProducer {
+        PacketProducer {
+            tx: self.tx.clone(),
+            lines: Vec::new(),
+            packets: 0,
+            flows: 0,
             discard: self.discard,
             chunk_started: Instant::now(),
         }
@@ -116,20 +124,16 @@ impl Pipeline {
 #[derive(Debug)]
 pub struct EncoderGone;
 
-/// Batches records into chunks and hands them to the encoder thread over
-/// the bounded channel. Dropping it flushes what is buffered.
-pub struct Producer {
+/// Hands flows to the encoder thread over the bounded channel, a chunk at
+/// a time. Dropping it flushes what is buffered.
+pub struct FlowProducer {
     tx: mpsc::SyncSender<Chunk>,
     flows: Vec<CommonFlow>,
-    raw: Vec<u8>,
-    raw_records: usize,
-    raw_flows: usize,
-    discard: bool,
-    /// When the first record of the current chunk arrived.
+    /// When the first flow of the current chunk arrived.
     chunk_started: Instant,
 }
 
-impl Producer {
+impl FlowProducer {
     /// Queue the flows `decode` adds to the chunk; sends to the encoder once
     /// a chunk is full or has waited long enough, so a slow trickle is not
     /// held back.
@@ -137,36 +141,72 @@ impl Producer {
         &mut self,
         decode: impl FnOnce(&mut Vec<CommonFlow>) -> T,
     ) -> Result<T, EncoderGone> {
-        self.start_chunk();
+        if self.flows.is_empty() {
+            self.chunk_started = Instant::now();
+        }
         let decoded = decode(&mut self.flows);
-        self.send_if_ready(self.flows.len() >= CHUNK_RECORDS)?;
+        if self.flows.len() >= CHUNK_RECORDS {
+            self.flush()?;
+        } else {
+            self.flush_if_due()?;
+        }
         Ok(decoded)
     }
 
-    /// Queue a raw packet as one JSON line.
-    pub fn push_raw<T: Serialize + ?Sized>(
+    fn flush_if_due(&mut self) -> Result<(), EncoderGone> {
+        if self.chunk_started.elapsed() >= CHUNK_FLUSH_TIMEOUT {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    /// Send whatever is buffered, even a partial chunk (idle / shutdown).
+    pub fn flush(&mut self) -> Result<(), EncoderGone> {
+        if self.flows.is_empty() {
+            return Ok(());
+        }
+        let flows = std::mem::replace(&mut self.flows, Vec::with_capacity(CHUNK_RECORDS));
+        send(&self.tx, Chunk::Flows(flows))
+    }
+}
+
+impl Drop for FlowProducer {
+    fn drop(&mut self) {
+        // A dead encoder is reported when the pipeline is drained.
+        let _ = self.flush();
+    }
+}
+
+/// Hands raw packets to the encoder thread as the JSON lines it writes, a
+/// chunk at a time. Dropping it flushes what is buffered.
+pub struct PacketProducer {
+    tx: mpsc::SyncSender<Chunk>,
+    lines: Vec<u8>,
+    /// The packets of the current chunk, and the flows they carry.
+    packets: usize,
+    flows: usize,
+    discard: bool,
+    /// When the first packet of the current chunk arrived.
+    chunk_started: Instant,
+}
+
+impl PacketProducer {
+    /// Queue a packet, which carries `flows`, as one JSON line.
+    pub fn push<T: Serialize + ?Sized>(
         &mut self,
-        record: &T,
+        packet: &T,
         flows: usize,
     ) -> Result<(), EncoderGone> {
-        self.start_chunk();
-        if !self.discard {
-            serde_json::to_writer(&mut self.raw, record).expect("packet types serialize");
-            self.raw.push(b'\n');
-        }
-        self.raw_records += 1;
-        self.raw_flows += flows;
-        self.send_if_ready(self.raw_records >= CHUNK_RECORDS || self.raw.len() >= CHUNK_RAW_BYTES)
-    }
-
-    fn start_chunk(&mut self) {
-        if self.flows.is_empty() && self.raw_records == 0 {
+        if self.packets == 0 {
             self.chunk_started = Instant::now();
         }
-    }
-
-    fn send_if_ready(&mut self, full: bool) -> Result<(), EncoderGone> {
-        if full {
+        if !self.discard {
+            serde_json::to_writer(&mut self.lines, packet).expect("packet types serialize");
+            self.lines.push(b'\n');
+        }
+        self.packets += 1;
+        self.flows += flows;
+        if self.packets >= CHUNK_RECORDS || self.lines.len() >= CHUNK_RAW_BYTES {
             self.flush()
         } else {
             self.flush_if_due()
@@ -184,29 +224,25 @@ impl Producer {
 
     /// Send whatever is buffered, even a partial chunk (idle / shutdown).
     pub fn flush(&mut self) -> Result<(), EncoderGone> {
-        if !self.flows.is_empty() {
-            let full = std::mem::replace(&mut self.flows, Vec::with_capacity(CHUNK_RECORDS));
-            self.send(Chunk::Flows(full))?;
+        if self.packets == 0 {
+            return Ok(());
         }
-        if self.raw_records > 0 {
-            let lines = std::mem::take(&mut self.raw);
-            let flows = std::mem::take(&mut self.raw_flows);
-            self.raw_records = 0;
-            self.send(Chunk::Raw { lines, flows })?;
-        }
-        Ok(())
-    }
-
-    fn send(&self, chunk: Chunk) -> Result<(), EncoderGone> {
-        self.tx.send(chunk).map_err(|_| EncoderGone)
+        let lines = std::mem::take(&mut self.lines);
+        let flows = std::mem::take(&mut self.flows);
+        self.packets = 0;
+        send(&self.tx, Chunk::Raw { lines, flows })
     }
 }
 
-impl Drop for Producer {
+impl Drop for PacketProducer {
     fn drop(&mut self) {
         // A dead encoder is reported when the pipeline is drained.
         let _ = self.flush();
     }
+}
+
+fn send(tx: &mpsc::SyncSender<Chunk>, chunk: Chunk) -> Result<(), EncoderGone> {
+    tx.send(chunk).map_err(|_| EncoderGone)
 }
 
 /// The encoder thread's body: drains chunks until every sender is gone,

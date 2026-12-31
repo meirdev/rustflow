@@ -14,14 +14,14 @@ use rustflow_core::common_flow::ExtraFields;
 use rustflow_core::information_element::Registry;
 use rustflow_core::reader::{
     Datagram, NetflowProcessor, PcapSource, Processor, ReadError, Recv, SflowProcessor, Source,
-    UdpSource,
+    Summary, UdpSource,
 };
 use rustflow_detect::{DetectionGone, Probe};
 use serde::Serialize;
 
-use crate::args::{Input, InputSource, OutputFormat, ProtocolFamily};
+use crate::args::{Input, InputSource, ProtocolFamily};
 use crate::metrics::{ExporterMetrics, Metrics};
-use crate::pipeline::{CHUNK_FLUSH_TIMEOUT, EncoderGone, Producer};
+use crate::pipeline::{CHUNK_FLUSH_TIMEOUT, EncoderGone, FlowProducer, PacketProducer};
 
 /// Ends every input on its next read, so the pipeline can drain:
 /// requested on Ctrl-C or SIGTERM, or when a thread the collector needs is
@@ -147,7 +147,6 @@ impl Feed {
 /// What every ingest thread decodes with.
 #[derive(Clone)]
 pub struct Decoding {
-    pub format: OutputFormat,
     pub registry: Registry,
     pub template_timeout: Duration,
     pub extra_fields: ExtraFields,
@@ -173,13 +172,79 @@ impl From<DetectionGone> for Stopped {
     }
 }
 
+/// What an ingest thread feeds: one of the two pipelines, as `--format`
+/// chooses.
+pub enum Downstream {
+    /// `--format raw`: the packets as they were sent. Each is serialized
+    /// here to a JSON line, which the encoder thread only writes.
+    Packets(PacketProducer),
+    /// `--format common`: the flows of the packets, for the encoder thread
+    /// to enrich and encode, and for detection to watch.
+    Flows {
+        output: FlowProducer,
+        probe: Option<Probe>,
+    },
+}
+
+impl Downstream {
+    /// Hands on what a datagram holds; the inner error is of a datagram
+    /// that could not be decoded.
+    fn datagram<P: Processor>(
+        &mut self,
+        processor: &mut P,
+        datagram: &Datagram<'_>,
+    ) -> Result<Result<Summary, ReadError>, Stopped>
+    where
+        P::Packet: Serialize,
+    {
+        match self {
+            Self::Packets(output) => match processor.parse(datagram) {
+                Ok((packet, summary)) => {
+                    output.push(&packet, summary.flows)?;
+                    Ok(Ok(summary))
+                }
+                Err(error) => {
+                    output.flush_if_due()?;
+                    Ok(Err(error))
+                }
+            },
+            Self::Flows { output, probe } => {
+                let mut observed = Ok(());
+                let processed = output.push(|flows| {
+                    let start = flows.len();
+                    let processed = processor.process(datagram, flows);
+                    if let Some(probe) = probe {
+                        observed = probe.observe(datagram.received, &flows[start..]);
+                    }
+                    processed
+                })?;
+                observed?;
+                Ok(processed)
+            }
+        }
+    }
+
+    /// No datagram came for a while.
+    fn idle(&mut self) -> Result<(), Stopped> {
+        match self {
+            Self::Packets(output) => output.flush()?,
+            Self::Flows { output, probe } => {
+                if let Some(probe) = probe {
+                    probe.idle(Timestamp::now())?;
+                }
+                output.flush()?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// One ingest thread: its input, and where what it decodes goes.
 pub struct Ingest {
     pub feed: Feed,
     pub decoding: Decoding,
     pub metrics: Arc<Metrics>,
-    pub output: Producer,
-    pub probe: Option<Probe>,
+    pub downstream: Downstream,
     pub shutdown: Shutdown,
 }
 
@@ -262,10 +327,7 @@ impl Ingest {
                 }
             };
             let Some(datagram) = datagram else {
-                if let Some(probe) = &mut self.probe {
-                    probe.idle(Timestamp::now())?;
-                }
-                self.output.flush()?;
+                self.downstream.idle()?;
                 continue;
             };
             let datagram = Datagram {
@@ -274,33 +336,7 @@ impl Ingest {
             };
             let Datagram { from, payload, .. } = datagram;
 
-            let processed = match self.decoding.format {
-                // The probe sees no raw packets: `--detect` is refused
-                // without `--format common`.
-                OutputFormat::Raw => match processor.parse(&datagram) {
-                    Ok((packet, summary)) => {
-                        self.output.push_raw(&packet, summary.flows)?;
-                        Ok(summary)
-                    }
-                    Err(error) => {
-                        self.output.flush_if_due()?;
-                        Err(error)
-                    }
-                },
-                OutputFormat::Common => {
-                    let mut observed = Ok(());
-                    let processed = self.output.push(|flows| {
-                        let start = flows.len();
-                        let processed = processor.process(&datagram, flows);
-                        if let Some(probe) = &mut self.probe {
-                            observed = probe.observe(datagram.received, &flows[start..]);
-                        }
-                        processed
-                    })?;
-                    observed?;
-                    processed
-                }
-            };
+            let processed = self.downstream.datagram(processor, &datagram)?;
 
             exporters.record(from.ip(), payload.len(), datagram.received, &processed);
             if let Err(error) = processed {
@@ -368,14 +404,15 @@ mod tests {
                 undecoded: Undecoded::default(),
             },
             decoding: Decoding {
-                format: OutputFormat::Common,
                 registry: Registry::iana(),
                 template_timeout: Duration::from_secs(60),
                 extra_fields: ExtraFields::default(),
             },
             metrics: Arc::clone(metrics),
-            output: output.producer(),
-            probe: None,
+            downstream: Downstream::Flows {
+                output: output.flows(),
+                probe: None,
+            },
             shutdown: shutdown.clone(),
         };
         let panicked = ingest.spawn(0).unwrap().join().is_err();
