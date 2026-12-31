@@ -1,5 +1,10 @@
-//! The kinds and the values of fields, and the fields that `--extra-field`
-//! and `--enrich` add to a flow.
+//! The fields of the output: the flow's own, and those that `--extra-field`
+//! and `--enrich` add to it.
+
+mod extra;
+mod flow;
+mod schema;
+mod text;
 
 use std::borrow::Cow;
 use std::io::Write;
@@ -8,24 +13,10 @@ use std::net::IpAddr;
 use rustflow_core::common_flow::FlowType;
 use rustflow_core::mac_address::MacAddress;
 use strum::EnumDiscriminants;
+use text::Text;
 
-use crate::text::Text;
-
-impl Kind {
-    /// The type of a field of this kind in a `.proto` file.
-    pub fn proto_type(self) -> &'static str {
-        match self {
-            Self::Unsigned => "uint64",
-            Self::Signed => "sint64",
-            Self::Float => "double",
-            Self::Boolean => "bool",
-            Self::Timestamp => "int64",
-            Self::Text => "string",
-            Self::Address | Self::Mac | Self::Octets => "bytes",
-            Self::FlowType => "FlowType",
-        }
-    }
-}
+pub use self::extra::ExtraFieldArg;
+pub use self::schema::{Column, Row, Schema};
 
 /// A field added to the flow, by `--extra-field` or `--enrich`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +49,22 @@ pub enum Value<'a> {
     /// Text in hex, octets in protobuf.
     Octets(&'a [u8]),
     FlowType(FlowType),
+}
+
+impl Kind {
+    /// The type of a field of this kind in a `.proto` file.
+    pub fn proto_type(self) -> &'static str {
+        match self {
+            Self::Unsigned => "uint64",
+            Self::Signed => "sint64",
+            Self::Float => "double",
+            Self::Boolean => "bool",
+            Self::Timestamp => "int64",
+            Self::Text => "string",
+            Self::Address | Self::Mac | Self::Octets => "bytes",
+            Self::FlowType => "FlowType",
+        }
+    }
 }
 
 impl Value<'_> {

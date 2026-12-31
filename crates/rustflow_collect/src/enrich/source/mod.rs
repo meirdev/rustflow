@@ -12,7 +12,7 @@ use mmdb::Mmdb;
 
 use super::Key;
 use super::config::{Format, SourceConfig};
-use crate::field::Value;
+use crate::fields::Value;
 
 /// The rows of a table.
 pub enum Source {

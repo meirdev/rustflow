@@ -7,7 +7,7 @@ use maxminddb::{LookupResult, PathElement, Reader};
 use serde_json::Value as Json;
 
 use crate::enrich::Key;
-use crate::field::{Kind, Value};
+use crate::fields::{Kind, Value};
 
 /// How deep in a record a column can be, so that its path is built without
 /// allocating for every flow.

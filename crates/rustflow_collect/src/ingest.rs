@@ -1,158 +1,25 @@
-//! The ingest threads. Each reads the datagrams of one input, and hands what
-//! it decodes to the encoder and to detection.
+//! The ingest threads. Each decodes the datagrams of one input, and hands on
+//! what they hold: to the encoder thread, and to detection.
 
-use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use std::{io, thread};
 
-use anyhow::{Context, Result};
 use jiff::Timestamp;
-use log::{error, info, warn};
+use log::error;
 use rustflow_core::common_flow::ExtraFields;
 use rustflow_core::information_element::Registry;
 use rustflow_core::reader::{
-    Datagram, NetflowProcessor, PcapSource, Processor, ReadError, Recv, SflowProcessor, Source,
-    Summary, UdpSource,
+    Datagram, NetflowProcessor, Processor, ReadError, Recv, SflowProcessor, Summary,
 };
 use rustflow_detect::Probe;
 use serde::Serialize;
 
-use crate::args::{Input, InputSource, OutputFormat, ProtocolFamily};
+use crate::args::OutputFormat;
+use crate::input::{Feed, ProtocolFamily};
 use crate::metrics::{ExporterMetrics, Metrics};
-use crate::pipeline::{CHUNK_TIMEOUT, Producer};
+use crate::pipeline::Producer;
 use crate::shutdown::{Shutdown, StopOnPanic};
-
-/// Logs why datagrams could not be decoded: once a minute at most, so that a
-/// flood of them does not fill the log.
-#[derive(Default)]
-struct Undecoded {
-    logged: Option<Instant>,
-    unlogged: u64,
-}
-
-impl Undecoded {
-    const LOG_INTERVAL: Duration = Duration::from_secs(60);
-
-    fn log(&mut self, input: &str, from: SocketAddr, error: &ReadError) {
-        if self
-            .logged
-            .is_some_and(|logged| logged.elapsed() < Self::LOG_INTERVAL)
-        {
-            self.unlogged += 1;
-            return;
-        }
-        self.log_rest(input);
-        warn!("Failed to decode a datagram from {from} ({input}): {error}");
-        self.logged = Some(Instant::now());
-    }
-
-    fn log_rest(&mut self, input: &str) {
-        if self.unlogged > 0 {
-            warn!(
-                "Failed to decode {} more datagrams ({input})",
-                self.unlogged
-            );
-            self.unlogged = 0;
-        }
-    }
-}
-
-/// One input's datagrams.
-pub struct Feed {
-    input: Input,
-    /// The capture file or the socket's address, for the log.
-    name: String,
-    source: Box<dyn Source + Send>,
-    /// Whether the last receive failed.
-    failing: bool,
-    undecoded: Undecoded,
-}
-
-impl Feed {
-    pub fn open(input: Input, recv_buffer: usize) -> Result<Self> {
-        let (name, source): (_, Box<dyn Source + Send>) = match &input.source {
-            InputSource::Pcap(path) => {
-                let source = PcapSource::open(path)
-                    .with_context(|| format!("Failed to open pcap file {}", path.display()))?;
-                (path.display().to_string(), Box::new(source))
-            }
-            InputSource::Listen(addr) => {
-                let source = UdpSource::bind(addr)
-                    .with_context(|| format!("Failed to bind to {addr}"))?
-                    .with_read_timeout(Some(CHUNK_TIMEOUT))
-                    .and_then(|source| source.with_recv_buffer_size(recv_buffer))
-                    .with_context(|| format!("Failed to set up the socket on {addr}"))?;
-                let name = source.socket().local_addr()?.to_string();
-                let reported = source.recv_buffer_size()?;
-                // Linux reports twice what it grants: the other half is for
-                // its own bookkeeping (socket(7)).
-                let granted = if cfg!(target_os = "linux") {
-                    reported / 2
-                } else {
-                    reported
-                };
-                if granted < recv_buffer {
-                    warn!(
-                        "Receive buffer limited to {granted} bytes by the system; raise its limit (net.core.rmem_max on Linux) to get {recv_buffer}"
-                    );
-                }
-                info!(
-                    "Listening for {} data on {name} (receive buffer {granted} bytes)",
-                    input.family.name(),
-                );
-                (name, Box::new(source))
-            }
-        };
-        Ok(Self {
-            input,
-            name,
-            source,
-            failing: false,
-            undecoded: Undecoded::default(),
-        })
-    }
-
-    /// What the next receive turns up. An error is of a capture file, which
-    /// cannot be read past it; a socket's is logged instead, and reads as a
-    /// timeout.
-    fn recv(&mut self) -> io::Result<Recv<'_>> {
-        let received = self.source.recv();
-        if self.failing && received.is_ok() {
-            info!("Receiving on {} recovered", self.name);
-            self.failing = false;
-        }
-        match received {
-            Err(e) if matches!(self.input.source, InputSource::Listen(_)) => {
-                if !self.failing {
-                    error!("Failed to receive on {}: {e}", self.name);
-                    self.failing = true;
-                }
-                // Unlike a timeout, an error returns at once; without a
-                // pause, one that lasts would keep a core busy.
-                thread::sleep(CHUNK_TIMEOUT);
-                Ok(Recv::Timeout)
-            }
-            received => received,
-        }
-    }
-
-    fn log_undecoded(&mut self, from: SocketAddr, error: &ReadError) {
-        self.undecoded.log(&self.name, from, error);
-    }
-
-    /// Logs what was passed over, now that nothing more is read.
-    fn log_rest(&mut self) {
-        self.undecoded.log_rest(&self.name);
-        let skipped = self.source.skipped();
-        if skipped > 0 {
-            warn!(
-                "Skipped {skipped} packets of {}: their link type or pcapng block type is not supported",
-                self.name
-            );
-        }
-    }
-}
 
 /// How every ingest thread decodes.
 #[derive(Clone)]
@@ -169,6 +36,8 @@ pub struct Decoding {
 pub struct Ingest {
     pub decoding: Decoding,
     pub output: Producer,
+    /// A probe fails when detection is gone: no alert would be raised from
+    /// then on, so the inputs are ended.
     pub probe: Option<Probe>,
     pub metrics: Arc<Metrics>,
     pub shutdown: Shutdown,
@@ -286,15 +155,16 @@ impl Ingest {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{Ipv4Addr, SocketAddr};
+    use std::time::Instant;
 
-    use rustflow_core::reader::Datagram;
+    use rustflow_core::reader::Source;
 
     use super::*;
     use crate::encoder::Serialization;
     use crate::enrich::Enrichment;
-    use crate::pipeline::Pipeline;
-    use crate::schema::Schema;
+    use crate::fields::Schema;
+    use crate::pipeline::{CHUNK_TIMEOUT, Pipeline};
     use crate::sink::{Output, Sink};
 
     /// A source that calls a function with the number of the receive.
@@ -324,13 +194,8 @@ mod tests {
         .unwrap();
         let enrichment = Enrichment::load(&[], &[], &metrics.enrichment, &shutdown.0).unwrap();
         let output = Pipeline::spawn(sink, enrichment, metrics.output.flows.clone()).unwrap();
-        let feed = Feed {
-            input: "netflow://:0".parse().unwrap(),
-            name: "fake".into(),
-            source: Box::new(Fake(0, recv)),
-            failing: false,
-            undecoded: Undecoded::default(),
-        };
+        let input = "netflow://:0".parse().unwrap();
+        let feed = Feed::new(input, "fake".into(), Box::new(Fake(0, recv)));
         let ingest = Ingest {
             decoding: Decoding {
                 format: OutputFormat::Common,

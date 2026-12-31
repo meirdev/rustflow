@@ -1,23 +1,25 @@
-//! `rustflow collect`: an ingest thread for each input decodes its
-//! datagrams, and one encoder thread enriches, encodes and writes the flows.
-//! [`run`] puts them together.
+//! `rustflow collect`, which [`run`] puts together:
+//!
+//! - An ingest thread for each input (`input`, `ingest`) decodes its datagrams,
+//!   and shows their flows to detection (`detection`).
+//! - The flows cross to the encoder thread in chunks (`pipeline`).
+//! - The encoder thread makes a row of values of each flow (`fields`), with
+//!   those that tables hold for it (`enrich`), and encodes the row (`encoder`)
+//!   into a stream or a tree of files (`sink`).
 
 mod args;
 mod detection;
 mod encoder;
 mod enrich;
-mod extra_field;
-mod field;
-mod flow_field;
+mod fields;
 mod ie_mapping;
 mod ingest;
+mod input;
 mod metrics;
 mod pipeline;
 mod reload;
-mod schema;
 mod shutdown;
 mod sink;
-mod text;
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -25,17 +27,17 @@ use std::{io, thread};
 
 use anyhow::{Context, Result, bail};
 pub use args::CollectArgs;
-use args::{InputSource, OutputFormat};
+use args::OutputFormat;
 use detection::Detection;
 use encoder::Serialization;
 use enrich::Enrichment;
-use field::Field;
-use ingest::{Decoding, Feed, Ingest};
+use fields::{Field, Schema};
+use ingest::{Decoding, Ingest};
+use input::{Feed, InputSource};
 use log::info;
 use metrics::Metrics;
 use pipeline::Pipeline;
 use rustflow_core::common_flow::ExtraFields;
-use schema::Schema;
 use shutdown::Shutdown;
 use sink::Sink;
 

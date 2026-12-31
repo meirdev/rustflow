@@ -8,8 +8,7 @@ use arrow_array::{ArrayRef, RecordBatch};
 use arrow_schema::{DataType, Field, Schema as ArrowSchema, TimeUnit};
 
 use super::IN_MEMORY;
-use crate::field::{Kind, Value};
-use crate::schema::Schema;
+use crate::fields::{Kind, Schema, Value};
 
 /// Rows per record batch when nothing flushes earlier.
 pub const BATCH_ROWS: usize = 32_768;

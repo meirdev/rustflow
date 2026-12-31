@@ -19,7 +19,7 @@ use tree::Tree;
 pub use tree::{LEVEL_3_MINUTES, Layout, MAX_PARTITION_LEVEL, Partitioning, TreeConfig};
 
 use crate::encoder::Serialization;
-use crate::schema::Schema;
+use crate::fields::Schema;
 
 /// Where the output goes, as the arguments say.
 #[derive(Clone, Debug)]

@@ -12,7 +12,7 @@ use rustc_hash::FxHashMap;
 
 use crate::enrich::Key;
 use crate::enrich::config::Lookup;
-use crate::field::{Kind, Value};
+use crate::fields::{Kind, Value};
 
 /// A value for each column, or `None` for an empty cell.
 type Row = Box<[Option<Value<'static>>]>;

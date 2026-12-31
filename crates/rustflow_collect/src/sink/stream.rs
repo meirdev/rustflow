@@ -3,7 +3,7 @@ use std::io::{self, ErrorKind, Write};
 use prometheus_client::metrics::counter::Counter;
 
 use crate::encoder::Encoder;
-use crate::field::Value;
+use crate::fields::Value;
 
 /// Flows are not written one by one; this bounds how often the kernel is
 /// called.

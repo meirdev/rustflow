@@ -13,8 +13,7 @@ use protobuf::Protobuf;
 
 use self::csv::Csv;
 use self::parquet::Parquet;
-use crate::field::Value;
-use crate::schema::Schema;
+use crate::fields::{Schema, Value};
 
 // The variants' comments are their descriptions in `--help`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum, strum::Display)]

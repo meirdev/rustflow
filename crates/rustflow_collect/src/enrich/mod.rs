@@ -17,8 +17,7 @@ pub use metrics::TableMetrics;
 use source::Source;
 use table::Table;
 
-use crate::field::{Field, Kind, Value};
-use crate::schema::Row;
+use crate::fields::{Field, Kind, Row, Value};
 
 /// The most fields that together form a key.
 const MAX_KEYS: usize = 4;

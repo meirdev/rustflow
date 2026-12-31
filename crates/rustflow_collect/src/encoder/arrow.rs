@@ -2,8 +2,7 @@ use arrow_ipc::writer::StreamWriter;
 
 use super::columns::{BATCH_ROWS, Columns};
 use super::{Encoder, IN_MEMORY, move_written};
-use crate::field::Value;
-use crate::schema::Schema;
+use crate::fields::{Schema, Value};
 
 /// Apache Arrow IPC streaming format. A record batch goes out on every
 /// pipeline flush and whenever `BATCH_ROWS` accumulate, so a reader on

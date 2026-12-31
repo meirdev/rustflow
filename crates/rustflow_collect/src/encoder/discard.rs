@@ -1,5 +1,5 @@
 use super::Encoder;
-use crate::field::Value;
+use crate::fields::Value;
 
 /// Writes nothing: the load-testing baseline.
 pub struct Discard;

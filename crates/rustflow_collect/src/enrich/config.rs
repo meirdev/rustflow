@@ -6,7 +6,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use rustflow_core::duration;
 
 use super::{Group, Key, MAX_KEYS};
-use crate::field::{Field, Kind};
+use crate::fields::{Field, Kind};
 use crate::reload::ReloadPolicy;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -108,11 +108,12 @@ fn parse_field(spec: &str) -> Result<(&str, Field)> {
 
 /// The position of the key called `name` in `known`, and its kind.
 fn find_key(name: &str, known: &[(String, Kind)]) -> Result<(usize, Kind)> {
-    let mut keys = (known.iter().enumerate()).filter(|(_, (_, kind))| Key::accepts(*kind));
-    match keys.clone().find(|(_, (known, _))| known == name) {
-        Some((index, (_, kind))) => Ok((index, *kind)),
+    let is_key = |(_, kind): &(String, Kind)| Key::accepts(*kind);
+    match known.iter().position(|key| key.0 == name && is_key(key)) {
+        Some(index) => Ok((index, known[index].1)),
         None => {
-            let names: Vec<_> = keys.by_ref().map(|(_, (name, _))| name.as_str()).collect();
+            let keys = known.iter().filter(|key| is_key(key));
+            let names: Vec<_> = keys.map(|(name, _)| name.as_str()).collect();
             bail!(
                 "Unknown lookup key '{name}'. Valid keys: {}",
                 names.join(", ")
@@ -294,7 +295,7 @@ pub fn parse(arg: &str, known: &[(String, Kind)], outputs: &mut Vec<Field>) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schema::Row;
+    use crate::fields::Row;
 
     fn field(name: &str, kind: Kind, number: Option<u32>) -> Field {
         Field {
@@ -404,7 +405,7 @@ mod tests {
             extra,
         )
         .unwrap();
-        let vrf = crate::flow_field::COUNT;
+        let vrf = Row::known_fields(&[]).len();
         assert_eq!(config.groups[0].keys, [key("sampler_address"), vrf]);
 
         let prefix = "type=prefix_lookup,source=a.csv,key_column=net,fields=";

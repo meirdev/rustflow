@@ -6,8 +6,7 @@ use rustflow_core::common_flow::{CommonFlow, FlowType};
 use rustflow_core::for_each_flow_field;
 use rustflow_core::mac_address::MacAddress;
 
-use crate::field::{Kind, Value};
-use crate::schema::Column;
+use super::{Column, Kind, Value};
 
 pub const COUNT: usize = CommonFlow::FIELD_NAMES.len();
 

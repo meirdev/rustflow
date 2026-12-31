@@ -6,7 +6,7 @@ use rustflow_core::common_flow::CommonFlow;
 use rustflow_core::information_element::{DataType, ElementId, Registry};
 use rustflow_core::value;
 
-use crate::field::{Field, Kind, Value};
+use super::{Field, Kind, Value};
 
 /// `--extra-field NAME=ELEMENT[@NUMBER]`, before the element is looked up.
 #[derive(Debug, Clone, PartialEq, Eq)]

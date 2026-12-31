@@ -177,7 +177,7 @@ impl Tree {
 mod tests {
     use super::*;
     use crate::encoder::Serialization;
-    use crate::schema::Schema;
+    use crate::fields::Schema;
 
     #[test]
     fn a_window_ends_when_the_clock_is_set_back_before_it() {

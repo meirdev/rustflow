@@ -6,9 +6,8 @@ use std::collections::HashSet;
 use anyhow::{Result, bail};
 use rustflow_core::common_flow::CommonFlow;
 
+use super::{Field, Kind, Value, extra, flow};
 use crate::enrich::Snapshot;
-use crate::field::{Field, Kind, Value};
-use crate::{extra_field, flow_field};
 
 /// The protobuf field numbers below this are the flow's own fields, now
 /// or later.
@@ -74,7 +73,7 @@ impl Schema {
         }
 
         let mut free = (FIRST_ADDED_NUMBER..=MAX_NUMBER).filter(|n| !RESERVED_NUMBERS.contains(n));
-        let mut columns = flow_field::columns();
+        let mut columns = flow::columns();
         for field in added() {
             let name = field.name.as_str();
             if columns.iter().any(|column| column.name == name) {
@@ -126,7 +125,7 @@ impl Schema {
     /// A row for the flows of this schema, with no values yet.
     pub fn row(&self) -> Row<'_> {
         Row {
-            values: vec![None; flow_field::COUNT + self.extra.len() + self.enriched],
+            values: vec![None; flow::COUNT + self.extra.len() + self.enriched],
             extra: &self.extra,
         }
     }
@@ -173,7 +172,7 @@ impl<'a> Row<'a> {
     /// The fields a row has the values of before enrichment, in its order:
     /// the ones a table can be looked up by.
     pub fn known_fields(extra: &[Field]) -> Vec<(String, Kind)> {
-        let own = flow_field::columns();
+        let own = flow::columns();
         let own = own.into_iter().map(|column| (column.name, column.kind));
         let extra = extra.iter().map(|field| (field.name.clone(), field.kind));
         own.chain(extra).collect()
@@ -181,14 +180,12 @@ impl<'a> Row<'a> {
 
     /// Sets the values to those of `flow`, and to what `tables` hold for it.
     pub fn fill(&mut self, flow: &'a CommonFlow, tables: &'a Snapshot<'_>) {
-        let (known, enriched) = self
-            .values
-            .split_at_mut(flow_field::COUNT + self.extra.len());
-        let (own, extra) = known
+        let (known, enriched) = self.values.split_at_mut(flow::COUNT + self.extra.len());
+        let (own, extra_values) = known
             .split_first_chunk_mut()
             .expect("the flow's own fields are first");
-        flow_field::read(flow, own);
-        extra_field::read(flow, self.extra, extra);
+        flow::read(flow, own);
+        extra::read(flow, self.extra, extra_values);
         tables.enrich(known, enriched);
     }
 
