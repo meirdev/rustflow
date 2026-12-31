@@ -124,10 +124,9 @@ fn load_enrichment(
 }
 
 /// What to write of a flow: its own fields and the added ones, or only the
-/// `selected`. The extra fields come before the enrichment's, the order the
-/// encoder puts a flow's added values in.
+/// `selected`.
 fn build_schema(extra: &[Field], enriched: &[Field], selected: &[String]) -> Result<Schema> {
-    let schema = Schema::new(&[extra, enriched].concat())?;
+    let schema = Schema::new(extra, enriched)?;
     if selected.is_empty() {
         Ok(schema)
     } else {
@@ -188,9 +187,13 @@ pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
         .map(|path| start_detection(path, cli.alert_exec.as_ref(), &metrics))
         .transpose()?;
 
-    let sink = Sink::open(cli.output(), cli.serialization, schema, &metrics.output)?;
-    let extra_kinds = extra.iter().map(|field| field.kind).collect();
-    let output = Pipeline::spawn(sink, extra_kinds, enrichment, metrics.output.flows.clone())
+    let sink = Sink::open(
+        cli.output(),
+        cli.serialization,
+        schema.clone(),
+        &metrics.output,
+    )?;
+    let output = Pipeline::spawn(sink, schema, enrichment, metrics.output.flows.clone())
         .context("Failed to start the encoder thread")?;
     let decoding = Decoding {
         format: cli.format,

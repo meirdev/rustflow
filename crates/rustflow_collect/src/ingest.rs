@@ -347,17 +347,17 @@ mod tests {
         shutdown: &Shutdown,
         recv: impl FnMut(usize) -> io::Result<Recv<'static>> + Send + 'static,
     ) -> bool {
-        let schema = Schema::new(&[]).unwrap();
+        let schema = Schema::new(&[], &[]).unwrap();
         let sink = Sink::open(
             Output::Stdout,
             Serialization::Discard,
-            schema,
+            schema.clone(),
             &metrics.output,
         )
         .unwrap();
         let enrichment = EnrichmentEngine::new(metrics.enrichment.clone());
         let output =
-            Pipeline::spawn(sink, vec![], enrichment, metrics.output.flows.clone()).unwrap();
+            Pipeline::spawn(sink, schema, enrichment, metrics.output.flows.clone()).unwrap();
         let ingest = Ingest {
             feed: Feed {
                 name: "fake".into(),

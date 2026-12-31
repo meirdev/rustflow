@@ -12,9 +12,8 @@ use serde::Serialize;
 
 use crate::encoder::Serialization;
 use crate::enrich::EnrichmentEngine;
-use crate::field::Kind;
+use crate::schema::Schema;
 use crate::sink::Sink;
-use crate::{extra_field, flow_field};
 
 /// How often buffered output is pushed out when flows trickle in too slowly
 /// to fill the write buffer.
@@ -66,11 +65,11 @@ pub struct Pipeline {
 
 impl Pipeline {
     /// Spawn the encoder thread: it owns enrichment + serialization + writing,
-    /// so the ingest threads only decode. `extra` are the kinds of the
-    /// extra fields; `written` counts the flows handed to the sink.
+    /// so the ingest threads only decode. `schema` is the sink's; `written`
+    /// counts the flows handed to the sink.
     pub fn spawn(
         sink: Sink,
-        extra: Vec<Kind>,
+        schema: Schema,
         enrichment: EnrichmentEngine,
         written: Counter,
     ) -> io::Result<Self> {
@@ -80,7 +79,7 @@ impl Pipeline {
         // is finished; for parquet that includes the footer.
         let handle = thread::Builder::new()
             .name("encoder".into())
-            .spawn(move || encoder_loop(rx, sink, &extra, &enrichment, &written))?;
+            .spawn(move || encoder_loop(rx, sink, &schema, &enrichment, &written))?;
         Ok(Self {
             tx,
             handle,
@@ -214,17 +213,13 @@ impl Drop for Producer {
 /// then finishes the output; it ends before that only when the output is
 /// closed. Rotation is checked per chunk and on the flush deadline, so an
 /// idle pipeline still closes its window on time.
-///
-/// A flow is written as a row of values: of its own fields, of the extra
-/// fields, which are of the kinds `extra`, and of the enrichment's.
 fn encoder_loop(
     rx: Receiver<Chunk>,
     mut sink: Sink,
-    extra: &[Kind],
+    schema: &Schema,
     enrichment: &EnrichmentEngine,
     written: &Counter,
 ) -> io::Result<()> {
-    let fields = flow_field::COUNT + extra.len() + enrichment.output_fields().len();
     let mut timer = FlushTimer::new(FLUSH_INTERVAL);
 
     loop {
@@ -236,17 +231,10 @@ fn encoder_loop(
                         let tables = enrichment.snapshot();
                         // Made for each chunk: its values borrow from the
                         // chunk's flows and from the tables.
-                        let mut row = vec![None; fields];
+                        let mut row = schema.row();
                         for flow in &flows {
-                            let (known, enriched) =
-                                row.split_at_mut(flow_field::COUNT + extra.len());
-                            let (own, extra_values) = known
-                                .split_first_chunk_mut()
-                                .expect("the flow's own fields are first");
-                            flow_field::read(flow, own);
-                            extra_field::read(flow, extra, extra_values);
-                            tables.enrich(known, enriched);
-                            sink.write(&row)?;
+                            row.fill(flow, &tables);
+                            sink.write(row.values())?;
                         }
                         written.inc_by(flows.len() as u64);
                     }

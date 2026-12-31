@@ -8,8 +8,8 @@ use rustflow_core::duration;
 
 use crate::enrich::Key;
 use crate::field::{Field, Kind};
-use crate::flow_field;
 use crate::reload::ReloadPolicy;
+use crate::schema::Row;
 
 /// The most lookup keys one group may combine.
 pub const MAX_KEYS: usize = 4;
@@ -56,12 +56,10 @@ pub struct LookupKey {
 impl LookupKey {
     /// The key called `name`: a field of the flow, or one of `extra`.
     fn find(name: &str, extra: &[Field]) -> Result<Self> {
-        let own = flow_field::columns();
-        let own = own.iter().map(|column| (column.name.as_str(), column.kind));
-        let extra = extra.iter().map(|field| (field.name.as_str(), field.kind));
-        let keys: Vec<_> = (own.chain(extra).enumerate())
+        let fields = Row::known_fields(extra);
+        let keys: Vec<_> = (fields.iter().enumerate())
             .filter(|(_, (_, kind))| Key::accepts(*kind))
-            .map(|(index, (name, kind))| (name, Self { index, kind }))
+            .map(|(index, (name, kind))| (name.as_str(), Self { index, kind: *kind }))
             .collect();
         match keys.iter().find(|(known, _)| *known == name) {
             Some((_, key)) => Ok(*key),
@@ -410,7 +408,7 @@ mod tests {
         )
         .unwrap();
         let vrf = LookupKey {
-            index: flow_field::COUNT,
+            index: crate::flow_field::COUNT,
             kind: Kind::Unsigned,
         };
         assert_eq!(config.mappings[0].keys, [key("sampler_address"), vrf]);
