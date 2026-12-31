@@ -95,6 +95,8 @@ pub struct Feed {
     source: Box<dyn Source + Send>,
     /// A capture file cannot be read past an error; a socket can.
     ends_on_error: bool,
+    /// Whether the last receive failed.
+    failing: bool,
     undecoded: Undecoded,
 }
 
@@ -139,8 +141,42 @@ impl Feed {
             per_port: input.per_port,
             source,
             ends_on_error,
+            failing: false,
             undecoded: Undecoded::default(),
         })
+    }
+
+    /// What the next receive turns up. An error is of an input that cannot
+    /// be read further; a socket's is logged instead, and reads as a
+    /// timeout.
+    fn recv(&mut self) -> io::Result<Recv<'_>> {
+        let received = self.source.recv();
+        if self.failing && received.is_ok() {
+            info!("Receiving on {} recovered", self.name);
+            self.failing = false;
+        }
+        match received {
+            Ok(Recv::Datagram(datagram)) => Ok(Recv::Datagram(Datagram {
+                from: canonical(datagram.from),
+                ..datagram
+            })),
+            Ok(other) => Ok(other),
+            Err(e) if self.ends_on_error => Err(e),
+            Err(e) => {
+                if !self.failing {
+                    error!("Failed to receive on {}: {e}", self.name);
+                    self.failing = true;
+                }
+                // Unlike a timeout, an error returns at once; without a
+                // pause, one that lasts would keep a core busy.
+                thread::sleep(CHUNK_FLUSH_TIMEOUT);
+                Ok(Recv::Timeout)
+            }
+        }
+    }
+
+    fn log_undecoded(&mut self, from: SocketAddr, error: &ReadError) {
+        self.undecoded.log(&self.name, from, error);
     }
 }
 
@@ -302,45 +338,27 @@ impl Ingest {
     {
         let mut exporters =
             ExporterMetrics::new(Arc::clone(&self.metrics), self.feed.family.name());
-        let mut failing = false;
 
         while !self.shutdown.requested() {
-            let received = self.feed.source.recv();
-            if failing && received.is_ok() {
-                info!("Receiving on {} recovered", self.feed.name);
-                failing = false;
-            }
-            let datagram = match received {
-                Ok(Recv::Datagram(datagram)) => Some(datagram),
-                Ok(Recv::Timeout) => None,
-                Ok(Recv::End) => break,
-                Err(e) if self.feed.ends_on_error => return Err(Stopped::Unreadable(e)),
-                Err(e) => {
-                    if !failing {
-                        error!("Failed to receive on {}: {e}", self.feed.name);
-                        failing = true;
-                    }
-                    // Unlike a timeout, an error returns at once; without a
-                    // pause, one that lasts would keep a core busy.
-                    thread::sleep(CHUNK_FLUSH_TIMEOUT);
-                    None
+            let datagram = match self.feed.recv().map_err(Stopped::Unreadable)? {
+                Recv::Datagram(datagram) => datagram,
+                Recv::Timeout => {
+                    self.downstream.idle()?;
+                    continue;
                 }
+                Recv::End => break,
             };
-            let Some(datagram) = datagram else {
-                self.downstream.idle()?;
-                continue;
-            };
-            let datagram = Datagram {
-                from: canonical(datagram.from),
-                ..datagram
-            };
-            let Datagram { from, payload, .. } = datagram;
-
             let processed = self.downstream.datagram(processor, &datagram)?;
 
-            exporters.record(from.ip(), payload.len(), datagram.received, &processed);
+            let from = datagram.from;
+            exporters.record(
+                from.ip(),
+                datagram.payload.len(),
+                datagram.received,
+                &processed,
+            );
             if let Err(error) = processed {
-                self.feed.undecoded.log(&self.feed.name, from, &error);
+                self.feed.log_undecoded(from, &error);
             }
         }
         Ok(())
@@ -401,6 +419,7 @@ mod tests {
                 per_port: false,
                 source: Box::new(Fake(0, recv)),
                 ends_on_error: false,
+                failing: false,
                 undecoded: Undecoded::default(),
             },
             decoding: Decoding {
