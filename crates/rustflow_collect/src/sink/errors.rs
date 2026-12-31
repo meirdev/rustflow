@@ -1,65 +1,66 @@
 use std::io;
 
 use log::{error, info};
-use prometheus_client::metrics::counter::Counter;
 
 use super::OutputMetrics;
 
 /// Counts every failure but logs only on a change of state, so a broken
-/// disk produces two log lines and not one per record. Each operation has
-/// its own state: only a successful write clears a write failure.
+/// disk produces two log lines and not one per record.
 pub struct SinkErrors {
     metrics: OutputMetrics,
-    write_failing: bool,
+    /// While writing fails, how many bytes had been written by the last
+    /// failure. A success after it may only have filled a buffer; writing
+    /// has recovered once there are more bytes.
+    write_failure: Option<u64>,
     rotate_failing: bool,
-    flush_failing: bool,
-}
-
-fn observe(what: &str, failing: &mut bool, counter: &Counter, result: io::Result<()>) {
-    match result {
-        Ok(()) if *failing => {
-            info!("{what} recovered");
-            *failing = false;
-        }
-        Ok(()) => {}
-        Err(e) => {
-            if !*failing {
-                error!("{what} failed: {e}");
-                *failing = true;
-            }
-            counter.inc();
-        }
-    }
 }
 
 impl SinkErrors {
     pub fn new(metrics: &OutputMetrics) -> Self {
         Self {
             metrics: metrics.clone(),
-            write_failing: false,
+            write_failure: None,
             rotate_failing: false,
-            flush_failing: false,
         }
     }
 
+    /// The result of a write or a flush.
     pub fn write(&mut self, result: io::Result<()>) {
-        let counter = &self.metrics.write_errors;
-        observe("output write", &mut self.write_failing, counter, result);
-    }
-
-    pub fn flush(&mut self, result: io::Result<()>) {
-        let counter = &self.metrics.write_errors;
-        observe("output flush", &mut self.flush_failing, counter, result);
+        match (result, self.write_failure) {
+            (Ok(()), None) => {}
+            (Ok(()), Some(written)) => {
+                if self.metrics.bytes.get() > written {
+                    info!("output write recovered");
+                    self.write_failure = None;
+                }
+            }
+            (Err(e), failure) => {
+                if failure.is_none() {
+                    error!("output write failed: {e}");
+                }
+                self.write_failure = Some(self.metrics.bytes.get());
+                self.metrics.write_errors.inc();
+            }
+        }
     }
 
     /// `Ok(false)` means no rotation was due: neither success nor failure.
     pub fn rotate(&mut self, result: io::Result<bool>) {
-        let result = match result {
-            Ok(false) => return,
-            Ok(true) => Ok(()),
-            Err(e) => Err(e),
-        };
-        let counter = &self.metrics.rotate_errors;
-        observe("output rotation", &mut self.rotate_failing, counter, result);
+        match result {
+            Ok(false) => {}
+            Ok(true) => {
+                if self.rotate_failing {
+                    info!("output rotation recovered");
+                    self.rotate_failing = false;
+                }
+            }
+            Err(e) => {
+                if !self.rotate_failing {
+                    error!("output rotation failed: {e}");
+                    self.rotate_failing = true;
+                }
+                self.metrics.rotate_errors.inc();
+            }
+        }
     }
 }

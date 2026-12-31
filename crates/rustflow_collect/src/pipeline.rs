@@ -25,16 +25,21 @@ const FLUSH_INTERVAL: Duration = Duration::from_millis(250);
 /// amortizes them ~25x at 10 flows/packet.
 const CHUNK_RECORDS: usize = 256;
 
+/// A chunk of raw packets is also sent once its lines are this long: a
+/// packet can be many kilobytes of JSON.
+const CHUNK_RAW_BYTES: usize = 128 * 1024;
+
 /// A partial chunk waits at most this long. It is also the ingest loop's
 /// socket read timeout, so an idle loop wakes up to hand its chunk over.
 pub const CHUNK_FLUSH_TIMEOUT: Duration = Duration::from_millis(100);
 
-/// Depth of the ingest -> encoder channel, in chunks (~256 flows each).
+/// Depth of the ingest -> encoder channel, in chunks.
 /// Deep enough to absorb encoder stalls (row-group flushes, file rotation)
 /// without dropping, yet bounded by design: when the encoder truly falls
 /// behind, ingest blocks, the socket buffer fills, and the kernel drops
 /// (visibly in its counters) — memory can never grow without limit.
-/// Worst case ~260k buffered flows, on the order of 100 MB.
+/// Worst case ~260k buffered flows or 128 MiB of raw packets, for which the
+/// process was measured to take 200 to 250 MB.
 const PIPELINE_DEPTH: usize = 1024;
 
 /// What crosses the channel: decoded flows for `--format common`, or the
@@ -107,8 +112,8 @@ impl Pipeline {
     }
 }
 
-/// The encoder thread is gone, which happens only if it panicked; nothing
-/// sent from here on would be written.
+/// The encoder thread is gone: it panicked, or its output was closed.
+/// Nothing sent from here on would be written.
 #[derive(Debug)]
 pub struct EncoderGone;
 
@@ -135,7 +140,7 @@ impl Producer {
     ) -> Result<T, EncoderGone> {
         self.start_chunk();
         let decoded = decode(&mut self.flows);
-        self.send_if_ready(self.flows.len())?;
+        self.send_if_ready(self.flows.len() >= CHUNK_RECORDS)?;
         Ok(decoded)
     }
 
@@ -152,7 +157,7 @@ impl Producer {
         }
         self.raw_records += 1;
         self.raw_flows += flows;
-        self.send_if_ready(self.raw_records)
+        self.send_if_ready(self.raw_records >= CHUNK_RECORDS || self.raw.len() >= CHUNK_RAW_BYTES)
     }
 
     fn start_chunk(&mut self) {
@@ -161,8 +166,8 @@ impl Producer {
         }
     }
 
-    fn send_if_ready(&mut self, records: usize) -> Result<(), EncoderGone> {
-        if records >= CHUNK_RECORDS {
+    fn send_if_ready(&mut self, full: bool) -> Result<(), EncoderGone> {
+        if full {
             self.flush()
         } else {
             self.flush_if_due()
@@ -206,8 +211,9 @@ impl Drop for Producer {
 }
 
 /// The encoder thread's body: drains chunks until every sender is gone,
-/// then finishes the output. Rotation is checked per chunk and on the
-/// flush deadline, so an idle pipeline still closes its window on time.
+/// then finishes the output; it ends before that only when the output is
+/// closed. Rotation is checked per chunk and on the flush deadline, so an
+/// idle pipeline still closes its window on time.
 ///
 /// A flow is written with the values of its added fields: those of the
 /// extra fields, which are of the kinds `extra`, then the enrichment's.
@@ -235,12 +241,12 @@ fn encoder_loop(
                             let (extra_values, enriched) = added.split_at_mut(extra.len());
                             extra_field::read(flow, extra, extra_values);
                             tables.enrich(flow, extra_values, enriched);
-                            sink.write(flow, &added);
+                            sink.write(flow, &added)?;
                         }
                         written.inc_by(flows.len() as u64);
                     }
                     Chunk::Raw { lines, flows } => {
-                        sink.write_raw(&lines);
+                        sink.write_raw(&lines)?;
                         written.inc_by(flows as u64);
                     }
                 }
@@ -250,7 +256,7 @@ fn encoder_loop(
         }
         if timer.due() {
             sink.rotate_if_due(Timestamp::now());
-            sink.flush();
+            sink.flush()?;
         }
     }
     sink.finish()

@@ -5,7 +5,7 @@ mod file;
 mod metrics;
 mod tree;
 
-use std::io::{self, Write};
+use std::io::{self, ErrorKind, Write};
 use std::path::PathBuf;
 
 use errors::SinkErrors;
@@ -46,10 +46,12 @@ impl Encoding {
     }
 }
 
-/// The encoder thread's output. Errors are counted and logged here; what
-/// could not be written is lost, and the next write tries again.
+/// The encoder thread's output. What could not be written is lost, and the
+/// next write tries again: errors are counted and logged here, and returned
+/// only when no write can succeed any more.
 pub struct Sink {
     serialization: Serialization,
+    stdout: bool,
     target: Target,
     errors: SinkErrors,
 }
@@ -78,7 +80,8 @@ impl Sink {
         schema: Schema,
         metrics: &OutputMetrics,
     ) -> io::Result<Self> {
-        if serialization == Serialization::Parquet && matches!(output, Output::Stdout) {
+        let stdout = matches!(output, Output::Stdout);
+        if serialization == Serialization::Parquet && stdout {
             warn!("Parquet cannot stream to stdout; writing an Arrow IPC stream instead");
             serialization = Serialization::ArrowIpc;
         }
@@ -101,6 +104,7 @@ impl Sink {
         };
         Ok(Self {
             serialization,
+            stdout,
             target,
             errors: SinkErrors::new(metrics),
         })
@@ -111,17 +115,17 @@ impl Sink {
     }
 
     /// Writes `flow` with `added`, its value for each of the added fields.
-    pub fn write(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) {
+    pub fn write(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()> {
         let encoder = self.target.encoder();
         let written = encoder.and_then(|encoder| encoder.encode(flow, added));
-        self.errors.write(written);
+        self.observe(written)
     }
 
     /// Writes packets already serialized as JSON lines.
-    pub fn write_raw(&mut self, lines: &[u8]) {
+    pub fn write_raw(&mut self, lines: &[u8]) -> io::Result<()> {
         let encoder = self.target.encoder();
         let written = encoder.and_then(|encoder| encoder.write_raw(lines));
-        self.errors.write(written);
+        self.observe(written)
     }
 
     /// Ends the current file of a tree if `now` is outside its interval.
@@ -131,12 +135,26 @@ impl Sink {
         }
     }
 
-    pub fn flush(&mut self) {
+    pub fn flush(&mut self) -> io::Result<()> {
         let flushed = match &mut self.target {
             Target::Stream(encoder) => encoder.flush(),
             Target::Tree(tree) => tree.flush(),
         };
-        self.errors.flush(flushed);
+        self.observe(flushed)
+    }
+
+    fn observe(&mut self, result: io::Result<()>) -> io::Result<()> {
+        match result {
+            // As with `| head`. Only on stdout: a named pipe given as the
+            // output file can get another reader.
+            Err(e) if self.stdout && e.kind() == ErrorKind::BrokenPipe => {
+                Err(io::Error::new(e.kind(), "stdout was closed by its reader"))
+            }
+            result => {
+                self.errors.write(result);
+                Ok(())
+            }
+        }
     }
 
     /// Ends the output, and waits for the work on a tree's files to

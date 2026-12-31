@@ -219,12 +219,14 @@ pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
         }
     }
 
-    output.drain().context("Failed to finalize output")?;
+    // Reported once detection is finished, so that its last alerts go out.
+    let written = output.drain().context("Failed to write the output");
     if let Some((detection, watch)) = detection {
         // The watcher holds a reloader, which keeps detection running.
         drop(watch);
         detection.finish().context("Failed to finish detection")?;
     }
+    written?;
     if panicked {
         bail!("An ingest thread panicked");
     }
