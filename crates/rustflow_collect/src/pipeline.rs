@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use prometheus_client::metrics::counter::Counter;
 use rustflow_core::common_flow::CommonFlow;
 
-use crate::enrich::EnrichmentEngine;
+use crate::enrich::Enrichment;
 use crate::shutdown::Shutdown;
 use crate::sink::Sink;
 
@@ -111,7 +111,7 @@ pub struct Pipeline {
 
 impl Pipeline {
     /// `written` counts the flows handed to the sink.
-    pub fn spawn(sink: Sink, enrichment: EnrichmentEngine, written: Counter) -> io::Result<Self> {
+    pub fn spawn(sink: Sink, enrichment: Enrichment, written: Counter) -> io::Result<Self> {
         let (tx, rx) = mpsc::sync_channel(PIPELINE_DEPTH);
         let encoder = thread::Builder::new()
             .name("encoder".into())
@@ -144,7 +144,7 @@ impl Pipeline {
 fn encode(
     rx: &Receiver<Chunk>,
     mut sink: Sink,
-    enrichment: &EnrichmentEngine,
+    enrichment: &Enrichment,
     written: &Counter,
 ) -> io::Result<()> {
     let schema = sink.schema().clone();

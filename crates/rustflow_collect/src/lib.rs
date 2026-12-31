@@ -28,7 +28,7 @@ pub use args::CollectArgs;
 use args::{InputSource, OutputFormat};
 use detection::Detection;
 use encoder::Serialization;
-use enrich::EnrichmentEngine;
+use enrich::Enrichment;
 use field::Field;
 use ingest::{Decoding, Feed, Ingest};
 use log::info;
@@ -51,7 +51,7 @@ pub fn run(args: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
     let (extra_ids, extra_fields) = (args.extra_fields.iter())
         .map(|arg| arg.resolve(&registry))
         .collect::<Result<(Vec<_>, Vec<_>)>>()?;
-    let enrichment = match EnrichmentEngine::load(
+    let enrichment = match Enrichment::load(
         &args.enrich,
         &extra_fields,
         &metrics.enrichment,
@@ -62,7 +62,7 @@ pub fn run(args: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
         _ if shutdown.requested() => return Ok(()),
         enrichment => enrichment?,
     };
-    let schema = build_schema(&args, &extra_fields, enrichment.output_fields())?;
+    let schema = build_schema(&args, &extra_fields, enrichment.outputs())?;
 
     // Everything that can fail opens before the sink, which creates its
     // first output file right away.

@@ -3,91 +3,53 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use rustflow_core::common_flow::CommonFlow;
 use rustflow_core::duration;
 
-use crate::enrich::Key;
+use super::{Group, Key, MAX_KEYS};
 use crate::field::{Field, Kind};
 use crate::reload::ReloadPolicy;
-use crate::schema::Row;
-
-/// The most lookup keys one group may combine.
-pub const MAX_KEYS: usize = 4;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lookup {
-    Prefix,
-    Exact,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SourceFormat {
-    Csv {
-        lookup: Lookup,
-        /// The columns that together form the key, and the kind of each.
-        key_columns: Vec<(String, Kind)>,
-        /// Given when the source is a command that prints the table: how
-        /// long it may run.
-        command_timeout: Option<Duration>,
-    },
-    Mmdb,
+/// What `--enrich` gives.
+#[derive(Debug, Clone)]
+pub struct TableConfig {
+    pub source: SourceConfig,
+    pub groups: Vec<Group>,
 }
 
 #[derive(Debug, Clone)]
 pub struct SourceConfig {
     /// The file, or the executable of a command.
     pub path: PathBuf,
-    pub format: SourceFormat,
+    pub format: Format,
     pub reload: ReloadPolicy,
     /// The columns read from the source, and the kind of their values.
     pub columns: Vec<(String, Kind)>,
 }
 
-/// A field of the flow that a lookup takes as a key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LookupKey {
-    /// The position of its value in a flow's row.
-    pub index: usize,
-    kind: Kind,
-}
-
-impl LookupKey {
-    /// The key called `name`: a field of the flow, or one of `extra`.
-    fn find(name: &str, extra: &[Field]) -> Result<Self> {
-        let fields = Row::known_fields(extra);
-        let keys: Vec<_> = (fields.iter().enumerate())
-            .filter(|(_, (_, kind))| Key::accepts(*kind))
-            .map(|(index, (name, kind))| (name.as_str(), Self { index, kind: *kind }))
-            .collect();
-        match keys.iter().find(|(known, _)| *known == name) {
-            Some((_, key)) => Ok(*key),
-            None => {
-                let names: Vec<_> = keys.iter().map(|(name, _)| *name).collect();
-                bail!(
-                    "Unknown lookup key '{name}'. Valid keys: {}",
-                    names.join(", ")
-                )
-            }
-        }
-    }
-}
-
-/// A group of the `fields` parameter.
+/// The `keys` are the columns that together form the key, and the kind of
+/// each.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FieldMapping {
-    /// The fields that together form the lookup key.
-    pub keys: Vec<LookupKey>,
-    /// A column, by its position in [`SourceConfig::columns`], and the
-    /// field its values go to, which is of their kind.
-    pub fields: Vec<(usize, Field)>,
+pub enum Format {
+    Csv {
+        lookup: Lookup,
+        keys: Vec<(String, Kind)>,
+    },
+    /// A command that prints a CSV.
+    Command {
+        lookup: Lookup,
+        keys: Vec<(String, Kind)>,
+        /// How long it may run.
+        timeout: Duration,
+    },
+    Mmdb,
 }
 
-#[derive(Debug, Clone)]
-pub struct EnrichmentConfig {
-    pub source: SourceConfig,
-    pub mappings: Vec<FieldMapping>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lookup {
+    Prefix,
+    Exact,
 }
 
 const PARAMETERS: &[&str] = &[
@@ -114,7 +76,7 @@ fn column_kind(name: &str) -> Option<Kind> {
     })
 }
 
-/// A source column and the field its values go to, from
+/// A column of the source and the output its values go to, from
 /// `source:output[:type][:number]`.
 fn parse_field(spec: &str) -> Result<(&str, Field)> {
     let mut parts = spec.split(':').map(str::trim);
@@ -136,9 +98,6 @@ fn parse_field(spec: &str) -> Result<(&str, Field)> {
             bail!("Field mapping '{spec}' gives a type or a number twice");
         }
     }
-    if CommonFlow::FIELD_NAMES.contains(&output) {
-        bail!("Output field '{output}' is the name of a flow field");
-    }
     let field = Field {
         name: output.to_owned(),
         kind: kind.unwrap_or(Kind::Text),
@@ -147,60 +106,66 @@ fn parse_field(spec: &str) -> Result<(&str, Field)> {
     Ok((column, field))
 }
 
-/// The groups of the `fields` parameter. The source columns they read are
-/// added to `columns`.
-fn parse_field_mappings(
-    value: &str,
-    extra: &[Field],
-    columns: &mut Vec<(String, Kind)>,
-) -> Result<Vec<FieldMapping>> {
-    let mut mappings = Vec::new();
-
-    for group in value.split(';').map(str::trim).filter(|g| !g.is_empty()) {
-        let (key, specs) = group.split_once('@').ok_or_else(|| {
-            anyhow!(
-                "Invalid field group, expected <key>@<source>:<output>[:<type>][:<number>][|...]: \
-                 '{group}'"
+/// The position of the key called `name` in `known`, and its kind.
+fn find_key(name: &str, known: &[(String, Kind)]) -> Result<(usize, Kind)> {
+    let mut keys = (known.iter().enumerate()).filter(|(_, (_, kind))| Key::accepts(*kind));
+    match keys.clone().find(|(_, (known, _))| known == name) {
+        Some((index, (_, kind))) => Ok((index, *kind)),
+        None => {
+            let names: Vec<_> = keys.by_ref().map(|(_, (name, _))| name.as_str()).collect();
+            bail!(
+                "Unknown lookup key '{name}'. Valid keys: {}",
+                names.join(", ")
             )
-        })?;
-
-        let keys = key
-            .split('+')
-            .map(|key| LookupKey::find(key.trim(), extra))
-            .collect::<Result<Vec<_>>>()?;
-        if keys.len() > MAX_KEYS {
-            bail!("At most {MAX_KEYS} lookup keys can be combined: '{key}'");
         }
-
-        let mut fields = Vec::new();
-        for spec in specs.split('|').map(str::trim).filter(|s| !s.is_empty()) {
-            let (column, field) = parse_field(spec)?;
-            let index = match columns.iter().position(|(name, _)| name == column) {
-                Some(index) if columns[index].1 == field.kind => index,
-                Some(_) => bail!("Source column '{column}' is given two types"),
-                None => {
-                    columns.push((column.to_owned(), field.kind));
-                    columns.len() - 1
-                }
-            };
-            fields.push((index, field));
-        }
-        if fields.is_empty() {
-            bail!("Field group has no mappings: '{group}'");
-        }
-        mappings.push(FieldMapping { keys, fields });
     }
-
-    if mappings.is_empty() {
-        bail!("'fields' has no field mappings");
-    }
-
-    Ok(mappings)
 }
 
-/// The configuration `--enrich` gives. A lookup key is a field of the flow
-/// or one of `extra`, the extra fields.
-pub fn parse_enrich_arg(arg: &str, extra: &[Field]) -> Result<EnrichmentConfig> {
+/// The position of `item` in `items`, where it is added if it is new.
+fn position<T: PartialEq>(items: &mut Vec<T>, item: T) -> usize {
+    items.iter().position(|i| *i == item).unwrap_or_else(|| {
+        items.push(item);
+        items.len() - 1
+    })
+}
+
+/// A group of the `fields` parameter, and the kinds of its keys. The columns
+/// it reads and the outputs it fills are added to `columns` and `outputs`.
+fn parse_group(
+    group: &str,
+    known: &[(String, Kind)],
+    columns: &mut Vec<(String, Kind)>,
+    outputs: &mut Vec<Field>,
+) -> Result<(Group, Vec<Kind>)> {
+    let (key, specs) = group.split_once('@').ok_or_else(|| {
+        anyhow!(
+            "Invalid field group, expected <key>@<source>:<output>[:<type>][:<number>][|...]: \
+             '{group}'"
+        )
+    })?;
+    let (keys, kinds) = (key.split('+'))
+        .map(|name| find_key(name.trim(), known))
+        .collect::<Result<(Vec<_>, Vec<_>)>>()?;
+    if keys.len() > MAX_KEYS {
+        bail!("At most {MAX_KEYS} lookup keys can be combined: '{key}'");
+    }
+
+    let mut fields = Vec::new();
+    for spec in specs.split('|').map(str::trim).filter(|s| !s.is_empty()) {
+        let (column, output) = parse_field(spec)?;
+        let column = position(columns, (column.to_owned(), output.kind));
+        fields.push((column, position(outputs, output)));
+    }
+    if fields.is_empty() {
+        bail!("Field group has no mappings: '{group}'");
+    }
+    Ok((Group { keys, fields }, kinds))
+}
+
+/// Parses an `--enrich` argument. `known` are the fields a flow has before
+/// enrichment, in their order in its row; the outputs the argument adds go
+/// to `outputs`.
+pub fn parse(arg: &str, known: &[(String, Kind)], outputs: &mut Vec<Field>) -> Result<TableConfig> {
     let mut params = HashMap::new();
     for part in arg.split(',') {
         let (key, value) = part
@@ -228,7 +193,7 @@ pub fn parse_enrich_arg(arg: &str, extra: &[Field]) -> Result<EnrichmentConfig> 
         other => bail!("Unknown type '{other}'"),
     };
 
-    let (path, command_timeout) = match (get("source"), get("command")) {
+    let (path, timeout) = match (get("source"), get("command")) {
         (Some(_), None) if get("timeout").is_some() => {
             bail!("'timeout' is not valid for a file source")
         }
@@ -253,21 +218,26 @@ pub fn parse_enrich_arg(arg: &str, extra: &[Field]) -> Result<EnrichmentConfig> 
     let format = match get("format") {
         Some(format) => format,
         // An executable's extension says nothing about what it prints.
-        None if command_timeout.is_some() => "csv",
+        None if timeout.is_some() => "csv",
         None => (path.extension().and_then(|extension| extension.to_str()))
             .context("Specify format=csv or format=mmdb when source has no extension")?,
     };
 
     let mut columns = Vec::new();
-    let mappings = parse_field_mappings(required("fields")?, extra, &mut columns)?;
-
-    let kinds =
-        |mapping: &FieldMapping| -> Vec<Kind> { mapping.keys.iter().map(|key| key.kind).collect() };
-    let key_kinds = kinds(&mappings[0]);
-    if mappings.iter().any(|mapping| kinds(mapping) != key_kinds) {
-        bail!("All lookup groups of one source must use the same key types in the same order");
-    }
-    if lookup == Lookup::Prefix && key_kinds != [Kind::Address] {
+    let (groups, mut kinds) = (required("fields")?.split(';').map(str::trim))
+        .filter(|group| !group.is_empty())
+        .map(|group| parse_group(group, known, &mut columns, outputs))
+        .collect::<Result<(Vec<_>, Vec<_>)>>()?;
+    kinds.dedup();
+    let [key_kinds] = kinds.as_slice() else {
+        match kinds.len() {
+            0 => bail!("'fields' has no field mappings"),
+            _ => bail!(
+                "All lookup groups of one source must use the same key types in the same order"
+            ),
+        }
+    };
+    if lookup == Lookup::Prefix && *key_kinds != [Kind::Address] {
         bail!("prefix_lookup takes a single address field as key");
     }
 
@@ -285,16 +255,20 @@ pub fn parse_enrich_arg(arg: &str, extra: &[Field]) -> Result<EnrichmentConfig> 
                 bail!("Empty CSV key column");
             }
             let key_columns = key_columns.into_iter().map(str::to_owned);
-            SourceFormat::Csv {
-                lookup,
-                key_columns: key_columns.zip(key_kinds).collect(),
-                command_timeout,
+            let keys = key_columns.zip(key_kinds.iter().copied()).collect();
+            match timeout {
+                Some(timeout) => Format::Command {
+                    lookup,
+                    keys,
+                    timeout,
+                },
+                None => Format::Csv { lookup, keys },
             }
         }
-        "mmdb" if command_timeout.is_some() => bail!("A command supports only CSV"),
+        "mmdb" if timeout.is_some() => bail!("A command supports only CSV"),
         "mmdb" if lookup == Lookup::Exact => bail!("MMDB supports only prefix_lookup"),
         "mmdb" if get("key_column").is_some() => bail!("'key_column' is not valid for MMDB"),
-        "mmdb" => SourceFormat::Mmdb,
+        "mmdb" => Format::Mmdb,
         _ => bail!("Unknown format '{format}'"),
     };
 
@@ -302,24 +276,25 @@ pub fn parse_enrich_arg(arg: &str, extra: &[Field]) -> Result<EnrichmentConfig> 
         Some(reload) => reload.parse()?,
         None => ReloadPolicy::Never,
     };
-    if command_timeout.is_some() && reload == ReloadPolicy::Watch {
+    if timeout.is_some() && reload == ReloadPolicy::Watch {
         bail!("A command cannot be watched; use a reload interval");
     }
 
-    Ok(EnrichmentConfig {
+    Ok(TableConfig {
         source: SourceConfig {
             path,
             format,
             reload,
             columns,
         },
-        mappings,
+        groups,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schema::Row;
 
     fn field(name: &str, kind: Kind, number: Option<u32>) -> Field {
         Field {
@@ -329,13 +304,25 @@ mod tests {
         }
     }
 
-    fn key(name: &str) -> LookupKey {
-        LookupKey::find(name, &[]).unwrap()
+    /// Parses for a flow with the `extra` fields; the outputs are the
+    /// second value.
+    fn parse_with(arg: &str, extra: &[Field]) -> Result<(TableConfig, Vec<Field>)> {
+        let mut outputs = Vec::new();
+        let config = parse(arg, &Row::known_fields(extra), &mut outputs)?;
+        Ok((config, outputs))
+    }
+
+    fn error(arg: &str) -> String {
+        parse_with(arg, &[]).unwrap_err().to_string()
+    }
+
+    fn key(name: &str) -> usize {
+        find_key(name, &Row::known_fields(&[])).unwrap().0
     }
 
     #[test]
     fn composite_keys_pair_columns_with_flow_fields() {
-        let config = parse_enrich_arg(
+        let (config, _) = parse_with(
             "type=exact,source=ifnames.csv,key_column=exporter+ifindex,\
              fields=sampler_address+in_if@name:in_if_name;sampler_address+out_if@name:out_if_name",
             &[],
@@ -344,33 +331,28 @@ mod tests {
 
         assert_eq!(
             config.source.format,
-            SourceFormat::Csv {
+            Format::Csv {
                 lookup: Lookup::Exact,
-                key_columns: vec![
+                keys: vec![
                     ("exporter".into(), Kind::Address),
                     ("ifindex".into(), Kind::Unsigned),
                 ],
-                command_timeout: None,
             }
         );
         let sampler = key("sampler_address");
-        assert_eq!(config.mappings[0].keys, [sampler, key("in_if")]);
-        assert_eq!(config.mappings[1].keys, [sampler, key("out_if")]);
+        assert_eq!(config.groups[0].keys, [sampler, key("in_if")]);
+        assert_eq!(config.groups[1].keys, [sampler, key("out_if")]);
     }
 
     #[test]
     fn an_output_can_have_a_type_and_a_field_number() {
-        let mappings = |fields: &str| {
+        let parse = |fields: &str| {
             let arg = format!("type=prefix_lookup,source=a.csv,key_column=net,fields={fields}");
-            parse_enrich_arg(&arg, &[]).map(|config| {
-                let fields = config.mappings.into_iter().flat_map(|m| m.fields);
-                let outputs: Vec<_> = fields.map(|(_, field)| field).collect();
-                (config.source.columns, outputs)
-            })
+            parse_with(&arg, &[])
         };
 
-        let (columns, outputs) =
-            mappings("src_addr@asn:src_asn:unsigned:1001|name:src_name|ok:src_ok:1003:boolean")
+        let (config, outputs) =
+            parse("src_addr@asn:src_asn:unsigned:1001|name:src_name|ok:src_ok:1003:boolean")
                 .unwrap();
         assert_eq!(
             outputs,
@@ -380,17 +362,32 @@ mod tests {
                 field("src_ok", Kind::Boolean, Some(1003)),
             ]
         );
-        assert_eq!(columns[0], ("asn".to_string(), Kind::Unsigned));
+        assert_eq!(
+            config.source.columns[0],
+            ("asn".to_string(), Kind::Unsigned)
+        );
+        assert_eq!(config.groups[0].fields, [(0, 0), (1, 1), (2, 2)]);
 
         for invalid in [
             "src_addr@asn:src_asn:number",
             "src_addr@asn:src_asn:unsigned:signed",
             "src_addr@asn:src_asn:1:2",
-            // One column read as two types.
-            "src_addr@asn:src_asn:unsigned;dst_addr@asn:dst_asn",
         ] {
-            assert!(mappings(invalid).is_err(), "{invalid}");
+            assert!(parse(invalid).is_err(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn groups_share_columns_and_outputs() {
+        let (config, outputs) = parse_with(
+            "type=prefix_lookup,source=a.csv,key_column=net,\
+             fields=src_addr@asn:asn|org:org;next_hop@asn:asn|asn:number:unsigned",
+            &[],
+        )
+        .unwrap();
+        let fields: Vec<_> = config.groups.into_iter().map(|g| g.fields).collect();
+        assert_eq!(fields, [[(0, 0), (1, 1)], [(0, 0), (2, 2)]]);
+        assert_eq!(outputs.len(), 3);
     }
 
     #[test]
@@ -401,30 +398,25 @@ mod tests {
             field("label", Kind::Octets, None),
         ];
         let extra = &fields;
-        let config = parse_enrich_arg(
+        let (config, _) = parse_with(
             "type=exact,source=vrf.csv,key_column=exporter+id,\
              fields=sampler_address+vrf@name:vrf_name",
             extra,
         )
         .unwrap();
-        let vrf = LookupKey {
-            index: crate::flow_field::COUNT,
-            kind: Kind::Unsigned,
-        };
-        assert_eq!(config.mappings[0].keys, [key("sampler_address"), vrf]);
+        let vrf = crate::flow_field::COUNT;
+        assert_eq!(config.groups[0].keys, [key("sampler_address"), vrf]);
 
         let prefix = "type=prefix_lookup,source=a.csv,key_column=net,fields=";
-        assert!(parse_enrich_arg(&format!("{prefix}tunnel@name:n"), extra).is_ok());
-        assert!(parse_enrich_arg(&format!("{prefix}vrf@name:n"), extra).is_err());
-        assert!(parse_enrich_arg(&format!("{prefix}other@name:n"), extra).is_err());
+        assert!(parse_with(&format!("{prefix}tunnel@name:n"), extra).is_ok());
+        assert!(parse_with(&format!("{prefix}vrf@name:n"), extra).is_err());
+        assert!(parse_with(&format!("{prefix}other@name:n"), extra).is_err());
         // Octets are not keys.
-        assert!(parse_enrich_arg(&format!("{prefix}label@name:n"), extra).is_err());
+        assert!(parse_with(&format!("{prefix}label@name:n"), extra).is_err());
     }
 
     #[test]
     fn composite_keys_are_validated() {
-        let error = |arg: &str| parse_enrich_arg(arg, &[]).unwrap_err().to_string();
-
         assert!(
             error(
                 "type=exact,source=a.csv,key_column=exporter,fields=sampler_address+in_if@name:n"
@@ -452,34 +444,14 @@ mod tests {
     }
 
     #[test]
-    fn an_output_field_cannot_be_a_flow_field() {
-        for name in ["proto", "src_mac", "flow_type"] {
-            let error = parse_enrich_arg(
-                &format!("type=exact,source=a.csv,key_column=k,fields=proto@name:{name}"),
-                &[],
-            )
-            .unwrap_err();
-            assert!(
-                error.to_string().contains("is the name of a flow field"),
-                "{error}"
-            );
-        }
-    }
-
-    #[test]
     fn command_is_a_csv_source_with_a_timeout() {
         let parse = |extra: &str| {
-            parse_enrich_arg(&format!(
-                "type=exact,command=/opt/ifnames.sh,key_column=number,fields=proto@name:n{extra}"
-            ), &[])
-            .unwrap()
+            let arg = "type=exact,command=/opt/ifnames.sh,key_column=number,fields=proto@name:n";
+            parse_with(&format!("{arg}{extra}"), &[]).unwrap().0
         };
-
-        let timeout = |config: &EnrichmentConfig| match config.source.format {
-            SourceFormat::Csv {
-                command_timeout, ..
-            } => command_timeout,
-            SourceFormat::Mmdb => None,
+        let timeout = |config: &TableConfig| match config.source.format {
+            Format::Command { timeout, .. } => Some(timeout),
+            _ => None,
         };
 
         let config = parse("");
@@ -496,8 +468,6 @@ mod tests {
 
     #[test]
     fn command_is_validated() {
-        let error = |arg: &str| parse_enrich_arg(arg, &[]).unwrap_err().to_string();
-
         assert!(
             error("type=exact,source=a.csv,command=a.sh,key_column=k,fields=proto@name:n")
                 .contains("mutually exclusive")

@@ -8,7 +8,7 @@ use log::{error, info};
 use rustflow_detect::{AlertCommand, Probe, Rules};
 
 use crate::metrics::DetectMetrics;
-use crate::reload::{ReloadDriver, ReloadEvent, ReloadGuard, ReloadPolicy};
+use crate::reload::{ReloadDriver, ReloadGuard, ReloadPolicy};
 
 pub struct Detection {
     detection: rustflow_detect::Detection,
@@ -29,16 +29,11 @@ impl Detection {
         let reloader = detection.reloader();
         let failures = metrics.reload_failures.clone();
         let path = rules.to_path_buf();
-        let watch = driver.start("rules-reload", move |event| match event {
-            ReloadEvent::Reload => match load(&path) {
-                Ok(rules) => reloader.reload(rules),
-                Err(e) => {
-                    failures.inc();
-                    error!("{e:#}; keeping the rules in use");
-                }
-            },
-            ReloadEvent::WatcherError(message) => {
-                error!("Watcher error on {}: {message}", path.display());
+        let watch = driver.start("rules-reload", move || match load(&path) {
+            Ok(rules) => reloader.reload(rules),
+            Err(e) => {
+                failures.inc();
+                error!("{e:#}; keeping the rules in use");
             }
         })?;
         Ok(Self { detection, watch })

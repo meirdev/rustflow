@@ -7,6 +7,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use anyhow::{Context, Error, Result, anyhow, bail};
+use log::error;
 use notify_debouncer_full::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 use rustflow_core::duration;
@@ -45,18 +46,13 @@ impl FromStr for ReloadPolicy {
 
 type Watcher = Debouncer<RecommendedWatcher, RecommendedCache>;
 
-pub(crate) enum ReloadEvent {
-    Reload,
-    WatcherError(String),
-}
-
 /// Made before the first load and started after it: a file is watched from
 /// `new` on, so a change during that load is not missed.
-pub(crate) struct ReloadDriver {
+pub struct ReloadDriver {
     policy: ReloadPolicy,
     watcher: Option<Watcher>,
-    tx: Sender<ReloadEvent>,
-    rx: Receiver<ReloadEvent>,
+    tx: Sender<()>,
+    rx: Receiver<()>,
 }
 
 impl ReloadDriver {
@@ -79,7 +75,7 @@ impl ReloadDriver {
     pub fn start(
         self,
         thread: &str,
-        mut callback: impl FnMut(ReloadEvent) + Send + 'static,
+        mut reload: impl FnMut() + Send + 'static,
     ) -> Result<ReloadGuard> {
         let Self {
             policy,
@@ -92,8 +88,8 @@ impl ReloadDriver {
             None
         } else {
             Some(thread::Builder::new().name(thread.into()).spawn(move || {
-                while let Some(event) = next(policy, &rx) {
-                    callback(event);
+                while wait(policy, &rx) {
+                    reload();
                 }
             })?)
         };
@@ -106,18 +102,17 @@ impl ReloadDriver {
     }
 }
 
-fn next(policy: ReloadPolicy, rx: &Receiver<ReloadEvent>) -> Option<ReloadEvent> {
+/// Waits until it is time to reload; false when it never will be again.
+fn wait(policy: ReloadPolicy, rx: &Receiver<()>) -> bool {
     match policy {
-        ReloadPolicy::Interval(duration) => match rx.recv_timeout(duration) {
-            Ok(event) => Some(event),
-            Err(RecvTimeoutError::Timeout) => Some(ReloadEvent::Reload),
-            Err(RecvTimeoutError::Disconnected) => None,
-        },
-        _ => rx.recv().ok(),
+        ReloadPolicy::Interval(interval) => {
+            rx.recv_timeout(interval) != Err(RecvTimeoutError::Disconnected)
+        }
+        _ => rx.recv().is_ok(),
     }
 }
 
-fn watcher(path: &Path, tx: Sender<ReloadEvent>) -> Result<Watcher> {
+fn watcher(path: &Path, tx: Sender<()>) -> Result<Watcher> {
     let filename = path.file_name().context("Source must name a file")?;
 
     // Watch the parent to survive atomic replacement of the source file.
@@ -129,30 +124,25 @@ fn watcher(path: &Path, tx: Sender<ReloadEvent>) -> Result<Watcher> {
     let target = parent.join(filename);
 
     let mut watcher = new_debouncer(DEBOUNCE, None, move |result: DebounceEventResult| {
-        let event = match result {
-            Ok(events) => {
-                let relevant = events.iter().any(|event| {
-                    event.need_rescan()
-                        || ((event.kind.is_create()
-                            || event.kind.is_modify()
-                            || event.kind.is_remove())
-                            && event.paths.iter().any(|path| path == &target))
-                });
-                if !relevant {
-                    return;
+        let changed = match result {
+            Ok(events) => events.iter().any(|event| {
+                event.need_rescan()
+                    || ((event.kind.is_create()
+                        || event.kind.is_modify()
+                        || event.kind.is_remove())
+                        && event.paths.iter().any(|path| path == &target))
+            }),
+            // A change may have been missed.
+            Err(errors) => {
+                for error in errors {
+                    error!("Watcher error on {}: {error}", target.display());
                 }
-                ReloadEvent::Reload
+                true
             }
-            Err(errors) => ReloadEvent::WatcherError(
-                errors
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join("; "),
-            ),
         };
-
-        let _ = tx.send(event);
+        if changed {
+            let _ = tx.send(());
+        }
     })?;
 
     watcher.watch(&parent, RecursiveMode::NonRecursive)?;
@@ -160,9 +150,9 @@ fn watcher(path: &Path, tx: Sender<ReloadEvent>) -> Result<Watcher> {
     Ok(watcher)
 }
 
-pub(crate) struct ReloadGuard {
+pub struct ReloadGuard {
     watcher: Option<Watcher>,
-    tx: Option<Sender<ReloadEvent>>,
+    tx: Option<Sender<()>>,
     worker: Option<JoinHandle<()>>,
 }
 

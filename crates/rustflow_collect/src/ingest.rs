@@ -292,7 +292,7 @@ mod tests {
 
     use super::*;
     use crate::encoder::Serialization;
-    use crate::enrich::EnrichmentEngine;
+    use crate::enrich::Enrichment;
     use crate::pipeline::Pipeline;
     use crate::schema::Schema;
     use crate::sink::{Output, Sink};
@@ -322,7 +322,7 @@ mod tests {
             &metrics.output,
         )
         .unwrap();
-        let enrichment = EnrichmentEngine::new(metrics.enrichment.clone());
+        let enrichment = Enrichment::load(&[], &[], &metrics.enrichment, &shutdown.0).unwrap();
         let output = Pipeline::spawn(sink, enrichment, metrics.output.flows.clone()).unwrap();
         let feed = Feed {
             input: "netflow://:0".parse().unwrap(),

@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use anyhow::{Result, bail};
 use rustflow_core::common_flow::CommonFlow;
 
-use crate::enrich::engine::Snapshot;
+use crate::enrich::Snapshot;
 use crate::field::{Field, Kind, Value};
 use crate::{extra_field, flow_field};
 
