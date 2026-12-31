@@ -1,8 +1,6 @@
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
-use jiff::Timestamp;
-
 use super::sequence::{Sequence, Sequences};
 use super::{Datagram, ReadError};
 use crate::common_flow::{
@@ -347,21 +345,19 @@ impl Processor for NetflowProcessor {
         flows: &mut Vec<CommonFlow>,
     ) {
         let Datagram { from, now, .. } = *datagram;
-        let address = from.ip();
-        let received_ns = nanoseconds(datagram.received);
         match packet {
             NetflowPacket::V5(packet) => {
-                flows.extend(from_netflow_v5(packet, address, received_ns));
+                flows.extend(from_netflow_v5(packet, datagram));
             }
             NetflowPacket::V9(packet) => {
                 let (exporter, extra) = self.exporter_and_extra_fields(from, now);
                 let options = &mut exporter.options;
-                from_netflow_v9(packet, address, received_ns, options, extra, now, flows);
+                from_netflow_v9(packet, datagram, options, extra, flows);
             }
             NetflowPacket::Ipfix(packet) => {
                 let (exporter, extra) = self.exporter_and_extra_fields(from, now);
                 let options = &mut exporter.options;
-                from_ipfix(packet, address, received_ns, options, extra, now, flows);
+                from_ipfix(packet, datagram, options, extra, flows);
             }
         }
     }
@@ -464,13 +460,8 @@ impl Processor for SflowProcessor {
         packet: &SflowPacket,
         flows: &mut Vec<CommonFlow>,
     ) {
-        let received_ns = nanoseconds(datagram.received);
         match packet {
-            SflowPacket::V5(packet) => flows.extend(from_sflow_v5(packet, received_ns)),
+            SflowPacket::V5(packet) => flows.extend(from_sflow_v5(packet, datagram)),
         }
     }
-}
-
-fn nanoseconds(time: Timestamp) -> i64 {
-    i64::try_from(time.as_nanosecond()).unwrap_or(i64::MAX)
 }

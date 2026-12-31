@@ -24,6 +24,13 @@ pub struct Datagram<'a> {
     pub now: Instant,
 }
 
+impl Datagram<'_> {
+    /// When it was received, as its flows have it.
+    pub(crate) fn received_ns(&self) -> i64 {
+        i64::try_from(self.received.as_nanosecond()).unwrap_or(i64::MAX)
+    }
+}
+
 /// What one receive turned up.
 #[derive(Debug, Clone, Copy)]
 pub enum Recv<'a> {

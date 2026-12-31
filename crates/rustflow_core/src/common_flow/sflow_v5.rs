@@ -3,6 +3,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use super::packet::dissect;
 use super::{CommonFlow, FlowType};
 use crate::net::{ETHER_TYPE_IPV4, ETHER_TYPE_IPV6, Protocol};
+use crate::reader::Datagram;
 use crate::sflow_v5::{
     AsPathSegment, ExtendedGateway, ExtendedRouter, ExtendedSwitch, FlowRecord, FlowSample,
     HeaderProtocol, Interface, Packet, Sample, SampledEthernet, SampledHeader, SampledIpv4,
@@ -15,10 +16,9 @@ const INTERFACE_FORMAT_INDEX: u32 = 0;
 /// compact samples only, but Host sFlow sends it in expanded ones too.
 const INTERFACE_INTERNAL: u32 = 0x3fff_ffff;
 
-pub fn from_sflow_v5(
-    packet: &Packet,
-    time_received_ns: i64,
-) -> impl Iterator<Item = CommonFlow> + '_ {
+/// A flow for each flow sample of `packet`, the packet of `datagram`.
+pub fn from_sflow_v5(packet: &Packet, datagram: &Datagram<'_>) -> impl Iterator<Item = CommonFlow> {
+    let time_received_ns = datagram.received_ns();
     let header = &packet.header;
     // An agent address of the unknown type carries no address.
     let sampler_address = header
