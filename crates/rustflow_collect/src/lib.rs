@@ -13,10 +13,10 @@ mod schema;
 mod sink;
 mod text;
 
-use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::{io, thread};
 
 use anyhow::{Context, Result, bail};
 pub use args::CollectArgs;
@@ -134,6 +134,88 @@ fn build_schema(extra: &[Field], enriched: &[Field], selected: &[String]) -> Res
     }
 }
 
+/// What the arguments say to decode and to write.
+struct Plan {
+    decoding: Decoding,
+    enrichment: EnrichmentEngine,
+    schema: Schema,
+}
+
+impl Plan {
+    /// `None` when `shutdown` was requested while the enrichment tables
+    /// loaded, which can take a command's time.
+    fn load(
+        cli: &CollectArgs,
+        metrics: &metrics::Metrics,
+        shutdown: &Shutdown,
+    ) -> Result<Option<Self>> {
+        let registry = load_ie_registry(cli.ie_mapping.as_deref())?;
+        let extra_fields = cli
+            .extra_fields
+            .iter()
+            .map(|arg| arg.resolve(&registry))
+            .collect::<Result<Vec<_>>>()?;
+        let extra: Vec<_> = extra_fields
+            .iter()
+            .map(|extra| extra.field.clone())
+            .collect();
+        let enrichment = load_enrichment(&cli.enrich, &extra, metrics, &shutdown.0);
+        if shutdown.requested() {
+            return Ok(None);
+        }
+        let enrichment = enrichment?;
+        let schema = build_schema(&extra, enrichment.output_fields(), &cli.fields)?;
+        if cli.serialization == Serialization::Protobuf {
+            for line in schema.proto_lines() {
+                info!("Add to CommonFlow in rustflow.proto: {}", line?);
+            }
+        }
+        Ok(Some(Self {
+            decoding: Decoding {
+                registry,
+                template_timeout: cli.template_timeout,
+                extra_fields: ExtraFields::new(extra_fields.iter().map(|field| field.id)),
+            },
+            enrichment,
+            schema,
+        }))
+    }
+}
+
+/// What an ingest thread feeds, as `--format` chooses.
+fn downstream(
+    format: OutputFormat,
+    output: &Pipeline,
+    detection: Option<&Detection>,
+) -> Downstream {
+    match format {
+        OutputFormat::Raw => Downstream::Packets(output.packets()),
+        OutputFormat::Common => Downstream::Flows {
+            output: output.flows(),
+            probe: detection.map(Detection::probe),
+        },
+    }
+}
+
+/// Waits for the ingest threads to end. An error when one panicked, or
+/// could not read its input to the end.
+fn join(threads: Vec<thread::JoinHandle<io::Result<()>>>) -> Result<()> {
+    let (mut panicked, mut unreadable) = (false, false);
+    for thread in threads {
+        match thread.join() {
+            Ok(read) => unreadable |= read.is_err(),
+            Err(_) => panicked = true,
+        }
+    }
+    if panicked {
+        bail!("An ingest thread panicked");
+    }
+    if unreadable {
+        bail!("Not every input could be read to its end");
+    }
+    Ok(())
+}
+
 /// Collects until the inputs end or `stop` is set, as on Ctrl-C or SIGTERM,
 /// and then drains the pipeline and finalizes the output, including Parquet
 /// footers.
@@ -141,28 +223,9 @@ pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
     cli.check()?;
     let metrics = Arc::<metrics::Metrics>::default();
     let shutdown = Shutdown(stop);
-
-    let registry = load_ie_registry(cli.ie_mapping.as_deref())?;
-    let extra_fields = cli
-        .extra_fields
-        .iter()
-        .map(|arg| arg.resolve(&registry))
-        .collect::<Result<Vec<_>>>()?;
-    let extra: Vec<_> = extra_fields
-        .iter()
-        .map(|extra| extra.field.clone())
-        .collect();
-    let enrichment = load_enrichment(&cli.enrich, &extra, &metrics, &shutdown.0);
-    if shutdown.requested() {
+    let Some(plan) = Plan::load(&cli, &metrics, &shutdown)? else {
         return Ok(());
-    }
-    let enrichment = enrichment?;
-    let schema = build_schema(&extra, enrichment.output_fields(), &cli.fields)?;
-    if cli.serialization == Serialization::Protobuf {
-        for line in schema.proto_lines() {
-            info!("Add to CommonFlow in rustflow.proto: {}", line?);
-        }
-    }
+    };
 
     // Everything that can fail opens before the sink, which creates its
     // first output file right away.
@@ -180,56 +243,38 @@ pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
         metrics::start_metrics_server(Arc::clone(&metrics), cli.metrics_host, cli.metrics_port)
             .context("Failed to start the metrics server")?;
     }
-
     let detection = cli
         .detect
         .as_deref()
         .map(|path| start_detection(path, cli.alert_exec.as_ref(), &metrics))
         .transpose()?;
-
     let sink = Sink::open(
         cli.output(),
         cli.serialization,
-        schema.clone(),
+        plan.schema.clone(),
         &metrics.output,
     )?;
-    let output = Pipeline::spawn(sink, schema, enrichment, metrics.output.flows.clone())
+    let flows = metrics.output.flows.clone();
+    let output = Pipeline::spawn(sink, plan.schema, plan.enrichment, flows)
         .context("Failed to start the encoder thread")?;
-    let decoding = Decoding {
-        registry,
-        template_timeout: cli.template_timeout,
-        extra_fields: ExtraFields::new(extra_fields.iter().map(|field| field.id)),
-    };
 
-    let threads: Vec<_> = feeds
+    let threads = feeds
         .into_iter()
         .enumerate()
         .map(|(index, feed)| {
-            let downstream = match cli.format {
-                OutputFormat::Raw => Downstream::Packets(output.packets()),
-                OutputFormat::Common => Downstream::Flows {
-                    output: output.flows(),
-                    probe: detection.as_ref().map(|(detection, _)| detection.probe()),
-                },
-            };
+            let detection = detection.as_ref().map(|(detection, _)| detection);
             Ingest {
                 feed,
-                decoding: decoding.clone(),
+                decoding: plan.decoding.clone(),
                 metrics: Arc::clone(&metrics),
-                downstream,
+                downstream: downstream(cli.format, &output, detection),
                 shutdown: shutdown.clone(),
             }
             .spawn(index)
         })
         .collect::<io::Result<_>>()
         .context("Failed to start an ingest thread")?;
-    let (mut panicked, mut unreadable) = (false, false);
-    for thread in threads {
-        match thread.join() {
-            Ok(read) => unreadable |= read.is_err(),
-            Err(_) => panicked = true,
-        }
-    }
+    let read = join(threads);
 
     // Reported once detection is finished, so that its last alerts go out.
     let written = output.drain().context("Failed to write the output");
@@ -239,11 +284,5 @@ pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
         detection.finish().context("Failed to finish detection")?;
     }
     written?;
-    if panicked {
-        bail!("An ingest thread panicked");
-    }
-    if unreadable {
-        bail!("Not every input could be read to its end");
-    }
-    Ok(())
+    read
 }
