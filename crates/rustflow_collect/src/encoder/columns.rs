@@ -1,13 +1,17 @@
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use arrow_array::builder::{
-    BooleanBuilder, PrimitiveBuilder, StringBuilder, TimestampNanosecondBuilder,
+    ArrayBuilder, BooleanBuilder, PrimitiveBuilder, StringBuilder, TimestampNanosecondBuilder,
 };
-use arrow_array::types::{Float64Type, Int64Type, UInt8Type, UInt16Type, UInt32Type, UInt64Type};
+use arrow_array::types::{
+    Float64Type, Int64Type, TimestampNanosecondType, UInt8Type, UInt16Type, UInt32Type, UInt64Type,
+};
 use arrow_array::{ArrayRef, RecordBatch};
 use arrow_schema::{DataType, Field, Schema as ArrowSchema, TimeUnit};
-use rustflow_core::common_flow::CommonFlow;
+use rustflow_core::common_flow::{CommonFlow, FlowType};
 use rustflow_core::for_each_flow_field;
+use rustflow_core::mac_address::MacAddress;
 
 use super::IN_MEMORY;
 use crate::field::{Kind, Value};
@@ -60,11 +64,7 @@ impl Builder {
             (Self::Boolean(b), Some(Value::Boolean(v))) => b.append_value(*v),
             (Self::Timestamp(b), Some(Value::Timestamp(v))) => b.append_value(*v),
             (Self::Text(b), Some(Value::Text(v))) => b.append_value(v),
-            (Self::Text(b), Some(value)) => {
-                text.clear();
-                value.write_text(text);
-                b.append_value(std::str::from_utf8(text).expect("text is ASCII"));
-            }
+            (Self::Text(b), Some(value)) => append_text(b, text, |out| value.write_text(out)),
             (Self::Unsigned(b), _) => b.append_null(),
             (Self::Signed(b), _) => b.append_null(),
             (Self::Float(b), _) => b.append_null(),
@@ -86,86 +86,76 @@ impl Builder {
     }
 }
 
-macro_rules! builder {
-    (Protocol) => { StringBuilder };
-    (Timestamp) => { TimestampNanosecondBuilder };
-    (U8) => { PrimitiveBuilder<UInt8Type> };
-    (U16) => { PrimitiveBuilder<UInt16Type> };
-    (U32) => { PrimitiveBuilder<UInt32Type> };
-    (U64) => { PrimitiveBuilder<UInt64Type> };
-    (Ip) => { StringBuilder };
-    (Mac) => { StringBuilder };
-}
-
-macro_rules! new_builder {
-    (Timestamp) => {
-        TimestampNanosecondBuilder::new().with_timezone(UTC)
-    };
-    ($kind:ident) => {
-        <builder!($kind)>::new()
-    };
-}
-
-macro_rules! append {
-    ($b:expr, $text:expr, Protocol required, $v:expr) => {
-        append_text($b, $text, $v)
-    };
-    ($b:expr, $text:expr, Ip required, $v:expr) => {
-        append_text($b, $text, $v)
-    };
-    ($b:expr, $text:expr, Ip optional, $v:expr) => {
-        append_text_option($b, $text, $v)
-    };
-    ($b:expr, $text:expr, Mac optional, $v:expr) => {
-        append_text_option($b, $text, $v)
-    };
-    ($b:expr, $text:expr, $kind:ident optional, $v:expr) => {
-        $b.append_option($v)
-    };
-    ($b:expr, $text:expr, $kind:ident required, $v:expr) => {
-        $b.append_value($v)
-    };
-}
-
-fn append_text(b: &mut StringBuilder, text: &mut Vec<u8>, v: impl Text) {
+fn append_text(b: &mut StringBuilder, text: &mut Vec<u8>, write: impl FnOnce(&mut Vec<u8>)) {
     text.clear();
-    v.write_text(text);
+    write(text);
     b.append_value(std::str::from_utf8(text).expect("text is ASCII"));
 }
 
-fn append_text_option(b: &mut StringBuilder, text: &mut Vec<u8>, v: Option<impl Text>) {
-    match v {
-        Some(v) => append_text(b, text, v),
-        None => b.append_null(),
-    }
+/// The column for a type of the flow's fields.
+trait Column: Sized {
+    type Builder: ArrayBuilder;
+
+    fn data_type() -> DataType;
+    fn builder() -> Self::Builder;
+    fn append(b: &mut Self::Builder, text: &mut Vec<u8>, value: Option<Self>);
 }
 
-macro_rules! data_type {
-    (Protocol) => {
-        DataType::Utf8
-    };
-    (Timestamp) => {
-        timestamp_type()
-    };
-    (U8) => {
-        DataType::UInt8
-    };
-    (U16) => {
-        DataType::UInt16
-    };
-    (U32) => {
-        DataType::UInt32
-    };
-    (U64) => {
-        DataType::UInt64
-    };
-    (Ip) => {
-        DataType::Utf8
-    };
-    (Mac) => {
-        DataType::Utf8
+macro_rules! primitive {
+    ($($type:ty: $arrow_type:ty = $data_type:expr;)*) => {
+        $(
+            impl Column for $type {
+                type Builder = PrimitiveBuilder<$arrow_type>;
+
+                fn data_type() -> DataType {
+                    $data_type
+                }
+
+                fn builder() -> Self::Builder {
+                    PrimitiveBuilder::new().with_data_type($data_type)
+                }
+
+                fn append(b: &mut Self::Builder, _text: &mut Vec<u8>, value: Option<Self>) {
+                    b.append_option(value);
+                }
+            }
+        )*
     };
 }
+primitive! {
+    u8: UInt8Type = DataType::UInt8;
+    u16: UInt16Type = DataType::UInt16;
+    u32: UInt32Type = DataType::UInt32;
+    u64: UInt64Type = DataType::UInt64;
+    // Only the flow's times are signed.
+    i64: TimestampNanosecondType = timestamp_type();
+}
+
+macro_rules! text {
+    ($($type:ty),*) => {
+        $(
+            impl Column for $type {
+                type Builder = StringBuilder;
+
+                fn data_type() -> DataType {
+                    DataType::Utf8
+                }
+
+                fn builder() -> Self::Builder {
+                    StringBuilder::new()
+                }
+
+                fn append(b: &mut Self::Builder, text: &mut Vec<u8>, value: Option<Self>) {
+                    match value {
+                        Some(value) => append_text(b, text, |out| value.write_text(out)),
+                        None => b.append_null(),
+                    }
+                }
+            }
+        )*
+    };
+}
+text!(FlowType, IpAddr, MacAddress);
 
 macro_rules! nullable {
     (required) => {
@@ -177,16 +167,16 @@ macro_rules! nullable {
 }
 
 macro_rules! flow_columns {
-    ($( $name:ident : $kind:ident $presence:ident ),* $(,)?) => {
+    ($( $name:ident : $type:ident $presence:ident ),* $(,)?) => {
         /// A builder of its own type for each of the flow's fields.
         struct FlowColumns {
-            $( $name: builder!($kind), )*
+            $( $name: <$type as Column>::Builder, )*
         }
 
         impl FlowColumns {
             fn new() -> Self {
                 Self {
-                    $( $name: new_builder!($kind), )*
+                    $( $name: <$type>::builder(), )*
                 }
             }
 
@@ -194,7 +184,7 @@ macro_rules! flow_columns {
                 let [ $( $name, )* ] = *selected;
                 let fields = [ $(
                     $name.then(|| {
-                        Field::new(stringify!($name), data_type!($kind), nullable!($presence))
+                        Field::new(stringify!($name), <$type>::data_type(), nullable!($presence))
                     }),
                 )* ];
                 fields.into_iter().flatten().collect()
@@ -207,7 +197,8 @@ macro_rules! flow_columns {
                 let [ $( $name, )* ] = *selected;
                 $(
                     if $name {
-                        append!(&mut self.$name, text, $kind $presence, flow.$name);
+                        // A required field's value becomes an option too.
+                        <$type>::append(&mut self.$name, text, flow.$name.into());
                     }
                 )*
             }

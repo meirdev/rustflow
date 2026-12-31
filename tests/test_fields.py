@@ -153,6 +153,13 @@ def test_fields_writes_only_the_listed_columns(common, tmp_path, name, serializa
         ]
 
 
+def test_a_single_csv_column_has_a_row_for_each_flow(common):
+    full = [row["src_mac"] for row in csv_rows(common("ipfix", "csv"))]
+    selected = csv_rows(common("ipfix", "csv", "--fields", "src_mac"))
+    assert "" in full
+    assert [row["src_mac"] for row in selected] == full
+
+
 @pytest.mark.parametrize("name", ["ipfix", "netflow_v9"])
 def test_an_extra_field_has_the_value_of_its_element_in_each_record(
     collect, common, pcap_dir, name

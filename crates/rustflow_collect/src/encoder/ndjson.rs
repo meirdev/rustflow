@@ -37,7 +37,7 @@ macro_rules! member {
 }
 
 macro_rules! flow_fields {
-    ($( $name:ident : $kind:ident $presence:ident ),* $(,)?) => {
+    ($( $name:ident : $type:ident $presence:ident ),* $(,)?) => {
         /// Writes the selected fields of the flow as members, each
         /// preceded by a comma.
         #[inline(always)]

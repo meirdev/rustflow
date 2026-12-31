@@ -49,72 +49,44 @@ impl FlowType {
 macro_rules! for_each_flow_field {
     ($callback:ident) => {
         $callback! {
-            flow_type: Protocol required,
-            time_received_ns: Timestamp required,
-            sampler_address: Ip required,
-            sequence_num: U32 required,
-            sampling_rate: U32 optional,
-            time_flow_start_ns: Timestamp optional,
-            time_flow_end_ns: Timestamp optional,
-            bytes: U64 optional,
-            packets: U64 optional,
-            src_addr: Ip optional,
-            dst_addr: Ip optional,
-            src_mac: Mac optional,
-            dst_mac: Mac optional,
-            etype: U16 optional,
-            proto: U8 optional,
-            src_port: U16 optional,
-            dst_port: U16 optional,
-            in_if: U32 optional,
-            out_if: U32 optional,
-            ip_tos: U8 optional,
-            ip_ttl: U8 optional,
-            tcp_flags: U16 optional,
-            icmp_type: U8 optional,
-            icmp_code: U8 optional,
-            ipv6_flow_label: U32 optional,
-            fragment_id: U32 optional,
-            fragment_offset: U16 optional,
-            src_as: U32 optional,
-            dst_as: U32 optional,
-            next_hop: Ip optional,
-            src_net: U8 optional,
-            dst_net: U8 optional,
-            bgp_next_hop: Ip optional,
-            src_vlan: U16 optional,
-            dst_vlan: U16 optional,
-            observation_domain_id: U32 optional,
-            forwarding_status: U32 optional,
+            flow_type: FlowType required,
+            time_received_ns: i64 required,
+            sampler_address: IpAddr required,
+            sequence_num: u32 required,
+            sampling_rate: u32 optional,
+            time_flow_start_ns: i64 optional,
+            time_flow_end_ns: i64 optional,
+            bytes: u64 optional,
+            packets: u64 optional,
+            src_addr: IpAddr optional,
+            dst_addr: IpAddr optional,
+            src_mac: MacAddress optional,
+            dst_mac: MacAddress optional,
+            etype: u16 optional,
+            proto: u8 optional,
+            src_port: u16 optional,
+            dst_port: u16 optional,
+            in_if: u32 optional,
+            out_if: u32 optional,
+            ip_tos: u8 optional,
+            ip_ttl: u8 optional,
+            tcp_flags: u16 optional,
+            icmp_type: u8 optional,
+            icmp_code: u8 optional,
+            ipv6_flow_label: u32 optional,
+            fragment_id: u32 optional,
+            fragment_offset: u16 optional,
+            src_as: u32 optional,
+            dst_as: u32 optional,
+            next_hop: IpAddr optional,
+            src_net: u8 optional,
+            dst_net: u8 optional,
+            bgp_next_hop: IpAddr optional,
+            src_vlan: u16 optional,
+            dst_vlan: u16 optional,
+            observation_domain_id: u32 optional,
+            forwarding_status: u32 optional,
         }
-    };
-}
-
-/// The Rust type of a field type in [`for_each_flow_field`].
-macro_rules! flow_field_type {
-    (Protocol) => {
-        FlowType
-    };
-    (Timestamp) => {
-        i64
-    };
-    (U8) => {
-        u8
-    };
-    (U16) => {
-        u16
-    };
-    (U32) => {
-        u32
-    };
-    (U64) => {
-        u64
-    };
-    (Ip) => {
-        IpAddr
-    };
-    (Mac) => {
-        MacAddress
     };
 }
 
@@ -145,15 +117,15 @@ macro_rules! define_common_flow {
     (@field [$($field:tt)*] [$($param:tt)*] [$($init:tt)*]
         $name:ident: $type:ident required, $($rest:tt)*) => {
         define_common_flow!(@field
-            [$($field)* pub $name: flow_field_type!($type),]
-            [$($param)* $name: flow_field_type!($type),]
+            [$($field)* pub $name: $type,]
+            [$($param)* $name: $type,]
             [$($init)* $name,]
             $($rest)*);
     };
     (@field [$($field:tt)*] [$($param:tt)*] [$($init:tt)*]
         $name:ident: $type:ident optional, $($rest:tt)*) => {
         define_common_flow!(@field
-            [$($field)* pub $name: Option<flow_field_type!($type)>,]
+            [$($field)* pub $name: Option<$type>,]
             [$($param)*]
             [$($init)* $name: None,]
             $($rest)*);
@@ -167,7 +139,7 @@ macro_rules! define_common_flow {
 for_each_flow_field!(define_common_flow);
 
 macro_rules! define_field_names {
-    ($( $name:ident : $kind:ident $presence:ident ),* $(,)?) => {
+    ($( $name:ident : $type:ident $presence:ident ),* $(,)?) => {
         impl CommonFlow {
             /// The names of the fields, in order.
             pub const FIELD_NAMES: &[&str] = &[$( stringify!($name), )*];
@@ -188,7 +160,7 @@ macro_rules! serialize_common_flow {
             $map.serialize_entry(stringify!($name), value)?;
         }
     };
-    ($( $name:ident : $kind:ident $presence:ident ),* $(,)?) => {
+    ($( $name:ident : $type:ident $presence:ident ),* $(,)?) => {
         impl serde::Serialize for CommonFlow {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 use serde::ser::SerializeMap;

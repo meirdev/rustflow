@@ -182,36 +182,36 @@ enum KeySource {
 }
 
 macro_rules! flow_keys {
-    ($( $name:ident : $kind:ident $presence:ident ),* $(,)?) => {
-        flow_keys!(@keys [] $( $name : $kind $presence, )*);
+    ($( $name:ident : $type:ident $presence:ident ),* $(,)?) => {
+        flow_keys!(@keys [] $( $name : $type $presence, )*);
     };
-    (@keys [$($acc:tt)*] $name:ident : Protocol $presence:ident, $($rest:tt)*) => {
+    (@keys [$($acc:tt)*] $name:ident : FlowType $presence:ident, $($rest:tt)*) => {
         flow_keys!(@keys [$($acc)*] $($rest)*);
     };
-    (@keys [$($acc:tt)*] $name:ident : Timestamp $presence:ident, $($rest:tt)*) => {
+    (@keys [$($acc:tt)*] $name:ident : i64 $presence:ident, $($rest:tt)*) => {
         flow_keys!(@keys [$($acc)*] $($rest)*);
     };
-    (@keys [$($acc:tt)*] $name:ident : Mac $presence:ident, $($rest:tt)*) => {
+    (@keys [$($acc:tt)*] $name:ident : MacAddress $presence:ident, $($rest:tt)*) => {
         flow_keys!(@keys [$($acc)*] $($rest)*);
     };
-    (@keys [$($acc:tt)*] $name:ident : Ip required, $($rest:tt)*) => {
+    (@keys [$($acc:tt)*] $name:ident : IpAddr required, $($rest:tt)*) => {
         flow_keys!(@keys [$($acc)*
             (stringify!($name), Kind::Address, |flow| Some(Key::Ip(flow.$name))),
         ] $($rest)*);
     };
-    (@keys [$($acc:tt)*] $name:ident : Ip optional, $($rest:tt)*) => {
+    (@keys [$($acc:tt)*] $name:ident : IpAddr optional, $($rest:tt)*) => {
         flow_keys!(@keys [$($acc)*
             (stringify!($name), Kind::Address, |flow| flow.$name.map(Key::Ip)),
         ] $($rest)*);
     };
-    (@keys [$($acc:tt)*] $name:ident : $kind:ident optional, $($rest:tt)*) => {
+    (@keys [$($acc:tt)*] $name:ident : $type:ident optional, $($rest:tt)*) => {
         flow_keys!(@keys [$($acc)*
             (stringify!($name), Kind::Unsigned, |flow| {
                 flow.$name.map(|value| Key::Number(value.into()))
             }),
         ] $($rest)*);
     };
-    (@keys [$($acc:tt)*] $name:ident : $kind:ident required, $($rest:tt)*) => {
+    (@keys [$($acc:tt)*] $name:ident : $type:ident required, $($rest:tt)*) => {
         flow_keys!(@keys [$($acc)*
             (stringify!($name), Kind::Unsigned, |flow| Some(Key::Number(flow.$name.into()))),
         ] $($rest)*);

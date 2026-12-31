@@ -24,7 +24,7 @@ macro_rules! field {
 }
 
 macro_rules! flow_fields {
-    ($( $name:ident : $kind:ident $presence:ident ),* $(,)?) => {
+    ($( $name:ident : $type:ident $presence:ident ),* $(,)?) => {
         /// Writes the selected fields of the flow, each followed by a
         /// comma.
         #[inline(always)]
@@ -61,25 +61,32 @@ fn write_field(record: &mut Vec<u8>, value: &str) {
 
 impl Csv {
     pub fn start(schema: &Schema, out: &mut Vec<u8>) -> Self {
+        let start = out.len();
         for name in schema.names() {
             write_field(out, name);
         }
-        end_record(out);
+        end_record(out, start);
         Self {
             schema: schema.clone(),
         }
     }
 }
 
-/// Replaces the comma after the last field with the line end.
-fn end_record(record: &mut [u8]) {
-    if let Some(last) = record.last_mut() {
+/// Replaces the comma after the last field of the record at `start` with
+/// the line end.
+fn end_record(out: &mut Vec<u8>, start: usize) {
+    if out[start..] == *b"," {
+        // The only field is empty, and readers skip a blank line.
+        out.splice(start..start, *b"\"\"");
+    }
+    if let Some(last) = out.last_mut() {
         *last = b'\n';
     }
 }
 
 impl Encoder for Csv {
     fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>], out: &mut Vec<u8>) {
+        let start = out.len();
         self.schema
             .with_flow(|selected| write_flow(out, flow, selected));
         for field in self.schema.added() {
@@ -93,6 +100,6 @@ impl Encoder for Csv {
                 None => out.push(b','),
             }
         }
-        end_record(out);
+        end_record(out, start);
     }
 }

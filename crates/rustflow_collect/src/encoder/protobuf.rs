@@ -92,7 +92,7 @@ macro_rules! field {
 }
 
 macro_rules! flow_fields {
-    ($( $name:ident : $kind:ident $presence:ident ),* $(,)?) => {
+    ($( $name:ident : $type:ident $presence:ident ),* $(,)?) => {
         /// Appends the selected fields of the flow, numbered from 1 in
         /// their order as in `rustflow.proto`.
         #[inline(always)]
