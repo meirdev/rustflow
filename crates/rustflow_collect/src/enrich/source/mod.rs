@@ -8,13 +8,13 @@ use std::fs::File;
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
+use anyhow::{Result, bail};
 pub use exact::ExactTable;
 pub use mmdb::MmdbSource;
 pub use prefix::PrefixTable;
 
-use crate::enrich::config::{Origin, SourceConfig, SourceFormat};
+use crate::enrich::config::{SourceConfig, SourceFormat};
 use crate::enrich::key::Key;
-use crate::enrich::{Error, Result};
 use crate::field::Value;
 
 /// What a table holds for a key: a value for each of its columns, or
@@ -42,34 +42,26 @@ pub trait Source: Send + Sync {
 
 /// Loads the source. Setting `cancel` gives up on a command still running.
 pub fn open(config: &SourceConfig, cancel: &AtomicBool) -> Result<Box<dyn Source>> {
-    let columns = config.columns();
-
-    match (config.format(), config.origin()) {
-        (
-            SourceFormat::Csv {
-                key_columns,
-                lookup,
-            },
-            Origin::File(path),
-        ) => csv::open(path, File::open(path)?, key_columns, lookup, columns),
-        (
-            SourceFormat::Csv {
-                key_columns,
-                lookup,
-            },
-            Origin::Command { program, timeout },
-        ) => command::read(Command::new(program), *timeout, cancel, |output| {
-            let source = csv::open(program, output, key_columns, lookup, columns)?;
+    let SourceConfig { path, columns, .. } = config;
+    match &config.format {
+        SourceFormat::Mmdb => Ok(Box::new(MmdbSource::open(path, columns)?)),
+        SourceFormat::Csv {
+            lookup,
+            key_columns,
+            command_timeout: None,
+        } => csv::open(path, File::open(path)?, *lookup, key_columns, columns),
+        SourceFormat::Csv {
+            lookup,
+            key_columns,
+            command_timeout: Some(timeout),
+        } => command::read(Command::new(path), *timeout, cancel, |output| {
+            let source = csv::open(path, output, *lookup, key_columns, columns)?;
             // A script that ignores a failed step still exits successfully,
             // and would replace a good table with an empty one.
             if source.len() == 0 {
-                return Err(Error::Data("Command printed no rows".into()));
+                bail!("Command printed no rows");
             }
             Ok(source)
         }),
-        (SourceFormat::Mmdb, Origin::File(path)) => Ok(Box::new(MmdbSource::open(path, columns)?)),
-        (SourceFormat::Mmdb, Origin::Command { .. }) => {
-            Err(Error::Config("A command supports only CSV".into()))
-        }
     }
 }

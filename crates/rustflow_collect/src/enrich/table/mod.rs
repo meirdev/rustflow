@@ -2,16 +2,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use anyhow::Result;
 use log::error;
 
 pub mod metrics;
-pub mod reload;
 
 use metrics::{SourceMetrics, TableMetrics};
-pub use reload::ReloadPolicy;
-use reload::{ReloadDriver, ReloadEvent, ReloadGuard};
 
-use crate::enrich::{Result, Source, SourceConfig, source};
+use crate::enrich::{Source, SourceConfig, source};
+use crate::reload::{ReloadDriver, ReloadEvent, ReloadGuard};
 
 struct Shared {
     config: SourceConfig,
@@ -45,7 +44,7 @@ impl Shared {
                 self.metrics.reload_failures_total.inc();
                 error!(
                     "Failed to reload {}: {error}; keeping the rows in use",
-                    self.config.source().display()
+                    self.config.path.display()
                 );
             }
         }
@@ -70,10 +69,10 @@ pub struct Table {
 impl Table {
     /// Loads the table. Setting `stop` gives up on a command still running.
     pub fn new(config: SourceConfig, metrics: &TableMetrics, stop: &AtomicBool) -> Result<Self> {
-        let driver = ReloadDriver::new(config.source(), config.reload())?;
+        let driver = ReloadDriver::new(&config.path, config.reload)?;
         let source = source::open(&config, stop)?;
         let shared = Arc::new(Shared {
-            metrics: metrics.for_source(&config.source().display().to_string()),
+            metrics: metrics.for_source(&config.path.display().to_string()),
             config,
             source: RwLock::new(Arc::from(source)),
             cancel: AtomicBool::new(false),
@@ -86,7 +85,7 @@ impl Table {
                 worker_shared.metrics.watcher_failures_total.inc();
                 error!(
                     "Watcher error on {}: {message}",
-                    worker_shared.config.source().display()
+                    worker_shared.config.path.display()
                 );
             }
         })?;

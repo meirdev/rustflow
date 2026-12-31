@@ -2,12 +2,12 @@ use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;
 
+use anyhow::{Result, anyhow, bail};
 use log::warn;
 
 use super::{ExactTable, PrefixTable, Row, Source};
-use crate::enrich::config::CsvLookup;
+use crate::enrich::config::Lookup;
 use crate::enrich::key::Key;
-use crate::enrich::{Error, Result};
 use crate::field::{Kind, Value};
 
 /// The error is what is wrong with a cell; the caller adds the line.
@@ -17,17 +17,16 @@ type CellResult<T> = std::result::Result<T, String>;
 pub fn open(
     name: &Path,
     input: impl Read,
-    key_columns: &[String],
-    lookup: &CsvLookup,
+    lookup: Lookup,
+    key_columns: &[(String, Kind)],
     columns: &[(String, Kind)],
 ) -> Result<Box<dyn Source>> {
     Ok(match lookup {
-        CsvLookup::Exact(key_kinds) => {
+        Lookup::Exact => {
             let mut table = ExactTable::default();
             read(name, input, key_columns, columns, |keys, row| {
-                let keys = keys.iter().zip(key_columns).zip(key_kinds);
-                let key = keys
-                    .map(|((cell, column), kind)| {
+                let key = (keys.iter().zip(key_columns))
+                    .map(|(cell, (column, kind))| {
                         let key = value_of(cell, *kind).as_ref().and_then(Key::of);
                         key.ok_or_else(|| wrong_cell(cell, column, describe(*kind)))
                     })
@@ -36,11 +35,11 @@ pub fn open(
             })?;
             Box::new(table)
         }
-        CsvLookup::Prefix => {
+        Lookup::Prefix => {
             let mut table = PrefixTable::default();
             read(name, input, key_columns, columns, |keys, row| {
                 let net = keys[0].parse().map_err(|_| {
-                    wrong_cell(keys[0], &key_columns[0], "a prefix like 192.0.2.0/24")
+                    wrong_cell(keys[0], &key_columns[0].0, "a prefix like 192.0.2.0/24")
                 })?;
                 Ok(table.insert(net, row))
             })?;
@@ -54,7 +53,7 @@ pub fn open(
 fn read(
     name: &Path,
     input: impl Read,
-    key_columns: &[String],
+    key_columns: &[(String, Kind)],
     columns: &[(String, Kind)],
     mut insert: impl FnMut(&[&str], Row) -> CellResult<bool>,
 ) -> Result<()> {
@@ -69,30 +68,18 @@ fn read(
 
     let mut seen = HashSet::new();
     if headers.iter().any(|h| h.is_empty() || !seen.insert(h)) {
-        return Err(Error::Data(
-            "CSV headers must be nonempty and unique".into(),
-        ));
+        bail!("CSV headers must be nonempty and unique");
     }
 
-    let key_indexes = key_columns
-        .iter()
-        .map(|column| {
-            headers
-                .iter()
-                .position(|h| h == column)
-                .ok_or_else(|| Error::Data(format!("CSV key column '{column}' not found")))
-        })
+    let find = |role: &str, column: &String| {
+        (headers.iter().position(|header| header == column))
+            .ok_or_else(|| anyhow!("CSV {role} column '{column}' not found"))
+    };
+    let key_indexes = (key_columns.iter())
+        .map(|(column, _)| find("key", column))
         .collect::<Result<Vec<_>>>()?;
-
-    let column_indexes = columns
-        .iter()
-        .map(|(column, kind)| {
-            let index = headers
-                .iter()
-                .position(|h| h == column)
-                .ok_or_else(|| Error::Data(format!("CSV field column '{column}' not found")))?;
-            Ok((index, column, *kind))
-        })
+    let column_indexes = (columns.iter())
+        .map(|(column, kind)| Ok((find("field", column)?, column, *kind)))
         .collect::<Result<Vec<_>>>()?;
 
     let mut repeated = 0;
@@ -101,7 +88,7 @@ fn read(
     for result in reader.records() {
         let record = result?;
         let line = record.position().map_or(0, |position| position.line());
-        let at_line = |error: String| Error::Data(format!("line {line}: {error}"));
+        let at_line = |error: String| anyhow!("line {line}: {error}");
 
         let cell = |i: usize| record.get(i).unwrap_or_default().trim();
 
@@ -155,7 +142,7 @@ fn describe(kind: Kind) -> &'static str {
 }
 
 /// A cell as a column of `kind` holds it; `None` when it is not of that
-/// kind, or the kind is not one a table column can have.
+/// kind.
 fn value_of(cell: &str, kind: Kind) -> Option<Value<'static>> {
     Some(match kind {
         Kind::Unsigned => Value::Unsigned(cell.parse().ok()?),
@@ -165,11 +152,7 @@ fn value_of(cell: &str, kind: Kind) -> Option<Value<'static>> {
         Kind::Timestamp => Value::Timestamp(cell.parse().ok()?),
         Kind::Text => Value::Text(cell.to_owned().into()),
         Kind::Address => Value::Address(cell.parse().ok()?),
-        Kind::Mac
-        | Kind::Octets
-        | Kind::Unsigned8
-        | Kind::Unsigned16
-        | Kind::Unsigned32
-        | Kind::FlowType => return None,
+        // Not the kinds a table column can have.
+        _ => return None,
     })
 }

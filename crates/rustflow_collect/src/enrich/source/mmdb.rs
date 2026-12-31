@@ -1,6 +1,7 @@
 use std::fmt;
 use std::path::Path;
 
+use anyhow::{Result, bail};
 use arrayvec::ArrayVec;
 use log::warn;
 use maxminddb::{PathElement, Reader};
@@ -10,7 +11,6 @@ use serde_json::Value as Json;
 
 use super::Source;
 use crate::enrich::key::Key;
-use crate::enrich::{Error, Result};
 use crate::field::{Kind, Value};
 
 /// How deep in a record a column can be, so that its path is built without
@@ -57,9 +57,7 @@ impl MmdbSource {
             .map(|(column, kind)| {
                 let path: Vec<_> = column.split('.').map(Step::parse).collect();
                 if path.len() > MAX_DEPTH {
-                    return Err(Error::Config(format!(
-                        "Column '{column}' is more than {MAX_DEPTH} levels deep"
-                    )));
+                    bail!("Column '{column}' is more than {MAX_DEPTH} levels deep");
                 }
                 Ok((path, *kind))
             })

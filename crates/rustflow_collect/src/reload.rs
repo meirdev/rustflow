@@ -1,21 +1,46 @@
+//! Loading a file again: at an interval, or when it changes.
+
 use std::path::Path;
+use std::str::FromStr;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use anyhow::{Context, Error, Result, anyhow, bail};
 use notify_debouncer_full::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
+use rustflow_core::duration;
 
-use crate::enrich::{Error, Result};
+const MIN_INTERVAL: Duration = Duration::from_secs(10);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Saving a file is several changes; they count as one once none has come
+/// for this long.
+const DEBOUNCE: Duration = Duration::from_millis(250);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReloadPolicy {
-    #[default]
     Never,
     Interval(Duration),
-    Watch {
-        debounce: Duration,
-    },
+    Watch,
+}
+
+impl FromStr for ReloadPolicy {
+    type Err = Error;
+
+    fn from_str(value: &str) -> Result<Self> {
+        Ok(match value {
+            "never" => Self::Never,
+            "watch" => Self::Watch,
+            _ => {
+                let interval = duration::parse(value)
+                    .map_err(|e| anyhow!("Invalid reload duration '{value}': {e}"))?;
+                if interval < MIN_INTERVAL {
+                    bail!("Reload interval '{value}' must be at least {MIN_INTERVAL:?}");
+                }
+                Self::Interval(interval)
+            }
+        })
+    }
 }
 
 type Watcher = Debouncer<RecommendedWatcher, RecommendedCache>;
@@ -39,7 +64,7 @@ impl ReloadDriver {
         let (tx, rx) = mpsc::channel();
 
         let watcher = match policy {
-            ReloadPolicy::Watch { debounce } => Some(watcher(path, debounce, tx.clone())?),
+            ReloadPolicy::Watch => Some(watcher(path, tx.clone())?),
             _ => None,
         };
 
@@ -92,10 +117,8 @@ fn next(policy: ReloadPolicy, rx: &Receiver<ReloadEvent>) -> Option<ReloadEvent>
     }
 }
 
-fn watcher(path: &Path, debounce: Duration, tx: Sender<ReloadEvent>) -> Result<Watcher> {
-    let filename = path
-        .file_name()
-        .ok_or_else(|| Error::Config("Source must name a file".into()))?;
+fn watcher(path: &Path, tx: Sender<ReloadEvent>) -> Result<Watcher> {
+    let filename = path.file_name().context("Source must name a file")?;
 
     // Watch the parent to survive atomic replacement of the source file.
     let parent = path
@@ -105,7 +128,7 @@ fn watcher(path: &Path, debounce: Duration, tx: Sender<ReloadEvent>) -> Result<W
     let parent = parent.canonicalize()?;
     let target = parent.join(filename);
 
-    let mut watcher = new_debouncer(debounce, None, move |result: DebounceEventResult| {
+    let mut watcher = new_debouncer(DEBOUNCE, None, move |result: DebounceEventResult| {
         let event = match result {
             Ok(events) => {
                 let relevant = events.iter().any(|event| {

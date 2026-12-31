@@ -238,13 +238,14 @@ fn encoder_loop(
                         // chunk's flows and from the tables.
                         let mut row = vec![None; fields];
                         for flow in &flows {
-                            let (own, added) = row
+                            let (known, enriched) =
+                                row.split_at_mut(flow_field::COUNT + extra.len());
+                            let (own, extra_values) = known
                                 .split_first_chunk_mut()
                                 .expect("the flow's own fields are first");
-                            let (extra_values, enriched) = added.split_at_mut(extra.len());
                             flow_field::read(flow, own);
                             extra_field::read(flow, extra, extra_values);
-                            tables.enrich(flow, extra_values, enriched);
+                            tables.enrich(known, enriched);
                             sink.write(&row)?;
                         }
                         written.inc_by(flows.len() as u64);

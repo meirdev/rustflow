@@ -8,6 +8,7 @@ mod ie_mapping;
 mod ingest;
 mod metrics;
 mod pipeline;
+mod reload;
 mod schema;
 mod sink;
 mod text;
@@ -21,14 +22,13 @@ use anyhow::{Context, Result, bail};
 pub use args::CollectArgs;
 use args::InputSource;
 use encoder::Serialization;
-use enrich::config::DEFAULT_DEBOUNCE;
-use enrich::table::reload::{ReloadDriver, ReloadEvent, ReloadGuard, ReloadPolicy};
 use enrich::{EnrichmentEngine, parse_enrich_arg};
 use field::Field;
 use ingest::{Decoding, Feed, Ingest, Shutdown};
 use log::{error, info};
 use pipeline::Pipeline;
 use prometheus_client::metrics::counter::Counter;
+use reload::{ReloadDriver, ReloadEvent, ReloadGuard, ReloadPolicy};
 use rustflow_core::common_flow::ExtraFields;
 use rustflow_core::information_element::Registry;
 use rustflow_detect::{AlertCommand, Detection, Reloader, Rules};
@@ -69,10 +69,7 @@ fn load_rules(path: &Path) -> Result<Rules> {
 /// Reloads the `--detect` rules whenever their file changes. When the new
 /// rules fail to load, the ones in use stay.
 fn watch_rules(path: &Path, reloader: Reloader, failures: Counter) -> Result<ReloadGuard> {
-    let policy = ReloadPolicy::Watch {
-        debounce: DEFAULT_DEBOUNCE,
-    };
-    let driver = ReloadDriver::new(path, policy)
+    let driver = ReloadDriver::new(path, ReloadPolicy::Watch)
         .with_context(|| format!("Failed to watch {}", path.display()))?;
     let path = path.to_path_buf();
     let guard = driver.start("rules-reload", move |event| match event {
@@ -117,7 +114,7 @@ fn load_enrichment(
     for arg in args {
         let config =
             parse_enrich_arg(arg, extra).with_context(|| format!("Invalid --enrich '{arg}'"))?;
-        let source = config.source.source().display().to_string();
+        let source = config.source.path.display().to_string();
         let count = engine
             .add(config, stop)
             .with_context(|| format!("Failed to load enrichment from {source}"))?;

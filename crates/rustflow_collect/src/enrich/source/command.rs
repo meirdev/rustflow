@@ -5,9 +5,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use anyhow::{Result, bail};
 use process_wrap::std::{ChildWrapper, CommandWrap};
-
-use crate::enrich::{Error, Result};
 
 /// How often a wait looks at the limit.
 const POLL: Duration = Duration::from_millis(20);
@@ -38,11 +37,10 @@ pub fn read<T>(
     // tells a failed command from one that printed bad data.
     let status = io::copy(&mut output, &mut io::sink()).and_then(|_| process.wait(&limit))?;
 
-    if status.success() {
-        parsed
-    } else {
-        Err(Error::Command(status))
+    if !status.success() {
+        bail!("Command failed: {status}");
     }
+    parsed
 }
 
 struct Limit<'a> {
@@ -227,7 +225,7 @@ mod tests {
     #[test]
     fn failed_command_discards_its_output() {
         let error = run("printf 'a,b\\n1,2\\n'; exit 3", LONG, false).unwrap_err();
-        assert!(matches!(error, Error::Command(status) if status.code() == Some(3)));
+        assert_eq!(error.to_string(), "Command failed: exit status: 3");
     }
 
     #[test]
@@ -236,10 +234,10 @@ mod tests {
             sh("echo partial; exit 3"),
             LONG,
             &AtomicBool::new(false),
-            |_| Err::<(), _>(Error::Data("bad".into())),
+            |_| -> Result<()> { bail!("bad") },
         )
         .unwrap_err();
-        assert!(matches!(error, Error::Command(_)), "{error}");
+        assert_eq!(error.to_string(), "Command failed: exit status: 3");
     }
 
     #[test]
@@ -250,10 +248,10 @@ mod tests {
             sh("head -c 5000000 /dev/zero"),
             LONG,
             &AtomicBool::new(false),
-            |_| Err::<(), _>(Error::Data("bad".into())),
+            |_| -> Result<()> { bail!("bad") },
         )
         .unwrap_err();
-        assert!(matches!(error, Error::Data(_)), "{error}");
+        assert_eq!(error.to_string(), "bad");
     }
 
     #[test]
@@ -295,6 +293,6 @@ mod tests {
             &AtomicBool::new(false),
             |_| Ok(()),
         );
-        assert!(matches!(result, Err(Error::Io(_))));
+        assert!(result.unwrap_err().is::<io::Error>());
     }
 }
