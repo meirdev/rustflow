@@ -130,7 +130,7 @@ impl Source for UdpSource {
         match self.socket.recv_from(&mut self.buffer) {
             Ok((length, from)) => Ok(Recv::Datagram(Datagram {
                 payload: &self.buffer[..length],
-                from,
+                from: canonical(from),
                 received: Timestamp::now(),
                 now: Instant::now(),
             })),
@@ -153,5 +153,35 @@ impl Source for UdpSource {
             }
             Err(error) => Err(error),
         }
+    }
+}
+
+/// An IPv4 exporter heard on a dual-stack socket comes as an IPv4-mapped
+/// IPv6 address; it is the same exporter as when heard over IPv4.
+pub(super) fn canonical(from: SocketAddr) -> SocketAddr {
+    SocketAddr::new(from.ip().to_canonical(), from.port())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::*;
+
+    #[test]
+    fn an_ipv4_sender_to_a_dual_stack_socket_has_its_ipv4_address() {
+        let mut source = UdpSource::bind("[::]:0")
+            .and_then(|source| source.with_read_timeout(Some(Duration::from_secs(5))))
+            .unwrap();
+        let port = source.socket().local_addr().unwrap().port();
+        let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        sender
+            .send_to(b"flows", (Ipv4Addr::LOCALHOST, port))
+            .unwrap();
+
+        let Recv::Datagram(datagram) = source.recv().unwrap() else {
+            panic!("no datagram came");
+        };
+        assert_eq!(datagram.from, sender.local_addr().unwrap());
     }
 }

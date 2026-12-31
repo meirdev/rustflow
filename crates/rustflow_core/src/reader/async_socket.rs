@@ -12,7 +12,7 @@ use socket2::SockRef;
 use tokio::io::ReadBuf;
 use tokio::net::{ToSocketAddrs, UdpSocket};
 
-use super::source::{Datagram, MAX_DATAGRAM};
+use super::source::{Datagram, MAX_DATAGRAM, canonical};
 use super::{
     Batch, NetflowProcessor, Processor, Raw, Read, SflowProcessor, item, queue_flows, read_batch,
     read_packet,
@@ -131,7 +131,7 @@ impl<P: Processor> AsyncReader<P> {
     fn poll_recv(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<(usize, SocketAddr)>> {
         let mut buffer = ReadBuf::new(&mut self.buffer);
         let from = ready!(self.socket.poll_recv_from(cx, &mut buffer))?;
-        Poll::Ready(Ok((buffer.filled().len(), from)))
+        Poll::Ready(Ok((buffer.filled().len(), canonical(from))))
     }
 }
 
@@ -172,5 +172,32 @@ fn datagram(payload: &[u8], from: SocketAddr) -> Datagram<'_> {
         from,
         received: Timestamp::now(),
         now: Instant::now(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+    use std::time::Duration;
+
+    use tokio::time::timeout;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn an_ipv4_sender_to_a_dual_stack_socket_has_its_ipv4_address() {
+        let mut reader = AsyncNetflowReader::bind("[::]:0").await.unwrap();
+        let port = reader.socket().local_addr().unwrap().port();
+        let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        sender
+            .send_to(b"flows", (Ipv4Addr::LOCALHOST, port))
+            .await
+            .unwrap();
+
+        let read = timeout(Duration::from_secs(5), reader.read_datagram()).await;
+        let Read::Malformed { from, .. } = read.unwrap().unwrap() else {
+            panic!("it is no flow datagram");
+        };
+        assert_eq!(from, sender.local_addr().unwrap());
     }
 }

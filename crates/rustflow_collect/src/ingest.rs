@@ -156,13 +156,7 @@ impl Feed {
             self.failing = false;
         }
         match received {
-            Ok(Recv::Datagram(datagram)) => Ok(Recv::Datagram(Datagram {
-                from: canonical(datagram.from),
-                ..datagram
-            })),
-            Ok(other) => Ok(other),
-            Err(e) if self.ends_on_error => Err(e),
-            Err(e) => {
+            Err(e) if !self.ends_on_error => {
                 if !self.failing {
                     error!("Failed to receive on {}: {e}", self.name);
                     self.failing = true;
@@ -172,6 +166,7 @@ impl Feed {
                 thread::sleep(CHUNK_FLUSH_TIMEOUT);
                 Ok(Recv::Timeout)
             }
+            received => received,
         }
     }
 
@@ -363,12 +358,6 @@ impl Ingest {
         }
         Ok(())
     }
-}
-
-/// An IPv4 exporter heard on a dual-stack socket comes as an IPv4-mapped
-/// IPv6 address; it is the same exporter as when heard over IPv4.
-fn canonical(from: SocketAddr) -> SocketAddr {
-    SocketAddr::new(from.ip().to_canonical(), from.port())
 }
 
 #[cfg(test)]
