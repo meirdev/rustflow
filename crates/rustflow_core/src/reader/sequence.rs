@@ -3,14 +3,6 @@ use std::time::{Duration, Instant};
 
 use crate::timed_map::BoundedTimedMap;
 
-const MAX_STREAMS: usize = 16_384;
-const STREAM_TTL: Duration = Duration::from_mins(30);
-
-/// How many of the oldest streams make room for a new one. Finding them means
-/// looking at every stream, too slow to do for each datagram of an exporter
-/// that sends every one from another port.
-const STREAM_EVICTION: usize = MAX_STREAMS / 16;
-
 /// The most that is taken for lost. A number further ahead is that of an
 /// exporter that restarted, often from zero and so around the wrap at 2^32.
 const MAX_MISSING: u32 = 1 << 24;
@@ -110,15 +102,20 @@ impl Stream {
     }
 }
 
-impl<K: Hash + Eq + Clone> Default for Sequences<K> {
-    fn default() -> Self {
+impl<K: Hash + Eq + Clone> Sequences<K> {
+    /// Follows `capacity` streams at most, each for `ttl` after its last
+    /// datagram.
+    pub(super) fn new(capacity: usize, ttl: Duration) -> Self {
+        // A sixteenth of the streams, the oldest, make room for a new one.
+        // Finding them means looking at every stream, too slow to do for
+        // each datagram of an exporter that sends every one from another
+        // port.
+        let eviction = capacity.div_ceil(16);
         Self {
-            streams: BoundedTimedMap::new(MAX_STREAMS, STREAM_TTL).with_eviction(STREAM_EVICTION),
+            streams: BoundedTimedMap::new(capacity, ttl).with_eviction(eviction),
         }
     }
-}
 
-impl<K: Hash + Eq + Clone> Sequences<K> {
     /// `step` is how far the datagram moves its stream's number on, `None`
     /// when that cannot be told.
     pub(super) fn observe(
@@ -140,7 +137,7 @@ mod tests {
 
     fn observe(datagrams: &[(u32, Option<u32>)]) -> Vec<Sequence> {
         let now = Instant::now();
-        let mut sequences = Sequences::default();
+        let mut sequences = Sequences::new(8, Duration::from_mins(30));
         datagrams
             .iter()
             .map(|&(number, step)| sequences.observe((), number, step, now))
@@ -241,7 +238,7 @@ mod tests {
     #[test]
     fn streams_are_counted_apart() {
         let now = Instant::now();
-        let mut sequences = Sequences::default();
+        let mut sequences = Sequences::new(8, Duration::from_mins(30));
         sequences.observe("a", 0, Some(1), now);
         sequences.observe("b", 50, Some(1), now);
         assert_eq!(sequences.observe("a", 1, Some(1), now), Sequence::InOrder);
