@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 
-use super::ReadError;
 use super::sequence::{Sequence, Sequences};
+use super::{Datagram, ReadError};
 use crate::common_flow::{
     CommonFlow, ExporterOptions, ExtraFields, FlowType, from_ipfix, from_netflow_v5,
     from_netflow_v9, from_sflow_v5,
@@ -24,44 +24,28 @@ const MAX_EXPORTERS: usize = 4096;
 pub trait Processor {
     type Packet;
 
-    fn parse(
-        &mut self,
-        from: SocketAddr,
-        payload: &[u8],
-        now: Instant,
-    ) -> Result<Self::Packet, ReadError>;
+    /// The packet of a datagram, and what it holds. Its sequence number is
+    /// followed here, so datagrams are to be parsed once each, in the
+    /// order they were received.
+    fn parse(&mut self, datagram: &Datagram<'_>) -> Result<(Self::Packet, Summary), ReadError>;
 
+    /// Adds to `flows` those of `packet`, which is the datagram's.
     fn convert(
         &mut self,
-        from: SocketAddr,
+        datagram: &Datagram<'_>,
         packet: &Self::Packet,
-        received_ns: i64,
-        now: Instant,
         flows: &mut Vec<CommonFlow>,
     );
-
-    /// What a packet holds. Its [`Summary::sequence`] is not known here;
-    /// [`sequence`](Self::sequence) tells it.
-    fn summary(packet: &Self::Packet) -> Summary;
-
-    /// Where the packet's sequence number stands in its stream, which the
-    /// packet then moves on: to be asked once for each packet received, in
-    /// the order they were.
-    fn sequence(&mut self, from: SocketAddr, packet: &Self::Packet, now: Instant) -> Sequence;
 
     /// Parses a datagram and adds its flows to `flows`, in one step.
     fn process(
         &mut self,
-        from: SocketAddr,
-        payload: &[u8],
-        received: Timestamp,
-        now: Instant,
+        datagram: &Datagram<'_>,
         flows: &mut Vec<CommonFlow>,
     ) -> Result<Summary, ReadError> {
-        let packet = self.parse(from, payload, now)?;
-        self.convert(from, &packet, nanoseconds(received), now, flows);
-        let sequence = self.sequence(from, &packet, now);
-        Ok(Self::summary(&packet).with_sequence(sequence))
+        let (packet, summary) = self.parse(datagram)?;
+        self.convert(datagram, &packet, flows);
+        Ok(summary)
     }
 }
 
@@ -314,12 +298,10 @@ impl Default for NetflowProcessor {
 impl Processor for NetflowProcessor {
     type Packet = NetflowPacket;
 
-    fn parse(
-        &mut self,
-        from: SocketAddr,
-        payload: &[u8],
-        now: Instant,
-    ) -> Result<NetflowPacket, ReadError> {
+    fn parse(&mut self, datagram: &Datagram<'_>) -> Result<(NetflowPacket, Summary), ReadError> {
+        let Datagram {
+            payload, from, now, ..
+        } = *datagram;
         let version = match *payload {
             [high, low, ..] => u16::from_be_bytes([high, low]),
             _ => return Err(ReadError::Truncated),
@@ -345,18 +327,28 @@ impl Processor for NetflowProcessor {
             ),
             version => return Err(ReadError::UnknownVersion(version.into())),
         };
-        packet.map_err(|error| ReadError::Parse { flow_type, error })
+        let packet = packet.map_err(|error| ReadError::Parse { flow_type, error })?;
+
+        let (stream, number, step) = packet.sequence();
+        // Each source port is a stream of its own, with or without
+        // `per_port`: IPFIX numbers the records of one UDP session
+        // (RFC 7011 section 3.1).
+        let sequence = self.sequences.observe((from, stream), number, step, now);
+        let summary = Summary::new(packet.flow_type(), packet.flow_count())
+            .with_undecoded_sets(packet.undecoded_sets())
+            .with_sequence(sequence);
+        Ok((packet, summary))
     }
 
     fn convert(
         &mut self,
-        from: SocketAddr,
+        datagram: &Datagram<'_>,
         packet: &NetflowPacket,
-        received_ns: i64,
-        now: Instant,
         flows: &mut Vec<CommonFlow>,
     ) {
+        let Datagram { from, now, .. } = *datagram;
         let address = from.ip();
+        let received_ns = nanoseconds(datagram.received);
         match packet {
             NetflowPacket::V5(packet) => {
                 flows.extend(from_netflow_v5(packet, address, received_ns));
@@ -372,19 +364,6 @@ impl Processor for NetflowProcessor {
                 from_ipfix(packet, address, received_ns, options, extra, now, flows);
             }
         }
-    }
-
-    fn summary(packet: &NetflowPacket) -> Summary {
-        Summary::new(packet.flow_type(), packet.flow_count())
-            .with_undecoded_sets(packet.undecoded_sets())
-    }
-
-    fn sequence(&mut self, from: SocketAddr, packet: &NetflowPacket, now: Instant) -> Sequence {
-        let (stream, number, step) = packet.sequence();
-        // Each source port is a stream of its own, with or without
-        // `per_port`: IPFIX numbers the records of one UDP session
-        // (RFC 7011 section 3.1).
-        self.sequences.observe((from, stream), number, step, now)
     }
 }
 
@@ -450,55 +429,45 @@ struct SflowStream {
 impl Processor for SflowProcessor {
     type Packet = SflowPacket;
 
-    fn parse(
-        &mut self,
-        _from: SocketAddr,
-        payload: &[u8],
-        _now: Instant,
-    ) -> Result<SflowPacket, ReadError> {
+    fn parse(&mut self, datagram: &Datagram<'_>) -> Result<(SflowPacket, Summary), ReadError> {
+        let payload = datagram.payload;
         let version = match *payload {
             [a, b, c, d, ..] => u32::from_be_bytes([a, b, c, d]),
             _ => return Err(ReadError::Truncated),
         };
-        match version {
-            5 => sflow_v5::parse(payload)
-                .map(SflowPacket::V5)
-                .map_err(|error| ReadError::Parse {
-                    flow_type: FlowType::SflowV5,
-                    error,
-                }),
-            version => Err(ReadError::UnknownVersion(version)),
-        }
+        let v5 = match version {
+            5 => sflow_v5::parse(payload).map_err(|error| ReadError::Parse {
+                flow_type: FlowType::SflowV5,
+                error,
+            })?,
+            version => return Err(ReadError::UnknownVersion(version)),
+        };
+
+        let header = &v5.header;
+        let stream = SflowStream {
+            from: exporter_key(datagram.from, self.per_port),
+            agent_address: header.agent_address,
+            sub_agent_id: header.sub_agent_id,
+        };
+        let sequence =
+            (self.sequences).observe(stream, header.sequence_number, Some(1), datagram.now);
+        let packet = SflowPacket::V5(v5);
+        let summary = Summary::new(packet.flow_type(), packet.flow_count())
+            .with_undecoded_samples(packet.undecoded_samples())
+            .with_sequence(sequence);
+        Ok((packet, summary))
     }
 
     fn convert(
         &mut self,
-        _from: SocketAddr,
+        datagram: &Datagram<'_>,
         packet: &SflowPacket,
-        received_ns: i64,
-        _now: Instant,
         flows: &mut Vec<CommonFlow>,
     ) {
+        let received_ns = nanoseconds(datagram.received);
         match packet {
             SflowPacket::V5(packet) => flows.extend(from_sflow_v5(packet, received_ns)),
         }
-    }
-
-    fn summary(packet: &SflowPacket) -> Summary {
-        Summary::new(packet.flow_type(), packet.flow_count())
-            .with_undecoded_samples(packet.undecoded_samples())
-    }
-
-    fn sequence(&mut self, from: SocketAddr, packet: &SflowPacket, now: Instant) -> Sequence {
-        let SflowPacket::V5(packet) = packet;
-        let header = &packet.header;
-        let stream = SflowStream {
-            from: exporter_key(from, self.per_port),
-            agent_address: header.agent_address,
-            sub_agent_id: header.sub_agent_id,
-        };
-        self.sequences
-            .observe(stream, header.sequence_number, Some(1), now)
     }
 }
 

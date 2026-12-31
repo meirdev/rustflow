@@ -13,7 +13,8 @@ use log::{error, info, warn};
 use rustflow_core::common_flow::ExtraFields;
 use rustflow_core::information_element::Registry;
 use rustflow_core::reader::{
-    NetflowProcessor, PcapSource, Processor, ReadError, Recv, SflowProcessor, Source, UdpSource,
+    Datagram, NetflowProcessor, PcapSource, Processor, ReadError, Recv, SflowProcessor, Source,
+    UdpSource,
 };
 use rustflow_detect::{DetectionGone, Probe};
 use serde::Serialize;
@@ -267,16 +268,17 @@ impl Ingest {
                 self.output.flush()?;
                 continue;
             };
-            let from = canonical(datagram.from);
-            let payload = datagram.payload;
+            let datagram = Datagram {
+                from: canonical(datagram.from),
+                ..datagram
+            };
+            let Datagram { from, payload, .. } = datagram;
 
             let processed = match self.decoding.format {
                 // The probe sees no raw packets: `--detect` is refused
                 // without `--format common`.
-                OutputFormat::Raw => match processor.parse(from, payload, datagram.now) {
-                    Ok(packet) => {
-                        let sequence = processor.sequence(from, &packet, datagram.now);
-                        let summary = P::summary(&packet).with_sequence(sequence);
+                OutputFormat::Raw => match processor.parse(&datagram) {
+                    Ok((packet, summary)) => {
                         self.output.push_raw(&packet, summary.flows)?;
                         Ok(summary)
                     }
@@ -289,13 +291,7 @@ impl Ingest {
                     let mut observed = Ok(());
                     let processed = self.output.push(|flows| {
                         let start = flows.len();
-                        let processed = processor.process(
-                            from,
-                            payload,
-                            datagram.received,
-                            datagram.now,
-                            flows,
-                        );
+                        let processed = processor.process(&datagram, flows);
                         if let Some(probe) = &mut self.probe {
                             observed = probe.observe(datagram.received, &flows[start..]);
                         }

@@ -3,9 +3,10 @@
 use std::fmt::Debug;
 use std::time::Instant;
 
+use jiff::Timestamp;
 use libfuzzer_sys::fuzz_target;
 use rustflow_core::information_element::Registry;
-use rustflow_core::reader::{NetflowPacket, NetflowProcessor, Processor};
+use rustflow_core::reader::{Datagram, NetflowPacket, NetflowProcessor, Processor};
 use rustflow_core::{ipfix, netflow_v5, netflow_v9};
 
 /// Not every packet that parses can be written again, but its values are of
@@ -36,28 +37,35 @@ fn assert_same(first: &impl Debug, second: &impl Debug) {
     assert_eq!(format!("{first:?}"), format!("{second:?}"));
 }
 
+fn datagram(payload: &[u8]) -> Datagram<'_> {
+    Datagram {
+        payload,
+        from: ([192, 0, 2, 1], 2055).into(),
+        received: Timestamp::UNIX_EPOCH,
+        now: Instant::now(),
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
     let registry = Registry::iana();
     let mut original = NetflowProcessor::default();
     let mut rewritten = NetflowProcessor::default();
-    let from = ([192, 0, 2, 1], 2055).into();
-    let now = Instant::now();
 
     let mut rest = data;
     while let [high, low, tail @ ..] = rest {
         let length = usize::from(u16::from_be_bytes([*high, *low])).min(tail.len());
-        let (datagram, tail) = tail.split_at(length);
+        let (payload, tail) = tail.split_at(length);
         rest = tail;
 
-        let written = (original.parse(from, datagram, now).ok())
-            .and_then(|packet| Some((encode(&packet, &registry)?, packet)));
+        let written = (original.parse(&datagram(payload)).ok())
+            .and_then(|(packet, _)| Some((encode(&packet, &registry)?, packet)));
         let Some((written, mut packet)) = written else {
             // The second processor still learns what this datagram taught.
-            let _ = rewritten.parse(from, datagram, now);
+            let _ = rewritten.parse(&datagram(payload));
             continue;
         };
-        let again = rewritten
-            .parse(from, &written, now)
+        let (again, _) = rewritten
+            .parse(&datagram(&written))
             .expect("a written packet parses");
         match (&mut packet, &again) {
             // The encoder pads a set to four octets where the message as sent

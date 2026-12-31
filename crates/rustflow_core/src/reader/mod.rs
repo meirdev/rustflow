@@ -251,8 +251,8 @@ fn item<T>(read: io::Result<Read<T>>) -> Option<io::Result<T>> {
 
 fn read_packet<P: Processor>(processor: &mut P, datagram: Datagram<'_>) -> Read<Raw<P::Packet>> {
     let from = datagram.from;
-    match processor.parse(from, datagram.payload, datagram.now) {
-        Ok(packet) => Read::Item(Raw {
+    match processor.parse(&datagram) {
+        Ok((packet, _)) => Read::Item(Raw {
             from,
             received: datagram.received,
             packet,
@@ -270,10 +270,10 @@ fn read_batch<P: Processor>(processor: &mut P, datagram: Datagram<'_>) -> Read<B
         payload,
         from,
         received,
-        now,
+        ..
     } = datagram;
     let mut flows = Vec::new();
-    match processor.process(from, payload, received, now, &mut flows) {
+    match processor.process(&datagram, &mut flows) {
         Ok(summary) => Read::Item(Batch {
             from,
             received,
@@ -294,20 +294,14 @@ fn queue_flows<P: Processor>(
     datagram: Datagram<'_>,
     pending: &mut VecDeque<CommonFlow>,
 ) -> Option<Read<CommonFlow>> {
-    let Datagram {
-        payload,
-        from,
-        received,
-        now,
-    } = datagram;
     // Called once every pending flow is read, so the buffer moves over
     // without a copy.
     let mut flows = Vec::from(std::mem::take(pending));
-    let processed = processor.process(from, payload, received, now, &mut flows);
+    let processed = processor.process(&datagram, &mut flows);
     *pending = VecDeque::from(flows);
     processed.err().map(|error| Read::Malformed {
-        from,
-        length: payload.len(),
+        from: datagram.from,
+        length: datagram.payload.len(),
         error,
     })
 }

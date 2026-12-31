@@ -358,11 +358,17 @@ use std::time::Instant;
 
 use jiff::Timestamp;
 use rustflow_core::common_flow::CommonFlow;
-use rustflow_core::reader::{NetflowProcessor, Processor};
+use rustflow_core::reader::{Datagram, NetflowProcessor, Processor};
 
 fn decode(exporter: SocketAddr, payload: &[u8], processor: &mut NetflowProcessor) {
+    let datagram = Datagram {
+        payload,
+        from: exporter,
+        received: Timestamp::now(),
+        now: Instant::now(),
+    };
     let mut flows: Vec<CommonFlow> = Vec::new();
-    match processor.process(exporter, payload, Timestamp::now(), Instant::now(), &mut flows) {
+    match processor.process(&datagram, &mut flows) {
         Ok(summary) => {
             println!("{}: {} flows", summary.flow_type.name(), summary.flows);
             for flow in flows {
@@ -380,16 +386,17 @@ fn main() {
 ```
 
 Reuse the processor across datagrams so it can keep track of templates,
-exporter options, and sequence numbers. Pass the receive time as a
-`Timestamp` and a monotonic `Instant` for template expiry.
+exporter options, and sequence numbers. A `Datagram` carries the receive time
+as a `Timestamp` and a monotonic `Instant` for template expiry.
 
 By default, the processor identifies exporters by IP address because some
 devices send a single stream from several source ports. Call
 `with_per_port(true)` to include the port in the key, as RFC 7011 specifies
 for IPFIX. `SflowProcessor` uses the same setting for sequence tracking.
 
-`process()` parses the packet, converts it to flows, and checks its sequence
-number. To keep the parsed packet, call `parse()` and `convert()` separately.
+`process()` parses the packet, checks its sequence number, and converts it to
+flows. To keep the parsed packet, call `parse()`, which gives it with its
+summary, and then `convert()`.
 For loss tracking, call `sequence()` once per packet in receive order.
 
 ## Flow fields

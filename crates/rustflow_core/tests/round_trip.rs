@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use rustflow_core::information_element::Registry;
 use rustflow_core::reader::{
-    NetflowPacket, NetflowProcessor, PcapSource, Processor, ReadError, Recv, SflowProcessor, Source,
+    Datagram, NetflowPacket, NetflowProcessor, PcapSource, Processor, ReadError, Recv,
+    SflowProcessor, Source,
 };
 use rustflow_core::{ParseError, ipfix, netflow_v5, netflow_v9, sflow_v5};
 
@@ -79,15 +80,18 @@ fn round_trip_with_templates(directory: &str) {
         let mut rewritten = NetflowProcessor::default();
         let mut source = PcapSource::open(&path).unwrap();
         while let Recv::Datagram(datagram) = source.recv().unwrap() {
-            let (from, now) = (datagram.from, datagram.now);
-            let written = (original.parse(from, datagram.payload, now).ok())
-                .and_then(|packet| Some((encode(&packet, &registry)?, packet)));
+            let written = (original.parse(&datagram).ok())
+                .and_then(|(packet, _)| Some((encode(&packet, &registry)?, packet)));
             let Some((written, mut packet)) = written else {
                 // The second processor still learns what this datagram taught.
-                let _ = rewritten.parse(from, datagram.payload, now);
+                let _ = rewritten.parse(&datagram);
                 continue;
             };
-            let again = rewritten.parse(from, &written, now).unwrap();
+            let written = Datagram {
+                payload: &written,
+                ..datagram
+            };
+            let (again, _) = rewritten.parse(&written).unwrap();
             match (&mut packet, &again) {
                 // The encoder pads a set to four octets where the message as
                 // sent may not have.
@@ -141,9 +145,7 @@ fn written_as_printed(capture: &str) {
     let mut source = PcapSource::open(&path).unwrap();
     let mut packets = 0;
     while let Recv::Datagram(datagram) = source.recv().unwrap() {
-        let packet = processor
-            .parse(datagram.from, datagram.payload, datagram.now)
-            .unwrap();
+        let (packet, _) = processor.parse(&datagram).unwrap();
         assert_eq!(
             encode(&packet, &registry).as_deref(),
             Some(datagram.payload)
@@ -174,7 +176,10 @@ fn errors_have_a_label<P: Processor + Default>(directory: &str) {
             let payload = datagram.payload;
             let cuts = (0..payload.len().min(500)).chain([payload.len()]);
             for length in cuts {
-                let read = processor.parse(datagram.from, &payload[..length], datagram.now);
+                let read = processor.parse(&Datagram {
+                    payload: &payload[..length],
+                    ..datagram
+                });
                 if let Err(ReadError::Parse { error, .. }) = read {
                     assert!(error.label().is_some(), "{} at {length}", path.display());
                     errors += 1;
