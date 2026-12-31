@@ -1,45 +1,12 @@
-use rustflow_core::common_flow::CommonFlow;
-use rustflow_core::for_each_flow_field;
-
 use super::Encoder;
 use crate::field::Value;
-use crate::schema::{FlowFields, Schema};
-use crate::text::Text;
+use crate::schema::Schema;
 
 /// Comma-separated values with a header row: the flow's fields followed by
 /// the fields added to it.
 pub struct Csv {
     schema: Schema,
 }
-
-macro_rules! field {
-    ($record:ident, required, $value:expr) => {
-        $value.write_text($record);
-    };
-    ($record:ident, optional, $value:expr) => {
-        if let Some(value) = $value {
-            value.write_text($record);
-        }
-    };
-}
-
-macro_rules! flow_fields {
-    ($( $name:ident : $type:ident $presence:ident ),* $(,)?) => {
-        /// Writes the selected fields of the flow, each followed by a
-        /// comma.
-        #[inline(always)]
-        fn write_flow(record: &mut Vec<u8>, flow: &CommonFlow, selected: &FlowFields) {
-            let [ $( $name, )* ] = *selected;
-            $(
-                if $name {
-                    field!(record, $presence, &flow.$name);
-                    record.push(b',');
-                }
-            )*
-        }
-    };
-}
-for_each_flow_field!(flow_fields);
 
 /// Writes `value` followed by a comma, quoted when it holds a delimiter, a
 /// quote or a line break.
@@ -85,12 +52,10 @@ fn end_record(out: &mut Vec<u8>, start: usize) {
 }
 
 impl Encoder for Csv {
-    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>], out: &mut Vec<u8>) {
+    fn encode(&mut self, row: &[Option<Value<'_>>], out: &mut Vec<u8>) {
         let start = out.len();
-        self.schema
-            .with_flow(|selected| write_flow(out, flow, selected));
-        for field in self.schema.added() {
-            match field.value(added) {
+        for column in self.schema.columns() {
+            match &row[column.index] {
                 // Only a string can hold what needs quoting.
                 Some(Value::Text(value)) => write_field(out, value),
                 Some(value) => {

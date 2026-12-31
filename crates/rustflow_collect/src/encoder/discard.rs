@@ -1,5 +1,3 @@
-use rustflow_core::common_flow::CommonFlow;
-
 use super::Encoder;
 use crate::field::Value;
 
@@ -7,5 +5,5 @@ use crate::field::Value;
 pub struct Discard;
 
 impl Encoder for Discard {
-    fn encode(&mut self, _: &CommonFlow, _: &[Option<Value<'_>>], _: &mut Vec<u8>) {}
+    fn encode(&mut self, _: &[Option<Value<'_>>], _: &mut Vec<u8>) {}
 }

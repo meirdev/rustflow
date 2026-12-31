@@ -126,6 +126,12 @@ fn value_of(cell: &str, kind: Kind) -> Option<Value<'static>> {
         Kind::Boolean => Value::Boolean(cell.parse().ok()?),
         Kind::Timestamp => Value::Timestamp(cell.parse().ok()?),
         Kind::Text => Value::Text(cell.to_owned().into()),
-        Kind::Address | Kind::Mac | Kind::Octets => return None,
+        Kind::Address
+        | Kind::Mac
+        | Kind::Octets
+        | Kind::Unsigned8
+        | Kind::Unsigned16
+        | Kind::Unsigned32
+        | Kind::FlowType => return None,
     })
 }

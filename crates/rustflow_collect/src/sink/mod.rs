@@ -14,7 +14,6 @@ use jiff::Timestamp;
 use log::warn;
 pub use metrics::OutputMetrics;
 use prometheus_client::metrics::counter::Counter;
-use rustflow_core::common_flow::CommonFlow;
 use stream::Stream;
 use tree::Tree;
 pub use tree::{LEVEL_3_MINUTES, Layout, MAX_PARTITION_LEVEL, Partitioning, TreeConfig};
@@ -116,10 +115,10 @@ impl Sink {
         self.serialization
     }
 
-    /// Writes `flow` with `added`, its value for each of the added fields.
-    pub fn write(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()> {
+    /// Writes a flow: `row` holds its values, at the `index` of each column.
+    pub fn write(&mut self, row: &[Option<Value<'_>>]) -> io::Result<()> {
         let stream = self.target.stream();
-        let written = stream.and_then(|stream| stream.write(flow, added));
+        let written = stream.and_then(|stream| stream.write(row));
         self.observe(written)
     }
 

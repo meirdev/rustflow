@@ -4,9 +4,9 @@
 use std::collections::HashSet;
 
 use anyhow::{Result, bail};
-use rustflow_core::common_flow::CommonFlow;
 
-use crate::field::{Field, Kind, Value};
+use crate::field::{Field, Kind};
+use crate::flow_field;
 
 /// The protobuf field numbers below this are the flow's own fields, now
 /// or later.
@@ -15,36 +15,23 @@ const MAX_NUMBER: u32 = (1 << 29) - 1;
 /// Protobuf keeps these for its implementation.
 const RESERVED_NUMBERS: std::ops::RangeInclusive<u32> = 19_000..=19_999;
 
-/// Whether each of the flow's fields is written, in the order of
-/// `CommonFlow::FIELD_NAMES`.
-pub type FlowFields = [bool; CommonFlow::FIELD_NAMES.len()];
-
-const ALL_FLOW_FIELDS: FlowFields = [true; CommonFlow::FIELD_NAMES.len()];
-
-/// A field added to the flow.
+/// A field that is written.
 #[derive(Debug, Clone)]
-pub struct Added {
+pub struct Column {
     pub name: String,
     pub kind: Kind,
     /// Its protobuf field number.
     pub number: u32,
-    /// Its position among the added fields, whatever the selection.
-    index: usize,
-}
-
-impl Added {
-    /// The field's value among `values`, a flow's value for each of the
-    /// added fields.
-    pub fn value<'a, 'v>(&self, values: &'a [Option<Value<'v>>]) -> Option<&'a Value<'v>> {
-        values.get(self.index)?.as_ref()
-    }
+    /// Whether every flow has it.
+    pub required: bool,
+    /// The position of its value in a row, which holds the values of all
+    /// fields, whatever the selection.
+    pub index: usize,
 }
 
 #[derive(Debug, Clone)]
 pub struct Schema {
-    /// The fields of the flow that are written; `None` for all of them.
-    selection: Option<FlowFields>,
-    added: Vec<Added>,
+    columns: Vec<Column>,
 }
 
 impl Schema {
@@ -76,10 +63,10 @@ impl Schema {
         }
 
         let mut free = (FIRST_ADDED_NUMBER..=MAX_NUMBER).filter(|n| !RESERVED_NUMBERS.contains(n));
-        let mut added: Vec<Added> = Vec::new();
-        for (index, field) in fields.iter().enumerate() {
+        let mut columns = flow_field::columns();
+        for field in fields {
             let name = field.name.as_str();
-            if CommonFlow::FIELD_NAMES.contains(&name) || added.iter().any(|a| a.name == name) {
+            if columns.iter().any(|column| column.name == name) {
                 bail!("Field '{name}' is already the name of a field");
             }
             let number = match field.number {
@@ -88,17 +75,15 @@ impl Schema {
                     .find(|number| !taken.contains(number))
                     .expect("there are more numbers than fields"),
             };
-            added.push(Added {
+            columns.push(Column {
                 name: field.name.clone(),
                 kind: field.kind,
                 number,
-                index,
+                required: false,
+                index: columns.len(),
             });
         }
-        Ok(Self {
-            selection: None,
-            added,
-        })
+        Ok(Self { columns })
     }
 
     /// The schema of only the fields `names` list. They keep the order
@@ -113,53 +98,27 @@ impl Schema {
                 bail!("Field '{name}' is selected twice");
             }
         }
-        let mut flow = *self.flow();
-        for (written, name) in flow.iter_mut().zip(CommonFlow::FIELD_NAMES) {
-            *written &= listed.contains(name);
-        }
-        let added = self.added.iter();
-        Ok(Self {
-            selection: Some(flow),
-            added: added
-                .filter(|added| listed.contains(added.name.as_str()))
-                .cloned()
-                .collect(),
-        })
+        let mut columns = self.columns.clone();
+        columns.retain(|column| listed.contains(column.name.as_str()));
+        Ok(Self { columns })
     }
 
-    /// Which of the flow's fields are written.
-    pub fn flow(&self) -> &FlowFields {
-        self.selection.as_ref().unwrap_or(&ALL_FLOW_FIELDS)
+    /// In the order they are written.
+    pub fn columns(&self) -> &[Column] {
+        &self.columns
     }
 
-    /// Calls `write` with which of the flow's fields are written. When
-    /// that is all of them it is given a constant, so that a `write`
-    /// which is inlined has its test of each field compiled away; the
-    /// tests cost a text encoder a few percent.
-    #[inline(always)]
-    pub fn with_flow<R>(&self, write: impl FnOnce(&FlowFields) -> R) -> R {
-        match &self.selection {
-            None => write(&ALL_FLOW_FIELDS),
-            Some(selected) => write(selected),
-        }
-    }
-
-    pub fn added(&self) -> &[Added] {
-        &self.added
-    }
-
-    /// The names of the fields, in the order they are written.
+    /// The names of the columns.
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        let flow = (self.flow().iter().zip(CommonFlow::FIELD_NAMES))
-            .filter_map(|(written, name)| written.then_some(*name));
-        flow.chain(self.added.iter().map(|added| added.name.as_str()))
+        self.columns.iter().map(|column| column.name.as_str())
     }
 
     /// The lines that declare the added fields in `rustflow.proto`; an
     /// error for a field whose name protobuf does not allow.
     pub fn proto_lines(&self) -> impl Iterator<Item = Result<String>> {
-        self.added.iter().map(
-            |Added {
+        let added = (self.columns.iter()).filter(|column| column.number >= FIRST_ADDED_NUMBER);
+        added.map(
+            |Column {
                  name, kind, number, ..
              }| {
                 if !is_proto_name(name) {

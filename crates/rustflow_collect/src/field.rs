@@ -1,15 +1,16 @@
-//! The fields that `--extra-field` and `--enrich` add to a flow: their
-//! kinds and their values.
+//! The kinds and the values of fields, and the fields that `--extra-field`
+//! and `--enrich` add to a flow.
 
 use std::borrow::Cow;
 use std::io::Write;
 use std::net::IpAddr;
 
+use rustflow_core::common_flow::FlowType;
 use rustflow_core::mac_address::MacAddress;
 
 use crate::text::Text;
 
-/// The kind of an added field's values, which is how they are written.
+/// The kind of a field's values, which is how they are written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Unsigned,
@@ -25,6 +26,11 @@ pub enum Kind {
     Mac,
     /// Text in hex, octets in protobuf.
     Octets,
+    // Only the flow's own fields are of these.
+    Unsigned8,
+    Unsigned16,
+    Unsigned32,
+    FlowType,
 }
 
 impl Kind {
@@ -38,6 +44,8 @@ impl Kind {
             Self::Timestamp => "int64",
             Self::Text => "string",
             Self::Address | Self::Mac | Self::Octets => "bytes",
+            Self::Unsigned8 | Self::Unsigned16 | Self::Unsigned32 => "uint32",
+            Self::FlowType => "FlowType",
         }
     }
 }
@@ -51,8 +59,8 @@ pub struct Field {
     pub number: Option<u32>,
 }
 
-/// A value of an added field. It borrows its text from the record or the
-/// table that holds it; a table's own values are `Value<'static>`.
+/// A field's value. It borrows its text from the record or the table that
+/// holds it; a table's own values are `Value<'static>`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value<'a> {
     Unsigned(u64),
@@ -64,6 +72,7 @@ pub enum Value<'a> {
     Address(IpAddr),
     Mac(MacAddress),
     Octets(&'a [u8]),
+    FlowType(FlowType),
 }
 
 impl Value<'_> {
@@ -85,6 +94,7 @@ impl Value<'_> {
             Self::Text(v) => out.extend_from_slice(v.as_bytes()),
             Self::Address(v) => v.write_text(out),
             Self::Mac(v) => v.write_text(out),
+            Self::FlowType(v) => v.write_text(out),
             Self::Octets(v) => {
                 for byte in v.iter() {
                     write!(out, "{byte:02x}").expect("writing to a Vec cannot fail");

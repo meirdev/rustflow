@@ -1,13 +1,11 @@
 use std::net::IpAddr;
 
 use prost::encoding::{WireType, encode_key, encode_varint};
-use rustflow_core::common_flow::{CommonFlow, FlowType};
-use rustflow_core::for_each_flow_field;
-use rustflow_core::mac_address::MacAddress;
+use rustflow_core::common_flow::FlowType;
 
 use super::Encoder;
 use crate::field::Value;
-use crate::schema::{FlowFields, Schema};
+use crate::schema::Schema;
 
 fn encode_number(buf: &mut Vec<u8>, number: u32, value: u64) {
     encode_key(number, WireType::Varint, buf);
@@ -20,102 +18,23 @@ fn encode_bytes(buf: &mut Vec<u8>, number: u32, value: &[u8]) {
     buf.extend_from_slice(value);
 }
 
-/// A field of the flow in the wire form of its type in `rustflow.proto`.
-trait Wire: Copy {
-    fn encode(self, buf: &mut Vec<u8>, number: u32);
-
-    /// The default of proto3, which a field without presence does not
-    /// write.
-    fn is_default(self) -> bool {
-        false
+/// The value of `rustflow.FlowType`.
+fn flow_type_number(flow_type: FlowType) -> u64 {
+    match flow_type {
+        FlowType::NetflowV5 => 1,
+        FlowType::NetflowV9 => 2,
+        FlowType::Ipfix => 3,
+        FlowType::SflowV5 => 4,
     }
 }
 
-macro_rules! varint {
-    ($($type:ty),*) => {
-        $(
-            impl Wire for $type {
-                fn encode(self, buf: &mut Vec<u8>, number: u32) {
-                    // int64: a negative value as its two's complement.
-                    encode_number(buf, number, self as u64);
-                }
-
-                fn is_default(self) -> bool {
-                    self == 0
-                }
-            }
-        )*
-    };
-}
-varint!(u8, u16, u32, u64, i64);
-
-impl Wire for FlowType {
-    /// The value of `rustflow.FlowType`.
-    fn encode(self, buf: &mut Vec<u8>, number: u32) {
-        let value = match self {
-            Self::NetflowV5 => 1,
-            Self::NetflowV9 => 2,
-            Self::Ipfix => 3,
-            Self::SflowV5 => 4,
-        };
-        encode_number(buf, number, value);
-    }
-}
-
-impl Wire for IpAddr {
-    /// 4 bytes for IPv4, 16 for IPv6.
-    fn encode(self, buf: &mut Vec<u8>, number: u32) {
-        match self {
-            Self::V4(address) => encode_bytes(buf, number, &address.octets()),
-            Self::V6(address) => encode_bytes(buf, number, &address.octets()),
-        }
-    }
-}
-
-impl Wire for MacAddress {
-    fn encode(self, buf: &mut Vec<u8>, number: u32) {
-        encode_bytes(buf, number, &self.octets());
-    }
-}
-
-macro_rules! field {
-    ($buf:ident, $number:ident, required, $value:expr) => {
-        if !$value.is_default() {
-            $value.encode($buf, $number);
-        }
-    };
-    ($buf:ident, $number:ident, optional, $value:expr) => {
-        if let Some(value) = $value {
-            value.encode($buf, $number);
-        }
-    };
-}
-
-macro_rules! flow_fields {
-    ($( $name:ident : $type:ident $presence:ident ),* $(,)?) => {
-        /// Appends the selected fields of the flow, numbered from 1 in
-        /// their order as in `rustflow.proto`.
-        #[inline(always)]
-        fn encode_flow(buf: &mut Vec<u8>, flow: &CommonFlow, selected: &FlowFields) {
-            let [ $( $name, )* ] = *selected;
-            let mut number = 0;
-            $(
-                number += 1;
-                if $name {
-                    field!(buf, number, $presence, flow.$name);
-                }
-            )*
-        }
-    };
-}
-for_each_flow_field!(flow_fields);
-
-/// Appends an added field in the wire form of its type in the lines that
-/// `Schema::proto_lines` gives.
-fn encode_added(buf: &mut Vec<u8>, number: u32, value: &Value<'_>) {
+/// Appends a field in the wire form of its type in `rustflow.proto`, or in
+/// the lines that `Schema::proto_lines` gives.
+fn encode_field(buf: &mut Vec<u8>, number: u32, value: &Value<'_>) {
     match *value {
         Value::Unsigned(v) => encode_number(buf, number, v),
-        Value::Timestamp(v) => v.encode(buf, number),
+        // int64: a negative value as its two's complement.
+        Value::Timestamp(v) => encode_number(buf, number, v as u64),
         // sint64: zigzag, so that small negative numbers stay short.
         Value::Signed(v) => encode_number(buf, number, ((v << 1) ^ (v >> 63)) as u64),
         Value::Boolean(v) => encode_number(buf, number, v.into()),
@@ -125,8 +44,10 @@ fn encode_added(buf: &mut Vec<u8>, number: u32, value: &Value<'_>) {
         }
         Value::Text(ref v) => encode_bytes(buf, number, v.as_bytes()),
         Value::Octets(v) => encode_bytes(buf, number, v),
-        Value::Address(v) => v.encode(buf, number),
-        Value::Mac(v) => v.encode(buf, number),
+        Value::Address(IpAddr::V4(v)) => encode_bytes(buf, number, &v.octets()),
+        Value::Address(IpAddr::V6(v)) => encode_bytes(buf, number, &v.octets()),
+        Value::Mac(v) => encode_bytes(buf, number, &v.octets()),
+        Value::FlowType(v) => encode_number(buf, number, flow_type_number(v)),
     }
 }
 
@@ -148,13 +69,15 @@ impl Protobuf {
 }
 
 impl Encoder for Protobuf {
-    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>], out: &mut Vec<u8>) {
+    fn encode(&mut self, row: &[Option<Value<'_>>], out: &mut Vec<u8>) {
         self.message.clear();
-        self.schema
-            .with_flow(|selected| encode_flow(&mut self.message, flow, selected));
-        for field in self.schema.added() {
-            if let Some(value) = field.value(added) {
-                encode_added(&mut self.message, field.number, value);
+        for column in self.schema.columns() {
+            match &row[column.index] {
+                None => {}
+                // proto3 does not write the default of a field without
+                // presence.
+                Some(Value::Unsigned(0) | Value::Timestamp(0)) if column.required => {}
+                Some(value) => encode_field(&mut self.message, column.number, value),
             }
         }
         encode_varint(self.message.len() as u64, out);

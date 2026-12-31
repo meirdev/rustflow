@@ -10,7 +10,6 @@ pub use arrow::ArrowIpc;
 pub use discard::Discard;
 pub use ndjson::Ndjson;
 pub use protobuf::Protobuf;
-use rustflow_core::common_flow::CommonFlow;
 
 pub use self::csv::Csv;
 pub use self::parquet::Parquet;
@@ -70,9 +69,9 @@ impl Serialization {
 /// Turns flows into the bytes of one format. Encoding is in memory and
 /// cannot fail; what becomes of the bytes is the sink's business.
 pub trait Encoder: Send {
-    /// Appends `flow` with `added`, its value for each of the added fields,
-    /// to `out`; or keeps it, for a format that encodes many flows at once.
-    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>], out: &mut Vec<u8>);
+    /// Appends a flow to `out`, or keeps it, for a format that encodes many
+    /// flows at once. `row` holds its values, at the `index` of each column.
+    fn encode(&mut self, row: &[Option<Value<'_>>], out: &mut Vec<u8>);
 
     /// Appends the flows kept, if the format can encode them early.
     fn flush(&mut self, _out: &mut Vec<u8>) {}

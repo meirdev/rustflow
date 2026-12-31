@@ -1,7 +1,6 @@
 use std::io::{self, ErrorKind, Write};
 
 use prometheus_client::metrics::counter::Counter;
-use rustflow_core::common_flow::CommonFlow;
 
 use crate::encoder::Encoder;
 use crate::field::Value;
@@ -44,9 +43,9 @@ impl Stream {
     }
 
     /// The flow is lost when this fails.
-    pub fn write(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>]) -> io::Result<()> {
+    pub fn write(&mut self, row: &[Option<Value<'_>>]) -> io::Result<()> {
         self.make_room()?;
-        self.encoder.encode(flow, added, &mut self.buffer);
+        self.encoder.encode(row, &mut self.buffer);
         Ok(())
     }
 

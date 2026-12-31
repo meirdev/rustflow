@@ -12,9 +12,9 @@ use serde::Serialize;
 
 use crate::encoder::Serialization;
 use crate::enrich::EnrichmentEngine;
-use crate::extra_field;
 use crate::field::Kind;
 use crate::sink::Sink;
+use crate::{extra_field, flow_field};
 
 /// How often buffered output is pushed out when flows trickle in too slowly
 /// to fill the write buffer.
@@ -215,8 +215,8 @@ impl Drop for Producer {
 /// closed. Rotation is checked per chunk and on the flush deadline, so an
 /// idle pipeline still closes its window on time.
 ///
-/// A flow is written with the values of its added fields: those of the
-/// extra fields, which are of the kinds `extra`, then the enrichment's.
+/// A flow is written as a row of values: of its own fields, of the extra
+/// fields, which are of the kinds `extra`, and of the enrichment's.
 fn encoder_loop(
     rx: Receiver<Chunk>,
     mut sink: Sink,
@@ -224,7 +224,7 @@ fn encoder_loop(
     enrichment: &EnrichmentEngine,
     written: &Counter,
 ) -> io::Result<()> {
-    let added_fields = extra.len() + enrichment.output_fields().len();
+    let fields = flow_field::COUNT + extra.len() + enrichment.output_fields().len();
     let mut timer = FlushTimer::new(FLUSH_INTERVAL);
 
     loop {
@@ -236,12 +236,16 @@ fn encoder_loop(
                         let tables = enrichment.snapshot();
                         // Made for each chunk: its values borrow from the
                         // chunk's flows and from the tables.
-                        let mut added = vec![None; added_fields];
+                        let mut row = vec![None; fields];
                         for flow in &flows {
+                            let (own, added) = row
+                                .split_first_chunk_mut()
+                                .expect("the flow's own fields are first");
                             let (extra_values, enriched) = added.split_at_mut(extra.len());
+                            flow_field::read(flow, own);
                             extra_field::read(flow, extra, extra_values);
                             tables.enrich(flow, extra_values, enriched);
-                            sink.write(flow, &added)?;
+                            sink.write(&row)?;
                         }
                         written.inc_by(flows.len() as u64);
                     }

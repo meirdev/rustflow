@@ -3,6 +3,7 @@ mod encoder;
 mod enrich;
 mod extra_field;
 mod field;
+mod flow_field;
 mod ie_mapping;
 mod ingest;
 mod metrics;

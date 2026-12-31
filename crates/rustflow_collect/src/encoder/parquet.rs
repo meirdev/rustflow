@@ -5,7 +5,6 @@ use parquet::arrow::ArrowWriter;
 use parquet::basic::{Compression, Encoding};
 use parquet::file::properties::{EnabledStatistics, WriterProperties, WriterVersion};
 use parquet::schema::types::ColumnPath;
-use rustflow_core::common_flow::CommonFlow;
 
 use super::columns::{BATCH_ROWS, Columns};
 use super::{Encoder, IN_MEMORY, move_written};
@@ -74,8 +73,8 @@ impl Parquet {
 }
 
 impl Encoder for Parquet {
-    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>], out: &mut Vec<u8>) {
-        self.columns.append(flow, added);
+    fn encode(&mut self, row: &[Option<Value<'_>>], out: &mut Vec<u8>) {
+        self.columns.append(row);
         if self.columns.rows() >= BATCH_ROWS {
             self.write_batch();
             move_written(self.writer.inner_mut(), out);

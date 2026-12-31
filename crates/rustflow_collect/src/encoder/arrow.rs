@@ -1,5 +1,4 @@
 use arrow_ipc::writer::StreamWriter;
-use rustflow_core::common_flow::CommonFlow;
 
 use super::columns::{BATCH_ROWS, Columns};
 use super::{Encoder, IN_MEMORY, move_written};
@@ -24,8 +23,8 @@ impl ArrowIpc {
 }
 
 impl Encoder for ArrowIpc {
-    fn encode(&mut self, flow: &CommonFlow, added: &[Option<Value<'_>>], out: &mut Vec<u8>) {
-        self.columns.append(flow, added);
+    fn encode(&mut self, row: &[Option<Value<'_>>], out: &mut Vec<u8>) {
+        self.columns.append(row);
         if self.columns.rows() >= BATCH_ROWS {
             self.flush(out);
         }
