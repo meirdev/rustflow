@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use arrayvec::ArrayVec;
 use rustflow_core::common_flow::CommonFlow;
@@ -35,7 +36,9 @@ impl EnrichmentEngine {
         }
     }
 
-    pub fn add(&mut self, config: EnrichmentConfig) -> Result<usize> {
+    /// Loads the table of `config`, and returns how many rows it has.
+    /// Setting `stop` gives up on a command still running.
+    pub fn add(&mut self, config: EnrichmentConfig, stop: &AtomicBool) -> Result<usize> {
         let columns = config.source.columns();
         let mut groups: Vec<Group> = Vec::new();
         for mapping in &config.mappings {
@@ -58,15 +61,17 @@ impl EnrichmentEngine {
                 .iter()
                 .position(|(c, _)| *c == mapping.source_column)
                 .expect("mapping columns are the source columns");
-            match groups.iter_mut().find(|g| g.keys == mapping.keys) {
-                Some(group) => group.fields.push((column, output)),
-                None => groups.push(Group {
+            // Only with the group before it: when two groups fill one field,
+            // the later one is to win.
+            match groups.last_mut() {
+                Some(group) if group.keys == mapping.keys => group.fields.push((column, output)),
+                _ => groups.push(Group {
                     keys: mapping.keys.clone(),
                     fields: vec![(column, output)],
                 }),
             }
         }
-        let table = Table::new(config.source, &self.metrics)?;
+        let table = Table::new(config.source, &self.metrics, stop)?;
         let loaded = table.len();
         self.lookups.push(Lookup { table, groups });
         Ok(loaded)

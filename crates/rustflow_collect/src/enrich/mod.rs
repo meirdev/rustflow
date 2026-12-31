@@ -17,12 +17,6 @@ pub enum Error {
     Config(String),
     #[error("Invalid source data: {0}")]
     Data(String),
-    #[error("Failed to load {}: {error}", path.display())]
-    Load {
-        path: std::path::PathBuf,
-        #[source]
-        error: Box<Error>,
-    },
     #[error("Command failed: {0}")]
     Command(std::process::ExitStatus),
     #[error(transparent)]

@@ -14,14 +14,11 @@ pub struct PrefixTable {
 }
 
 impl PrefixTable {
-    pub fn insert(&mut self, net: IpNet, row: Row) {
+    /// Whether the row replaced an earlier one.
+    pub fn insert(&mut self, net: IpNet, row: Row) -> bool {
         match net {
-            IpNet::V4(net) => {
-                self.ipv4.insert(net.trunc(), row);
-            }
-            IpNet::V6(net) => {
-                self.ipv6.insert(net.trunc(), row);
-            }
+            IpNet::V4(net) => self.ipv4.insert(net.trunc(), row).is_some(),
+            IpNet::V6(net) => self.ipv6.insert(net.trunc(), row).is_some(),
         }
     }
 }

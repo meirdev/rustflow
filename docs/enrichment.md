@@ -23,7 +23,7 @@ through to RustFlow.
 | `format`     | `csv` or `mmdb`. Defaults to the file extension. Commands always produce CSV.                           |
 | `fields`     | Required. Use `<key>@<source>:<output>[\|<source>:<output>...]` and separate lookup groups with `;`.    |
 | `key_column` | Required for CSV. Join columns with `+` for a composite exact key. Omit for MMDB.                       |
-| `reload`     | `never` (the default), an interval of at least `10s`, or `watch` for files.                             |
+| `reload`     | `never` (the default), an interval of at least `10s`, or `watch` to reload a file when it changes.      |
 
 ### Fields
 
@@ -43,6 +43,9 @@ fields=src_addr@asn:src_asn|org:src_org;dst_addr@asn:dst_asn
 
 Choose output names that don't overlap with [common flow fields](output.md#common-flow)
 or [extra fields](collector.md#extra-fields).
+
+If several lookups fill the same output field, the last one that finds a
+value wins. This also applies across `--enrich` arguments.
 
 ### Extra fields as keys
 
@@ -153,6 +156,11 @@ rustflow collect --input netflow://:9995 -f common \
 You can combine up to four fields. Every part of the key must match the
 same row. If any part is missing, RustFlow skips that lookup.
 
+### Repeated keys
+
+If several rows have the same key, RustFlow uses the last one and logs a
+warning. This applies to both kinds of lookup.
+
 ## Command
 
 If your interface names change frequently, you can have a script fetch
@@ -194,6 +202,10 @@ country code and the English name of the source city.
 rustflow collect --input netflow://:9995 -f common \
   --enrich "type=prefix_lookup,source=GeoLite2-City.mmdb,fields=src_addr@country.iso_code:src_country|city.names.en:src_city"
 ```
+
+To read an item of an array, use its position, starting from 0. For example,
+`subdivisions.0.iso_code` is the code of the first subdivision. If no record
+in the database has a column, RustFlow logs a warning.
 
 By default, RustFlow converts values to strings and formats arrays and
 maps as JSON. You can also [specify an output type](#types).

@@ -42,13 +42,6 @@ pub trait Source: Send + Sync {
 
 /// Loads the source. Setting `cancel` gives up on a command still running.
 pub fn open(config: &SourceConfig, cancel: &AtomicBool) -> Result<Box<dyn Source>> {
-    load(config, cancel).map_err(|error| Error::Load {
-        path: config.source().to_owned(),
-        error: Box::new(error),
-    })
-}
-
-fn load(config: &SourceConfig, cancel: &AtomicBool) -> Result<Box<dyn Source>> {
     let columns = config.columns();
 
     match (config.format(), config.origin()) {
@@ -58,7 +51,7 @@ fn load(config: &SourceConfig, cancel: &AtomicBool) -> Result<Box<dyn Source>> {
                 lookup,
             },
             Origin::File(path),
-        ) => csv::open(File::open(path)?, key_columns, lookup, columns),
+        ) => csv::open(path, File::open(path)?, key_columns, lookup, columns),
         (
             SourceFormat::Csv {
                 key_columns,
@@ -66,7 +59,7 @@ fn load(config: &SourceConfig, cancel: &AtomicBool) -> Result<Box<dyn Source>> {
             },
             Origin::Command { program, timeout },
         ) => command::read(Command::new(program), *timeout, cancel, |output| {
-            let source = csv::open(output, key_columns, lookup, columns)?;
+            let source = csv::open(program, output, key_columns, lookup, columns)?;
             // A script that ignores a failed step still exits successfully,
             // and would replace a good table with an empty one.
             if source.len() == 0 {

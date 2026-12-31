@@ -1,8 +1,5 @@
 use std::net::IpAddr;
 
-use ipnet::IpNet;
-
-use crate::enrich::{Error, Result};
 use crate::field::{Kind, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -26,19 +23,4 @@ impl Key {
             _ => None,
         }
     }
-
-    /// The key that `raw` is in a key column of `kind`.
-    pub fn parse(kind: Kind, raw: &str) -> Result<Self> {
-        let (key, what) = match kind {
-            Kind::Address => (raw.parse().ok().map(Self::Ip), "IP"),
-            Kind::Unsigned => (raw.parse().ok().map(Self::Number), "unsigned numeric"),
-            _ => (None, "lookup"),
-        };
-        key.ok_or_else(|| Error::Data(format!("Invalid {what} key '{raw}'")))
-    }
-}
-
-pub fn parse_prefix(raw: &str) -> Result<IpNet> {
-    raw.parse()
-        .map_err(|_| Error::Data(format!("Invalid prefix '{raw}'")))
 }

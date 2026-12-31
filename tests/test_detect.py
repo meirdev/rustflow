@@ -23,7 +23,7 @@ import pytest
 from packets import ipfix
 from packets.values import IP, U
 from packets.wire import CAPTURE_START, Datagram, Pair, write_pcap
-from test_per_port import free_port
+from test_per_port import free_port, wait_for
 
 T0 = CAPTURE_START
 SECONDS = 120
@@ -338,7 +338,8 @@ def test_rules_reload_while_collecting(rustflow_bin, tmp_path, alert_command):
 
         # A broken file leaves the rules in use, and the alert up.
         replace(rules, LIVE_RULES + LIVE_DNS_RULE.replace("1k", "lots"))
-        time.sleep(1)
+        failed = "detect_rules_reload_failures_total 1"
+        wait_for(lambda: failed in metrics(), "the reload to fail")
         assert len(alerts_in(received)) == taken
 
         # The rule's alert goes with the rule, without waiting for `clear`.

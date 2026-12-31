@@ -33,7 +33,7 @@ impl Shutdown {
         self.0.store(true, Ordering::SeqCst);
     }
 
-    fn requested(&self) -> bool {
+    pub fn requested(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
 }

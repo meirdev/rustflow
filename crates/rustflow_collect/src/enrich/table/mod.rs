@@ -16,7 +16,7 @@ use crate::enrich::{Result, Source, SourceConfig, source};
 struct Shared {
     config: SourceConfig,
     source: RwLock<Arc<dyn Source>>,
-    /// Set when the table goes away, to give up on a load in progress.
+    /// Set when the table goes away, to give up on a reload in progress.
     cancel: AtomicBool,
     metrics: SourceMetrics,
 }
@@ -43,7 +43,10 @@ impl Shared {
             }
             Err(error) => {
                 self.metrics.reload_failures_total.inc();
-                error!("{error}");
+                error!(
+                    "Failed to reload {}: {error}; keeping the rows in use",
+                    self.config.source().display()
+                );
             }
         }
     }
@@ -65,15 +68,15 @@ pub struct Table {
 }
 
 impl Table {
-    pub fn new(config: SourceConfig, metrics: &TableMetrics) -> Result<Self> {
+    /// Loads the table. Setting `stop` gives up on a command still running.
+    pub fn new(config: SourceConfig, metrics: &TableMetrics, stop: &AtomicBool) -> Result<Self> {
         let driver = ReloadDriver::new(config.source(), config.reload())?;
-        let cancel = AtomicBool::new(false);
-        let source = source::open(&config, &cancel)?;
+        let source = source::open(&config, stop)?;
         let shared = Arc::new(Shared {
             metrics: metrics.for_source(&config.source().display().to_string()),
             config,
             source: RwLock::new(Arc::from(source)),
-            cancel,
+            cancel: AtomicBool::new(false),
         });
         shared.record_load(shared.source().len());
         let worker_shared = Arc::clone(&shared);

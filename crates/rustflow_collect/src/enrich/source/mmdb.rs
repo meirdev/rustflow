@@ -2,9 +2,10 @@ use std::fmt;
 use std::path::Path;
 
 use arrayvec::ArrayVec;
+use log::warn;
 use maxminddb::{PathElement, Reader};
 use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
-use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value as Json;
 
 use super::Source;
@@ -16,26 +17,45 @@ use crate::field::{Kind, Value};
 /// allocating for every flow.
 const MAX_DEPTH: usize = 8;
 
+/// A part of a column's path: `subdivisions.0.iso_code` is the code of the
+/// first subdivision.
+enum Step {
+    Key(String),
+    Index(usize),
+}
+
+impl Step {
+    fn parse(part: &str) -> Self {
+        match part.parse() {
+            Ok(index) => Self::Index(index),
+            Err(_) => Self::Key(part.to_owned()),
+        }
+    }
+}
+
+fn path(steps: &[Step]) -> ArrayVec<PathElement<'_>, MAX_DEPTH> {
+    let steps = steps.iter().map(|step| match step {
+        Step::Key(key) => PathElement::Key(key),
+        Step::Index(index) => PathElement::Index(*index),
+    });
+    steps.collect()
+}
+
 pub struct MmdbSource {
     reader: Reader<Vec<u8>>,
     /// The path of each column in a record, and the kind of its values.
-    columns: Vec<(Vec<String>, Kind)>,
+    columns: Vec<(Vec<Step>, Kind)>,
     networks: usize,
 }
 
 impl MmdbSource {
-    pub fn open(path: &Path, columns: &[(String, Kind)]) -> Result<Self> {
-        let reader = Reader::open_readfile(path)?;
+    pub fn open(file: &Path, names: &[(String, Kind)]) -> Result<Self> {
+        let reader = Reader::open_readfile(file)?;
 
-        let networks = reader
-            .networks(Default::default())?
-            .map(|result| Ok(usize::from(result?.has_data())))
-            .sum::<Result<usize>>()?;
-
-        let columns = columns
+        let columns = names
             .iter()
             .map(|(column, kind)| {
-                let path: Vec<_> = column.split('.').map(str::to_owned).collect();
+                let path: Vec<_> = column.split('.').map(Step::parse).collect();
                 if path.len() > MAX_DEPTH {
                     return Err(Error::Config(format!(
                         "Column '{column}' is more than {MAX_DEPTH} levels deep"
@@ -43,7 +63,27 @@ impl MmdbSource {
                 }
                 Ok((path, *kind))
             })
-            .collect::<Result<_>>()?;
+            .collect::<Result<Vec<_>>>()?;
+
+        let mut networks = 0;
+        let mut missing: Vec<usize> = (0..columns.len()).collect();
+        for result in reader.networks(Default::default())? {
+            let result = result?;
+            if result.has_data() {
+                networks += 1;
+                missing.retain(|&column| {
+                    let value = result.decode_path::<IgnoredAny>(&path(&columns[column].0));
+                    !matches!(value, Ok(Some(_)))
+                });
+            }
+        }
+        for column in missing {
+            warn!(
+                "{}: no record has a column '{}'",
+                file.display(),
+                names[column].0
+            );
+        }
 
         Ok(Self {
             reader,
@@ -66,9 +106,8 @@ impl Source for MmdbSource {
         }
 
         for &(column, output) in fields {
-            let (path, kind) = &self.columns[column];
-            let path: ArrayVec<_, MAX_DEPTH> = path.iter().map(|k| PathElement::Key(k)).collect();
-            let cell = result.decode_path::<Cell>(&path).ok().flatten();
+            let (steps, kind) = &self.columns[column];
+            let cell = result.decode_path::<Cell>(&path(steps)).ok().flatten();
             if let Some(value) = cell.and_then(|cell| value_of(cell, *kind)) {
                 out[output] = Some(value);
             }

@@ -105,11 +105,13 @@ fn start_detection(
 }
 
 /// Loads the tables of the `--enrich` arguments. Their lookup keys are the
-/// flow's fields and `extra`, the extra fields.
+/// flow's fields and `extra`, the extra fields. Setting `stop` gives up on a
+/// command still running.
 fn load_enrichment(
     args: &[String],
     extra: &[Field],
     metrics: &metrics::Metrics,
+    stop: &AtomicBool,
 ) -> Result<EnrichmentEngine> {
     let mut engine = EnrichmentEngine::new(metrics.enrichment.clone());
     for arg in args {
@@ -117,7 +119,7 @@ fn load_enrichment(
             parse_enrich_arg(arg, extra).with_context(|| format!("Invalid --enrich '{arg}'"))?;
         let source = config.source.source().display().to_string();
         let count = engine
-            .add(config)
+            .add(config, stop)
             .with_context(|| format!("Failed to load enrichment from {source}"))?;
         info!("Loaded {count} rows from {source}");
     }
@@ -154,7 +156,11 @@ pub fn run(cli: CollectArgs, stop: Arc<AtomicBool>) -> Result<()> {
         .iter()
         .map(|extra| extra.field.clone())
         .collect();
-    let enrichment = load_enrichment(&cli.enrich, &extra, &metrics)?;
+    let enrichment = load_enrichment(&cli.enrich, &extra, &metrics, &shutdown.0);
+    if shutdown.requested() {
+        return Ok(());
+    }
+    let enrichment = enrichment?;
     let schema = build_schema(&extra, enrichment.output_fields(), &cli.fields)?;
     if cli.serialization == Serialization::Protobuf {
         for line in schema.proto_lines() {

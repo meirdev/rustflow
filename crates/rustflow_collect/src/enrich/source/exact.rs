@@ -10,8 +10,9 @@ pub struct ExactTable {
 }
 
 impl ExactTable {
-    pub fn insert(&mut self, key: Box<[Key]>, row: Row) {
-        self.entries.insert(key, row);
+    /// Whether the row replaced an earlier one.
+    pub fn insert(&mut self, key: Box<[Key]>, row: Row) -> bool {
+        self.entries.insert(key, row).is_some()
     }
 }
 
