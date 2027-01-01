@@ -1,137 +1,210 @@
 use std::collections::HashSet;
 use std::io::Read;
+use std::net::IpAddr;
+use std::path::Path;
 
-use super::{ExactTable, PrefixTable, Row, Source};
-use crate::enrich::config::CsvLookup;
-use crate::enrich::key::{Key, parse_prefix};
-use crate::enrich::{Error, Result};
-use crate::field::{Kind, Value};
+use anyhow::{Result, anyhow, bail};
+use csv::StringRecord;
+use ipnet::{IpNet, Ipv4Net, Ipv6Net};
+use log::warn;
+use prefix_trie::PrefixMap;
+use rustc_hash::FxHashMap;
 
-pub fn open(
-    input: impl Read,
-    key_columns: &[String],
-    lookup: &CsvLookup,
-    columns: &[(String, Kind)],
-) -> Result<Box<dyn Source>> {
-    Ok(match lookup {
-        CsvLookup::Exact(key_kinds) => {
-            let mut table = ExactTable::default();
-            read(input, key_columns, columns, |keys, row| {
-                let key = keys
-                    .iter()
-                    .zip(key_kinds)
-                    .map(|(key, kind)| Key::parse(*kind, key))
-                    .collect::<Result<_>>()?;
-                table.insert(key, row);
-                Ok(())
-            })?;
-            Box::new(table)
-        }
-        CsvLookup::Prefix => {
-            let mut table = PrefixTable::default();
-            read(input, key_columns, columns, |keys, row| {
-                table.insert(parse_prefix(keys[0])?, row);
-                Ok(())
-            })?;
-            Box::new(table)
-        }
-    })
+use crate::enrich::Key;
+use crate::enrich::config::Lookup;
+use crate::fields::{Kind, Value};
+
+/// A value for each column, or `None` for an empty cell.
+type Row = Box<[Option<Value<'static>>]>;
+
+/// The rows of a CSV, by their key.
+pub enum CsvTable {
+    Exact(FxHashMap<Box<[Key]>, Row>),
+    Prefix(Box<Prefixes>),
 }
 
-/// Calls `emit` with the key cells, in `key_columns` order, and the row of
-/// every record.
-fn read(
-    input: impl Read,
-    key_columns: &[String],
-    columns: &[(String, Kind)],
-    mut emit: impl FnMut(&[&str], Row) -> Result<()>,
-) -> Result<()> {
-    let mut reader = ::csv::Reader::from_reader(input);
+#[derive(Default)]
+pub struct Prefixes {
+    ipv4: PrefixMap<Ipv4Net, Row>,
+    ipv6: PrefixMap<Ipv6Net, Row>,
+}
 
-    let headers: Vec<_> = reader
-        .headers()?
-        .iter()
-        .map(str::trim)
-        .map(str::to_owned)
-        .collect();
-
-    let mut seen = HashSet::new();
-    if headers.iter().any(|h| h.is_empty() || !seen.insert(h)) {
-        return Err(Error::Data(
-            "CSV headers must be nonempty and unique".into(),
-        ));
+impl Prefixes {
+    /// Whether the row replaced an earlier one.
+    fn insert(&mut self, net: IpNet, row: Row) -> bool {
+        match net {
+            IpNet::V4(net) => self.ipv4.insert(net.trunc(), row).is_some(),
+            IpNet::V6(net) => self.ipv6.insert(net.trunc(), row).is_some(),
+        }
     }
 
-    let key_indexes = key_columns
-        .iter()
-        .map(|column| {
-            headers
-                .iter()
-                .position(|h| h == column)
-                .ok_or_else(|| Error::Data(format!("CSV key column '{column}' not found")))
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let column_indexes = columns
-        .iter()
-        .map(|(column, kind)| {
-            let index = headers
-                .iter()
-                .position(|h| h == column)
-                .ok_or_else(|| Error::Data(format!("CSV field column '{column}' not found")))?;
-            Ok((index, column, *kind))
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    for (index, result) in reader.records().enumerate() {
-        let record = result?;
-
-        let cell = |i: usize| record.get(i).unwrap_or_default().trim();
-
-        let keys: Vec<_> = key_indexes.iter().map(|&i| cell(i)).collect();
-        if keys.iter().any(|key| key.is_empty()) {
-            return Err(Error::Data(format!(
-                "Empty CSV key at record {}",
-                index + 1
-            )));
+    /// The row of the longest prefix that `ip` is in.
+    fn get(&self, ip: IpAddr) -> Option<&Row> {
+        match ip {
+            IpAddr::V4(ip) => self.ipv4.get_lpm(&ip.into()).map(|(_, row)| row),
+            IpAddr::V6(ip) => self.ipv6.get_lpm(&ip.into()).map(|(_, row)| row),
         }
+    }
+}
 
-        let values = column_indexes
-            .iter()
-            .map(|&(i, column, kind)| match cell(i) {
+impl CsvTable {
+    /// Reads `input`, the CSV of the file or command `source`. `keys` are
+    /// the columns that together form the key, and the kind of each;
+    /// `columns` are the ones a row holds.
+    pub fn read(
+        source: &Path,
+        input: impl Read,
+        lookup: Lookup,
+        keys: &[(String, Kind)],
+        columns: &[(String, Kind)],
+    ) -> Result<Self> {
+        let mut table = match lookup {
+            Lookup::Exact => Self::Exact(FxHashMap::default()),
+            Lookup::Prefix => Self::Prefix(Box::default()),
+        };
+
+        let mut reader = csv::Reader::from_reader(input);
+        let headers: Vec<_> = reader.headers()?.iter().map(str::trim).collect();
+        let mut seen = HashSet::new();
+        if headers.iter().any(|h| h.is_empty() || !seen.insert(h)) {
+            bail!("CSV headers must be nonempty and unique");
+        }
+        let find = |role: &str, columns: &[(String, Kind)]| -> Result<Vec<Column>> {
+            let columns = columns.iter().map(|(name, kind)| {
+                let index = (headers.iter().position(|header| header == name))
+                    .ok_or_else(|| anyhow!("CSV {role} column '{name}' not found"))?;
+                Ok(Column {
+                    index,
+                    name: name.clone(),
+                    kind: *kind,
+                })
+            });
+            columns.collect()
+        };
+        let keys = find("key", keys)?;
+        let columns = find("field", columns)?;
+
+        let mut replaced = 0;
+        let mut first_replaced = None;
+        for record in reader.records() {
+            let record = record?;
+            let line = record.position().map_or(0, |position| position.line());
+            let replaces = table
+                .insert(&record, &keys, &columns)
+                .map_err(|error| anyhow!("line {line}: {error}"))?;
+            if replaces {
+                replaced += 1;
+                first_replaced.get_or_insert_with(|| {
+                    let key: Vec<_> = keys.iter().map(|column| column.cell(&record)).collect();
+                    (key.join(","), line)
+                });
+            }
+        }
+        if let Some((key, line)) = first_replaced {
+            warn!(
+                "{}: rows that replaced an earlier one with the same key: {replaced}, the first \
+                 on line {line} ('{key}')",
+                source.display()
+            );
+        }
+        Ok(table)
+    }
+
+    /// Whether the record's row replaced an earlier one. The error is what
+    /// is wrong with the record.
+    fn insert(
+        &mut self,
+        record: &StringRecord,
+        keys: &[Column],
+        columns: &[Column],
+    ) -> Result<bool, String> {
+        if keys.iter().any(|column| column.cell(record).is_empty()) {
+            return Err("empty key".into());
+        }
+        let row = (columns.iter())
+            .map(|column| match column.cell(record) {
                 "" => Ok(None),
-                value => value_of(value, kind).map(Some).ok_or_else(|| {
-                    Error::Data(format!(
-                        "'{value}' in CSV column '{column}' at record {} is not of the \
-                         column's type",
-                        index + 1
-                    ))
-                }),
+                cell => column.parse(cell).map(Some),
             })
-            .collect::<Result<Row>>()?;
-
-        emit(&keys, values)?;
+            .collect::<Result<Row, _>>()?;
+        Ok(match self {
+            Self::Exact(rows) => {
+                let key = keys.iter().map(|column| {
+                    let value = column.parse(column.cell(record))?;
+                    Ok(Key::of(&value).expect("key columns are of kinds that are keys"))
+                });
+                rows.insert(key.collect::<Result<_, String>>()?, row)
+                    .is_some()
+            }
+            Self::Prefix(rows) => {
+                let cell = keys[0].cell(record);
+                let net = (cell.parse())
+                    .map_err(|_| keys[0].wrong(cell, "a prefix like 192.0.2.0/24"))?;
+                rows.insert(net, row)
+            }
+        })
     }
 
-    Ok(())
+    fn get(&self, key: &[Key]) -> Option<&Row> {
+        match (self, key) {
+            (Self::Exact(rows), key) => rows.get(key),
+            (Self::Prefix(rows), [Key::Ip(ip)]) => rows.get(*ip),
+            (Self::Prefix(_), _) => None,
+        }
+    }
+
+    pub fn lookup<'a>(
+        &'a self,
+        key: &[Key],
+        fields: &[(usize, usize)],
+        out: &mut [Option<Value<'a>>],
+    ) {
+        let Some(row) = self.get(key) else { return };
+        for &(column, output) in fields {
+            if let Some(value) = &row[column] {
+                out[output] = Some(value.borrowed());
+            }
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Exact(rows) => rows.len(),
+            Self::Prefix(rows) => rows.ipv4.len() + rows.ipv6.len(),
+        }
+    }
 }
 
-/// A cell as a column of `kind` holds it; `None` when it is not of that
-/// kind, or the kind is not one a table column can have.
-fn value_of(cell: &str, kind: Kind) -> Option<Value<'static>> {
-    Some(match kind {
-        Kind::Unsigned => Value::Unsigned(cell.parse().ok()?),
-        Kind::Signed => Value::Signed(cell.parse().ok()?),
-        Kind::Float => Value::Float(cell.parse().ok()?),
-        Kind::Boolean => Value::Boolean(cell.parse().ok()?),
-        Kind::Timestamp => Value::Timestamp(cell.parse().ok()?),
-        Kind::Text => Value::Text(cell.to_owned().into()),
-        Kind::Address
-        | Kind::Mac
-        | Kind::Octets
-        | Kind::Unsigned8
-        | Kind::Unsigned16
-        | Kind::Unsigned32
-        | Kind::FlowType => return None,
-    })
+struct Column {
+    /// Its position in a record.
+    index: usize,
+    name: String,
+    kind: Kind,
+}
+
+impl Column {
+    fn cell<'a>(&self, record: &'a StringRecord) -> &'a str {
+        record.get(self.index).unwrap_or_default().trim()
+    }
+
+    fn parse(&self, cell: &str) -> Result<Value<'static>, String> {
+        let (value, expected) = match self.kind {
+            Kind::Unsigned => (cell.parse().ok().map(Value::Unsigned), "an unsigned number"),
+            Kind::Signed => (cell.parse().ok().map(Value::Signed), "a signed number"),
+            Kind::Float => (cell.parse().ok().map(Value::Float), "a number"),
+            Kind::Boolean => (cell.parse().ok().map(Value::Boolean), "true or false"),
+            Kind::Timestamp => (
+                cell.parse().ok().map(Value::Timestamp),
+                "a time in nanoseconds",
+            ),
+            Kind::Address => (cell.parse().ok().map(Value::Address), "an IP address"),
+            Kind::Text => (Some(Value::Text(cell.to_owned().into())), "text"),
+            Kind::Mac | Kind::Octets | Kind::FlowType => (None, "of a type a CSV column can have"),
+        };
+        value.ok_or_else(|| self.wrong(cell, expected))
+    }
+
+    fn wrong(&self, cell: &str, expected: &str) -> String {
+        format!("'{cell}' in column '{}' is not {expected}", self.name)
+    }
 }

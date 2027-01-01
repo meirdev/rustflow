@@ -1,6 +1,3 @@
-use std::net::IpAddr;
-use std::time::Instant;
-
 use super::extra::{ExtraFields, add_extra};
 use super::fields::{ExportTime, Sampling, record_flow};
 use super::options::ExporterOptions;
@@ -9,18 +6,18 @@ use super::{CommonFlow, FlowType};
 use crate::information_element::ElementId;
 use crate::net::ETHER_TYPE_IPV4;
 use crate::netflow_v9::Packet;
+use crate::reader::Datagram;
 
-/// Adds a flow to `flows` for each data record of `packet`, with the values
-/// of `extra` from the record.
+/// Adds a flow to `flows` for each data record of `packet`, the packet of
+/// `datagram`, with the values of `extra` from the record.
 pub fn from_netflow_v9(
     packet: &Packet,
-    sampler_address: IpAddr,
-    time_received_ns: i64,
+    datagram: &Datagram<'_>,
     options: &mut ExporterOptions,
     extra: &ExtraFields,
-    now: Instant,
     flows: &mut Vec<CommonFlow>,
 ) {
+    let now = datagram.now;
     let header = &packet.header;
     let domain = header.source_id;
 
@@ -32,8 +29,8 @@ pub fn from_netflow_v9(
         observation_domain_id: Some(domain),
         ..CommonFlow::new(
             FlowType::NetflowV9,
-            time_received_ns,
-            sampler_address,
+            datagram.received_ns(),
+            datagram.from.ip(),
             header.sequence_number,
         )
     };

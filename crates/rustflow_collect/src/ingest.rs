@@ -1,337 +1,170 @@
-//! The ingest threads. Each reads the datagrams of one input, and hands what
-//! it decodes to the encoder and to detection.
+//! The ingest threads. Each decodes the datagrams of one input, and hands on
+//! what they hold: to the encoder thread, and to detection.
 
-use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use std::{io, thread};
 
-use anyhow::{Context, Result};
 use jiff::Timestamp;
-use log::{error, info, warn};
+use log::error;
 use rustflow_core::common_flow::ExtraFields;
 use rustflow_core::information_element::Registry;
 use rustflow_core::reader::{
-    NetflowProcessor, PcapSource, Processor, ReadError, Recv, SflowProcessor, Source, UdpSource,
+    Datagram, NetflowProcessor, Processor, ReadError, Recv, SflowProcessor, Summary,
 };
-use rustflow_detect::{DetectionGone, Probe};
+use rustflow_detect::Probe;
 use serde::Serialize;
 
-use crate::args::{Input, InputSource, OutputFormat, ProtocolFamily};
+use crate::args::OutputFormat;
+use crate::input::{Feed, ProtocolFamily};
 use crate::metrics::{ExporterMetrics, Metrics};
-use crate::pipeline::{CHUNK_FLUSH_TIMEOUT, EncoderGone, Producer};
+use crate::pipeline::Producer;
+use crate::shutdown::{Shutdown, StopOnPanic};
 
-/// Ends every input on its next read, so the pipeline can drain:
-/// requested on Ctrl-C or SIGTERM, or when a thread the collector needs is
-/// gone.
-#[derive(Clone, Default)]
-pub struct Shutdown(pub Arc<AtomicBool>);
-
-impl Shutdown {
-    fn request(&self) {
-        self.0.store(true, Ordering::SeqCst);
-    }
-
-    fn requested(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
-    }
-}
-
-/// Requests shutdown if its thread panics, so that the process ends with an
-/// error rather than run on without one of its inputs.
-struct StopOnPanic(Shutdown);
-
-impl Drop for StopOnPanic {
-    fn drop(&mut self) {
-        if thread::panicking() {
-            self.0.request();
-        }
-    }
-}
-
-/// Logs why datagrams could not be decoded: once a minute at most, so that a
-/// flood of them does not fill the log.
-#[derive(Default)]
-struct Undecoded {
-    logged: Option<Instant>,
-    unlogged: u64,
-}
-
-impl Undecoded {
-    const LOG_INTERVAL: Duration = Duration::from_secs(60);
-
-    fn log(&mut self, input: &str, from: SocketAddr, error: &ReadError) {
-        if self
-            .logged
-            .is_some_and(|logged| logged.elapsed() < Self::LOG_INTERVAL)
-        {
-            self.unlogged += 1;
-            return;
-        }
-        self.log_rest(input);
-        warn!("Failed to decode a datagram from {from} ({input}): {error}");
-        self.logged = Some(Instant::now());
-    }
-
-    fn log_rest(&mut self, input: &str) {
-        if self.unlogged > 0 {
-            warn!(
-                "Failed to decode {} more datagrams ({input})",
-                self.unlogged
-            );
-            self.unlogged = 0;
-        }
-    }
-}
-
-/// One input's datagrams.
-pub struct Feed {
-    /// The capture file or the socket's address, for the log.
-    name: String,
-    family: ProtocolFamily,
-    per_port: bool,
-    source: Box<dyn Source + Send>,
-    /// A capture file cannot be read past an error; a socket can.
-    ends_on_error: bool,
-    undecoded: Undecoded,
-}
-
-impl Feed {
-    pub fn open(input: &Input, recv_buffer: usize) -> Result<Self> {
-        let (name, source, ends_on_error): (_, Box<dyn Source + Send>, _) = match &input.source {
-            InputSource::Pcap(path) => {
-                let source = PcapSource::open(path)
-                    .with_context(|| format!("Failed to open pcap file {}", path.display()))?;
-                (path.display().to_string(), Box::new(source), true)
-            }
-            InputSource::Listen(addr) => {
-                let source = UdpSource::bind(addr)
-                    .with_context(|| format!("Failed to bind to {addr}"))?
-                    .with_read_timeout(Some(CHUNK_FLUSH_TIMEOUT))
-                    .and_then(|source| source.with_recv_buffer_size(recv_buffer))
-                    .with_context(|| format!("Failed to set up the socket on {addr}"))?;
-                let name = source.socket().local_addr()?.to_string();
-                let reported = source.recv_buffer_size()?;
-                // Linux reports twice what it grants: the other half is for
-                // its own bookkeeping (socket(7)).
-                let granted = if cfg!(target_os = "linux") {
-                    reported / 2
-                } else {
-                    reported
-                };
-                if granted < recv_buffer {
-                    warn!(
-                        "Receive buffer limited to {granted} bytes by the system; raise its limit (net.core.rmem_max on Linux) to get {recv_buffer}"
-                    );
-                }
-                info!(
-                    "Listening for {} data on {name} (receive buffer {granted} bytes)",
-                    input.family.name(),
-                );
-                (name, Box::new(source), false)
-            }
-        };
-        Ok(Self {
-            name,
-            family: input.family,
-            per_port: input.per_port,
-            source,
-            ends_on_error,
-            undecoded: Undecoded::default(),
-        })
-    }
-}
-
-/// What every ingest thread decodes with.
+/// How every ingest thread decodes.
 #[derive(Clone)]
 pub struct Decoding {
     pub format: OutputFormat,
+    /// Nothing is written, so there is no use in serializing packets.
+    pub discard: bool,
     pub registry: Registry,
     pub template_timeout: Duration,
     pub extra_fields: ExtraFields,
 }
 
-/// Why ingest stopped before the end of its input.
-enum Stopped {
-    /// A thread the ingest threads feed is gone.
-    Downstream,
-    /// The rest of the input cannot be read.
-    Unreadable(io::Error),
-}
-
-impl From<EncoderGone> for Stopped {
-    fn from(_: EncoderGone) -> Self {
-        Self::Downstream
-    }
-}
-
-impl From<DetectionGone> for Stopped {
-    fn from(_: DetectionGone) -> Self {
-        Self::Downstream
-    }
-}
-
-/// One ingest thread: its input, and where what it decodes goes.
+/// One ingest thread, and where what it decodes goes.
 pub struct Ingest {
-    pub feed: Feed,
     pub decoding: Decoding,
-    pub metrics: Arc<Metrics>,
     pub output: Producer,
+    /// A probe fails when detection is gone: no alert would be raised from
+    /// then on, so the inputs are ended.
     pub probe: Option<Probe>,
+    pub metrics: Arc<Metrics>,
     pub shutdown: Shutdown,
 }
 
 impl Ingest {
     /// The thread returns the error, already logged, that kept it from
-    /// reading its input to the end.
-    pub fn spawn(self, index: usize) -> io::Result<thread::JoinHandle<io::Result<()>>> {
+    /// reading `feed` to the end.
+    pub fn spawn(
+        mut self,
+        index: usize,
+        mut feed: Feed,
+    ) -> io::Result<thread::JoinHandle<io::Result<()>>> {
         thread::Builder::new()
             .name(format!("ingest-{index}"))
-            .spawn(move || self.run())
+            .spawn(move || {
+                let _stop = StopOnPanic(self.shutdown.clone());
+                let read = self.run(&mut feed);
+                self.output.send();
+                feed.log_rest();
+                if let Err(e) = &read {
+                    error!("Failed to read the rest of {}: {e}", feed.name);
+                }
+                read
+            })
     }
 
-    fn run(mut self) -> io::Result<()> {
-        let _stop = StopOnPanic(self.shutdown.clone());
-        let per_port = self.feed.per_port;
-        let result = match self.feed.family {
+    fn run(&mut self, feed: &mut Feed) -> io::Result<()> {
+        let per_port = feed.input.per_port;
+        match feed.input.family {
             ProtocolFamily::Netflow => {
                 let mut processor = NetflowProcessor::new(self.decoding.registry.clone())
                     .with_template_ttl(self.decoding.template_timeout)
                     .with_extra_fields(self.decoding.extra_fields.clone())
                     .with_per_port(per_port);
-                self.collect(&mut processor)
+                self.read(feed, &mut processor)
             }
             ProtocolFamily::Sflow => {
-                self.collect(&mut SflowProcessor::default().with_per_port(per_port))
-            }
-        };
-
-        let name = &self.feed.name;
-        self.feed.undecoded.log_rest(name);
-        let skipped = self.feed.source.skipped();
-        if skipped > 0 {
-            warn!(
-                "Skipped {skipped} packets of {name}: their link type or pcapng block type is not supported"
-            );
-        }
-        match result {
-            Ok(()) => Ok(()),
-            // Without the encoder nothing more is written, and without
-            // detection no alert is raised; stop the other sources too.
-            Err(Stopped::Downstream) => {
-                self.shutdown.request();
-                Ok(())
-            }
-            Err(Stopped::Unreadable(e)) => {
-                error!("Failed to read the rest of {name}: {e}");
-                Err(e)
+                let mut processor = SflowProcessor::default().with_per_port(per_port);
+                self.read(feed, &mut processor)
             }
         }
     }
 
-    fn collect<P: Processor>(&mut self, processor: &mut P) -> Result<(), Stopped>
+    fn read<P: Processor>(&mut self, feed: &mut Feed, processor: &mut P) -> io::Result<()>
     where
         P::Packet: Serialize,
     {
-        let mut exporters =
-            ExporterMetrics::new(Arc::clone(&self.metrics), self.feed.family.name());
-        let mut failing = false;
-
+        let family = feed.input.family.name();
+        let mut exporters = ExporterMetrics::new(Arc::clone(&self.metrics), family);
         while !self.shutdown.requested() {
-            let received = self.feed.source.recv();
-            if failing && received.is_ok() {
-                info!("Receiving on {} recovered", self.feed.name);
-                failing = false;
-            }
-            let datagram = match received {
-                Ok(Recv::Datagram(datagram)) => Some(datagram),
-                Ok(Recv::Timeout) => None,
-                Ok(Recv::End) => break,
-                Err(e) if self.feed.ends_on_error => return Err(Stopped::Unreadable(e)),
-                Err(e) => {
-                    if !failing {
-                        error!("Failed to receive on {}: {e}", self.feed.name);
-                        failing = true;
+            match feed.recv()? {
+                Recv::Datagram(datagram) => {
+                    let decoded = self.decode(processor, &datagram);
+                    self.output.send_if_due();
+                    exporters.record(&datagram, &decoded);
+                    if let Err(error) = decoded {
+                        let from = datagram.from;
+                        feed.log_undecoded(from, &error);
                     }
-                    // Unlike a timeout, an error returns at once; without a
-                    // pause, one that lasts would keep a core busy.
-                    thread::sleep(CHUNK_FLUSH_TIMEOUT);
-                    None
                 }
-            };
-            let Some(datagram) = datagram else {
-                if let Some(probe) = &mut self.probe {
-                    probe.idle(Timestamp::now())?;
-                }
-                self.output.flush()?;
-                continue;
-            };
-            let from = canonical(datagram.from);
-            let payload = datagram.payload;
-
-            let processed = match self.decoding.format {
-                // The probe sees no raw packets: `--detect` is refused
-                // without `--format common`.
-                OutputFormat::Raw => match processor.parse(from, payload, datagram.now) {
-                    Ok(packet) => {
-                        let sequence = processor.sequence(from, &packet, datagram.now);
-                        let summary = P::summary(&packet).with_sequence(sequence);
-                        self.output.push_raw(&packet, summary.flows)?;
-                        Ok(summary)
+                Recv::Timeout => {
+                    self.output.send();
+                    if let Some(probe) = &mut self.probe
+                        && probe.idle(Timestamp::now()).is_err()
+                    {
+                        self.shutdown.request();
                     }
-                    Err(error) => {
-                        self.output.flush_if_due()?;
-                        Err(error)
-                    }
-                },
-                OutputFormat::Common => {
-                    let mut observed = Ok(());
-                    let processed = self.output.push(|flows| {
-                        let start = flows.len();
-                        let processed = processor.process(
-                            from,
-                            payload,
-                            datagram.received,
-                            datagram.now,
-                            flows,
-                        );
-                        if let Some(probe) = &mut self.probe {
-                            observed = probe.observe(datagram.received, &flows[start..]);
-                        }
-                        processed
-                    })?;
-                    observed?;
-                    processed
                 }
-            };
-
-            exporters.record(from.ip(), payload.len(), datagram.received, &processed);
-            if let Err(error) = processed {
-                self.feed.undecoded.log(&self.feed.name, from, &error);
+                Recv::End => break,
             }
         }
         Ok(())
     }
-}
 
-/// An IPv4 exporter heard on a dual-stack socket comes as an IPv4-mapped
-/// IPv6 address; it is the same exporter as when heard over IPv4.
-fn canonical(from: SocketAddr) -> SocketAddr {
-    SocketAddr::new(from.ip().to_canonical(), from.port())
+    /// Adds what a datagram holds to the output's chunk, and shows its flows
+    /// to detection.
+    fn decode<P: Processor>(
+        &mut self,
+        processor: &mut P,
+        datagram: &Datagram<'_>,
+    ) -> Result<Summary, ReadError>
+    where
+        P::Packet: Serialize,
+    {
+        let chunk = &mut self.output.chunk;
+        let decoded = match self.decoding.format {
+            OutputFormat::Raw => processor.parse(datagram).map(|(packet, summary)| {
+                if !self.decoding.discard {
+                    serde_json::to_writer(&mut chunk.lines, &packet)
+                        .expect("packet types serialize");
+                    chunk.lines.push(b'\n');
+                }
+                summary
+            }),
+            OutputFormat::Common => {
+                let start = chunk.flows.len();
+                let decoded = processor.process(datagram, &mut chunk.flows);
+                if let Some(probe) = &mut self.probe
+                    && probe
+                        .observe(datagram.received, &chunk.flows[start..])
+                        .is_err()
+                {
+                    self.shutdown.request();
+                }
+                decoded
+            }
+        };
+        if let Ok(summary) = &decoded {
+            chunk.flow_count += summary.flows;
+        }
+        decoded
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{Ipv4Addr, SocketAddr};
+    use std::time::Instant;
 
-    use rustflow_core::reader::Datagram;
+    use rustflow_core::reader::Source;
 
     use super::*;
     use crate::encoder::Serialization;
-    use crate::enrich::EnrichmentEngine;
-    use crate::pipeline::Pipeline;
-    use crate::schema::Schema;
+    use crate::enrich::Enrichment;
+    use crate::fields::Schema;
+    use crate::pipeline::{CHUNK_TIMEOUT, Pipeline};
     use crate::sink::{Output, Sink};
 
     /// A source that calls a function with the number of the receive.
@@ -351,7 +184,7 @@ mod tests {
         shutdown: &Shutdown,
         recv: impl FnMut(usize) -> io::Result<Recv<'static>> + Send + 'static,
     ) -> bool {
-        let schema = Schema::new(&[]).unwrap();
+        let schema = Schema::new(&[], &[]).unwrap();
         let sink = Sink::open(
             Output::Stdout,
             Serialization::Discard,
@@ -359,31 +192,25 @@ mod tests {
             &metrics.output,
         )
         .unwrap();
-        let enrichment = EnrichmentEngine::new(metrics.enrichment.clone());
-        let output =
-            Pipeline::spawn(sink, vec![], enrichment, metrics.output.flows.clone()).unwrap();
+        let enrichment = Enrichment::load(&[], &[], &metrics.enrichment, &shutdown.0).unwrap();
+        let output = Pipeline::spawn(sink, enrichment, metrics.output.flows.clone()).unwrap();
+        let input = "netflow://:0".parse().unwrap();
+        let feed = Feed::new(input, "fake".into(), Box::new(Fake(0, recv)));
         let ingest = Ingest {
-            feed: Feed {
-                name: "fake".into(),
-                family: ProtocolFamily::Netflow,
-                per_port: false,
-                source: Box::new(Fake(0, recv)),
-                ends_on_error: false,
-                undecoded: Undecoded::default(),
-            },
             decoding: Decoding {
                 format: OutputFormat::Common,
+                discard: true,
                 registry: Registry::iana(),
                 template_timeout: Duration::from_secs(60),
                 extra_fields: ExtraFields::default(),
             },
-            metrics: Arc::clone(metrics),
-            output: output.producer(),
+            output: output.producer(shutdown.clone()),
             probe: None,
+            metrics: Arc::clone(metrics),
             shutdown: shutdown.clone(),
         };
-        let panicked = ingest.spawn(0).unwrap().join().is_err();
-        output.drain().unwrap();
+        let panicked = ingest.spawn(0, feed).unwrap().join().is_err();
+        output.finish().unwrap();
         panicked
     }
 
@@ -434,6 +261,6 @@ mod tests {
             },
         );
         assert!(!panicked);
-        assert!(started.elapsed() >= 2 * CHUNK_FLUSH_TIMEOUT);
+        assert!(started.elapsed() >= 2 * CHUNK_TIMEOUT);
     }
 }

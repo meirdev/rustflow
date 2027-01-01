@@ -3,7 +3,7 @@ use std::io::{self, ErrorKind, Write};
 use prometheus_client::metrics::counter::Counter;
 
 use crate::encoder::Encoder;
-use crate::field::Value;
+use crate::fields::Value;
 
 /// Flows are not written one by one; this bounds how often the kernel is
 /// called.
@@ -42,18 +42,23 @@ impl Stream {
         }
     }
 
-    /// The flow is lost when this fails.
-    pub fn write(&mut self, row: &[Option<Value<'_>>]) -> io::Result<()> {
-        self.make_room()?;
-        self.encoder.encode(row, &mut self.buffer);
+    /// Writes the buffer once it is full. While that fails nothing more is
+    /// to be encoded, so that memory stays bounded.
+    pub fn make_room(&mut self) -> io::Result<()> {
+        if self.buffer.len() >= BUFFER_BYTES {
+            self.write_buffer()?;
+        }
         Ok(())
     }
 
-    /// Writes what is encoded already.
-    pub fn write_raw(&mut self, encoded: &[u8]) -> io::Result<()> {
-        self.make_room()?;
+    /// Encodes a flow: `row` holds its values, at the `index` of each column.
+    pub fn write(&mut self, row: &[Option<Value<'_>>]) {
+        self.encoder.encode(row, &mut self.buffer);
+    }
+
+    /// Takes what is encoded already.
+    pub fn write_raw(&mut self, encoded: &[u8]) {
         self.buffer.extend_from_slice(encoded);
-        Ok(())
     }
 
     pub fn flush(&mut self) -> io::Result<()> {
@@ -68,15 +73,6 @@ impl Stream {
         self.encoder.finish(&mut self.buffer);
         self.write_buffer()?;
         self.out.flush()
-    }
-
-    /// Writes the buffer once it is full. While that fails nothing more is
-    /// encoded, so memory stays bounded.
-    fn make_room(&mut self) -> io::Result<()> {
-        if self.buffer.len() >= BUFFER_BYTES {
-            self.write_buffer()?;
-        }
-        Ok(())
     }
 
     fn write_buffer(&mut self) -> io::Result<()> {

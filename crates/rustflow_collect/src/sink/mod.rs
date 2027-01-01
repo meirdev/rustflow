@@ -19,8 +19,7 @@ use tree::Tree;
 pub use tree::{LEVEL_3_MINUTES, Layout, MAX_PARTITION_LEVEL, Partitioning, TreeConfig};
 
 use crate::encoder::Serialization;
-use crate::field::Value;
-use crate::schema::Schema;
+use crate::fields::Schema;
 
 /// Where the output goes, as the arguments say.
 #[derive(Clone, Debug)]
@@ -51,7 +50,7 @@ impl Encoding {
 /// errors are counted and logged here, and returned only when no write can
 /// succeed any more.
 pub struct Sink {
-    serialization: Serialization,
+    schema: Schema,
     stdout: bool,
     target: Target,
     errors: SinkErrors,
@@ -88,7 +87,7 @@ impl Sink {
         }
         let encoding = Encoding {
             serialization,
-            schema,
+            schema: schema.clone(),
             bytes: metrics.bytes.clone(),
         };
         let target = match output {
@@ -104,28 +103,25 @@ impl Sink {
             }
         };
         Ok(Self {
-            serialization,
+            schema,
             stdout,
             target,
             errors: SinkErrors::new(metrics),
         })
     }
 
-    pub fn serialization(&self) -> Serialization {
-        self.serialization
+    pub fn schema(&self) -> &Schema {
+        &self.schema
     }
 
-    /// Writes a flow: `row` holds its values, at the `index` of each column.
-    pub fn write(&mut self, row: &[Option<Value<'_>>]) -> io::Result<()> {
-        let stream = self.target.stream();
-        let written = stream.and_then(|stream| stream.write(row));
-        self.observe(written)
-    }
-
-    /// Writes packets already serialized as JSON lines.
-    pub fn write_raw(&mut self, lines: &[u8]) -> io::Result<()> {
-        let stream = self.target.stream();
-        let written = stream.and_then(|stream| stream.write_raw(lines));
+    /// Writes what `encode` gives the stream. When the stream cannot take
+    /// more, `encode` is not called and its flows are lost.
+    pub fn write(&mut self, encode: impl FnOnce(&mut Stream)) -> io::Result<()> {
+        let written = self.target.stream().and_then(|stream| {
+            stream.make_room()?;
+            encode(stream);
+            Ok(())
+        });
         self.observe(written)
     }
 

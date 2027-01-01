@@ -4,16 +4,15 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::{io, thread};
 
-use detect::DetectMetrics;
-use jiff::Timestamp;
+pub use detect::DetectMetrics;
 use log::info;
 use prometheus_client::encoding::{EncodeLabelSet, text};
 use prometheus_client::metrics::counter::Counter;
 use prometheus_client::metrics::family::Family;
 use prometheus_client::metrics::gauge::Gauge;
-use prometheus_client::registry::Registry;
+use prometheus_client::registry::{Metric, Registry};
 use rustc_hash::FxHashMap;
-use rustflow_core::reader::{ReadError, Sequence, Summary};
+use rustflow_core::reader::{Datagram, ReadError, Sequence, Summary};
 use tiny_http::{Response, Server};
 
 use crate::enrich::TableMetrics;
@@ -22,100 +21,97 @@ use crate::sink::OutputMetrics;
 const CONTENT_TYPE: &str = "application/openmetrics-text; version=1.0.0; charset=utf-8";
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
-pub struct SourceLabel {
-    pub source_ip: String,
+struct SourceLabel {
+    source_ip: String,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
-pub struct TypeSourceLabel {
-    pub r#type: &'static str,
-    pub source_ip: String,
+struct TypeSourceLabel {
+    r#type: &'static str,
+    source_ip: String,
+}
+
+/// A metric that starts at zero, registered as `name`. The encoder appends
+/// `_total` to the name of a counter.
+pub fn register<M: Metric + Clone + Default>(registry: &mut Registry, name: &str, help: &str) -> M {
+    let metric = M::default();
+    registry.register(name, help, metric.clone());
+    metric
 }
 
 /// What the ingest threads count per exporter. The `type` label is the
 /// protocol family for the datagrams and the time of the last one, and the
 /// protocol version for the rest.
-#[derive(Clone, Default)]
-pub struct InputMetrics {
-    pub packets_received: Family<TypeSourceLabel, Counter>,
-    pub bytes_received: Family<SourceLabel, Counter>,
-    pub flows_processed: Family<TypeSourceLabel, Counter>,
-    pub parse_errors: Family<TypeSourceLabel, Counter>,
-    pub undecoded_sets: Family<TypeSourceLabel, Counter>,
-    pub undecoded_samples: Family<TypeSourceLabel, Counter>,
+struct InputMetrics {
+    packets_received: Family<TypeSourceLabel, Counter>,
+    bytes_received: Family<SourceLabel, Counter>,
+    flows_processed: Family<TypeSourceLabel, Counter>,
+    parse_errors: Family<TypeSourceLabel, Counter>,
+    undecoded_sets: Family<TypeSourceLabel, Counter>,
+    undecoded_samples: Family<TypeSourceLabel, Counter>,
     /// In what the version's sequence numbers count: flows for NetFlow v5,
     /// data records for IPFIX, datagrams for NetFlow v9 and sFlow.
-    pub sequence_missing: Family<TypeSourceLabel, Counter>,
+    sequence_missing: Family<TypeSourceLabel, Counter>,
     /// In the same unit.
-    pub sequence_recovered: Family<TypeSourceLabel, Counter>,
-    pub sequence_restarts: Family<TypeSourceLabel, Counter>,
-    pub unknown_version: Family<SourceLabel, Counter>,
-    pub exporter_last_seen: Family<TypeSourceLabel, Gauge>,
+    sequence_recovered: Family<TypeSourceLabel, Counter>,
+    sequence_restarts: Family<TypeSourceLabel, Counter>,
+    unknown_version: Family<SourceLabel, Counter>,
+    exporter_last_seen: Family<TypeSourceLabel, Gauge>,
 }
 
 impl InputMetrics {
-    pub fn register(&self, registry: &mut Registry) {
-        registry.register(
-            "packets_received",
-            "Total UDP packets received",
-            self.packets_received.clone(),
-        );
-        registry.register(
-            "bytes_received",
-            "Total bytes received",
-            self.bytes_received.clone(),
-        );
-        registry.register(
-            "flows_processed",
-            "Total flows successfully parsed",
-            self.flows_processed.clone(),
-        );
-        registry.register(
-            "parse_errors",
-            "Total parse errors",
-            self.parse_errors.clone(),
-        );
-        registry.register(
-            "undecoded_sets",
-            "Total data sets dropped because their template is not known or does not match them",
-            self.undecoded_sets.clone(),
-        );
-        registry.register(
-            "undecoded_samples",
-            "Total sFlow samples dropped because their data does not follow their format",
-            self.undecoded_samples.clone(),
-        );
-        registry.register(
-            "sequence_missing",
-            "Total flows, records or datagrams that sequence numbers skipped over",
-            self.sequence_missing.clone(),
-        );
-        registry.register(
-            "sequence_recovered",
-            "Total flows, records or datagrams missing at first and received late",
-            self.sequence_recovered.clone(),
-        );
-        registry.register(
-            "sequence_restarts",
-            "Total times an exporter's sequence numbers started over",
-            self.sequence_restarts.clone(),
-        );
-        registry.register(
-            "unknown_version",
-            "Unknown protocol versions encountered",
-            self.unknown_version.clone(),
-        );
-        registry.register(
-            "exporter_last_seen_timestamp_seconds",
-            "Unix time of the last datagram from the exporter",
-            self.exporter_last_seen.clone(),
-        );
+    fn new(registry: &mut Registry) -> Self {
+        Self {
+            packets_received: register(registry, "packets_received", "Total UDP packets received"),
+            bytes_received: register(registry, "bytes_received", "Total bytes received"),
+            flows_processed: register(
+                registry,
+                "flows_processed",
+                "Total flows successfully parsed",
+            ),
+            parse_errors: register(registry, "parse_errors", "Total parse errors"),
+            undecoded_sets: register(
+                registry,
+                "undecoded_sets",
+                "Total data sets dropped because their template is not known or does not match them",
+            ),
+            undecoded_samples: register(
+                registry,
+                "undecoded_samples",
+                "Total sFlow samples dropped because their data does not follow their format",
+            ),
+            sequence_missing: register(
+                registry,
+                "sequence_missing",
+                "Total flows, records or datagrams that sequence numbers skipped over",
+            ),
+            sequence_recovered: register(
+                registry,
+                "sequence_recovered",
+                "Total flows, records or datagrams missing at first and received late",
+            ),
+            sequence_restarts: register(
+                registry,
+                "sequence_restarts",
+                "Total times an exporter's sequence numbers started over",
+            ),
+            unknown_version: register(
+                registry,
+                "unknown_version",
+                "Unknown protocol versions encountered",
+            ),
+            exporter_last_seen: register(
+                registry,
+                "exporter_last_seen_timestamp_seconds",
+                "Unix time of the last datagram from the exporter",
+            ),
+        }
     }
 }
 
 pub struct Metrics {
-    pub registry: Registry,
-    pub input: InputMetrics,
+    registry: Registry,
+    input: InputMetrics,
     pub enrichment: TableMetrics,
     pub output: OutputMetrics,
     pub detect: DetectMetrics,
@@ -124,33 +120,20 @@ pub struct Metrics {
 impl Default for Metrics {
     fn default() -> Self {
         let mut registry = Registry::default();
-
-        let input = InputMetrics::default();
-        input.register(&mut registry);
-
-        let enrichment = TableMetrics::default();
-        enrichment.register(&mut registry);
-
-        let output = OutputMetrics::default();
-        output.register(&mut registry);
-
-        let detect = DetectMetrics::default();
-        detect.register(&mut registry);
-
         Self {
+            input: InputMetrics::new(&mut registry),
+            enrichment: TableMetrics::new(&mut registry),
+            output: OutputMetrics::new(&mut registry),
+            detect: DetectMetrics::new(&mut registry),
             registry,
-            input,
-            enrichment,
-            output,
-            detect,
         }
     }
 }
 
 impl Metrics {
-    pub fn encode(&self) -> String {
+    fn encode(&self) -> String {
         let mut buffer = String::new();
-        text::encode(&mut buffer, &self.registry).unwrap();
+        text::encode(&mut buffer, &self.registry).expect("writing to a String cannot fail");
         buffer
     }
 }
@@ -193,14 +176,9 @@ impl ExporterMetrics {
 
     /// Counts a datagram after what came of it, so that whoever sees the
     /// datagram counted finds its flows and errors counted too.
-    pub fn record(
-        &mut self,
-        src: IpAddr,
-        bytes: usize,
-        received: Timestamp,
-        processed: &Result<Summary, ReadError>,
-    ) {
-        match processed {
+    pub fn record(&mut self, datagram: &Datagram<'_>, decoded: &Result<Summary, ReadError>) {
+        let src = datagram.from.ip();
+        match decoded {
             Ok(summary) => self.version(src, summary.flow_type.name()).record(summary),
             Err(ReadError::Parse { flow_type, .. }) => {
                 self.version(src, flow_type.name()).parse_errors.inc();
@@ -210,8 +188,8 @@ impl ExporterMetrics {
             }
         }
         let source = self.source(src);
-        source.bytes_received.inc_by(bytes as u64);
-        source.last_seen.set(received.as_second());
+        source.bytes_received.inc_by(datagram.payload.len() as u64);
+        source.last_seen.set(datagram.received.as_second());
         source.packets_received.inc();
     }
 
@@ -275,12 +253,9 @@ impl VersionCounters {
     }
 }
 
-/// Binds right away, so a taken port fails at startup.
-pub fn start_metrics_server(
-    metrics: Arc<Metrics>,
-    host: IpAddr,
-    port: u16,
-) -> io::Result<thread::JoinHandle<()>> {
+/// Serves `/metrics` until the process exits. Binds right away, so a taken
+/// port fails at startup.
+pub fn start_metrics_server(metrics: Arc<Metrics>, host: IpAddr, port: u16) -> io::Result<()> {
     let addr = SocketAddr::new(host, port);
     let server = Server::http(addr).map_err(io::Error::other)?;
 
@@ -307,5 +282,6 @@ pub fn start_metrics_server(
 
                 let _ = request.respond(response);
             }
-        })
+        })?;
+    Ok(())
 }

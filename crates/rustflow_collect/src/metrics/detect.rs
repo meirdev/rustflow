@@ -19,8 +19,10 @@ pub struct DetectMetrics {
 }
 
 impl DetectMetrics {
-    pub fn register(&self, registry: &mut Registry) {
-        registry.register_collector(Box::new(self.clone()));
+    pub fn new(registry: &mut Registry) -> Self {
+        let metrics = Self::default();
+        registry.register_collector(Box::new(metrics.clone()));
+        metrics
     }
 
     /// Detection has started; there are no metrics of it before.

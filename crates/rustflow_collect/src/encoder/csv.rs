@@ -1,6 +1,5 @@
 use super::Encoder;
-use crate::field::Value;
-use crate::schema::Schema;
+use crate::fields::{Schema, Value};
 
 /// Comma-separated values with a header row: the flow's fields followed by
 /// the fields added to it.

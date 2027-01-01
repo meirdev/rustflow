@@ -6,15 +6,14 @@ mod ndjson;
 mod parquet;
 mod protobuf;
 
-pub use arrow::ArrowIpc;
-pub use discard::Discard;
-pub use ndjson::Ndjson;
-pub use protobuf::Protobuf;
+use arrow::ArrowIpc;
+use discard::Discard;
+use ndjson::Ndjson;
+use protobuf::Protobuf;
 
-pub use self::csv::Csv;
-pub use self::parquet::Parquet;
-use crate::field::Value;
-use crate::schema::Schema;
+use self::csv::Csv;
+use self::parquet::Parquet;
+use crate::fields::{Schema, Value};
 
 // The variants' comments are their descriptions in `--help`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum, strum::Display)]

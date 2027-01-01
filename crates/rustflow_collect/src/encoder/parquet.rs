@@ -8,8 +8,7 @@ use parquet::schema::types::ColumnPath;
 
 use super::columns::{BATCH_ROWS, Columns};
 use super::{Encoder, IN_MEMORY, move_written};
-use crate::field::Value;
-use crate::schema::Schema;
+use crate::fields::{Schema, Value};
 
 /// Nearly every value is unique here, so a dictionary only costs time and
 /// delta encoding compresses far better.

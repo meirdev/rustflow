@@ -4,10 +4,9 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use jiff::Timestamp;
 use log::{error, info};
@@ -18,21 +17,6 @@ use crate::sink::OutputMetrics;
 
 /// Commands running at once; the rest wait in order.
 const MAX_RUNNING: usize = 8;
-
-/// How long the last commands may take before the log says they are what
-/// the collector is waiting for.
-const QUIET: Duration = Duration::from_secs(1);
-
-/// The option a command was given on; names it in messages.
-#[derive(Clone, Copy, Debug, strum::Display)]
-pub enum Hook {
-    /// Runs for every completed file.
-    #[strum(serialize = "-x")]
-    Exec,
-    /// Runs for every file expiry removed.
-    #[strum(serialize = "--expire-exec")]
-    ExpireExec,
-}
 
 /// A completed file: what the `-x` command is told about.
 pub struct Job {
@@ -47,47 +31,43 @@ pub struct FileHook {
     tx: Sender<Job>,
     runner: Arc<Runner>,
     workers: Vec<JoinHandle<()>>,
-    /// Closes when the last worker stops; nothing is ever sent.
-    stopped: Receiver<()>,
 }
 
 impl FileHook {
+    /// `option` is the one that gave the command, and names it in messages.
     /// `command` is split on whitespace. `%f` is the file, `%p` its path
     /// relative to `root`, `%t` the window start as in the file name, `%u`
     /// the same as Unix time, `%%` a percent sign. Without a placeholder
     /// the file is appended.
     pub fn spawn(
-        hook: Hook,
+        option: &'static str,
         command: &str,
         root: &Path,
         metrics: &OutputMetrics,
     ) -> io::Result<Self> {
         let words: Vec<String> = command.split_whitespace().map(String::from).collect();
-        check(hook, &words)?;
+        check(option, &words)?;
         let (tx, rx) = mpsc::channel();
         let runner = Arc::new(Runner {
-            hook,
+            option,
             words,
             root: root.to_path_buf(),
             metrics: metrics.clone(),
             queue: Mutex::new(rx),
             unfinished: AtomicUsize::new(0),
         });
-        let (running, stopped) = mpsc::channel();
         let workers = (0..MAX_RUNNING)
             .map(|_| {
-                let (runner, running) = (Arc::clone(&runner), running.clone());
-                thread::Builder::new().name("exec".into()).spawn(move || {
-                    runner.work();
-                    drop(running);
-                })
+                let runner = Arc::clone(&runner);
+                thread::Builder::new()
+                    .name("exec".into())
+                    .spawn(move || runner.work())
             })
             .collect::<io::Result<_>>()?;
         Ok(Self {
             tx,
             runner,
             workers,
-            stopped,
         })
     }
 
@@ -101,11 +81,11 @@ impl FileHook {
     /// they take: an upload may be slow for a good reason.
     pub fn finish(self) {
         drop(self.tx);
-        if self.stopped.recv_timeout(QUIET) == Err(RecvTimeoutError::Timeout) {
+        let left = self.runner.unfinished.load(Ordering::Relaxed);
+        if left > 0 {
             info!(
-                "Waiting for {} commands to finish, {} left; a second interrupt exits without them",
-                self.runner.hook,
-                self.runner.unfinished.load(Ordering::Relaxed)
+                "Waiting for {} commands to finish, {left} left; a second interrupt exits without them",
+                self.runner.option
             );
         }
         for worker in self.workers {
@@ -115,27 +95,27 @@ impl FileHook {
 }
 
 /// Refuses what could not run for any file.
-fn check(hook: Hook, words: &[String]) -> io::Result<()> {
+fn check(option: &str, words: &[String]) -> io::Result<()> {
     let Some(program) = words.first() else {
-        return Err(io::Error::other(format!("{hook} command is empty")));
+        return Err(io::Error::other(format!("{option} command is empty")));
     };
     for word in words {
-        check_placeholders(hook, word)?;
+        check_placeholders(option, word)?;
     }
     if !program.contains('%') && !is_runnable(program) {
         return Err(io::Error::other(format!(
-            "{hook} command {program} was not found, or is not executable"
+            "{option} command {program} was not found, or is not executable"
         )));
     }
     Ok(())
 }
 
-fn check_placeholders(hook: Hook, word: &str) -> io::Result<()> {
+fn check_placeholders(option: &str, word: &str) -> io::Result<()> {
     let mut chars = word.chars();
     while let Some(c) = chars.next() {
         if c == '%' && !matches!(chars.next(), Some('f' | 'p' | 't' | 'u' | '%')) {
             return Err(io::Error::other(format!(
-                "{hook}: unknown placeholder in '{word}', use %f, %p, %t, %u or %%"
+                "{option}: unknown placeholder in '{word}', use %f, %p, %t, %u or %%"
             )));
         }
     }
@@ -144,7 +124,7 @@ fn check_placeholders(hook: Hook, word: &str) -> io::Result<()> {
 
 /// What the workers share.
 struct Runner {
-    hook: Hook,
+    option: &'static str,
     words: Vec<String>,
     root: PathBuf,
     metrics: OutputMetrics,
@@ -181,14 +161,14 @@ impl Runner {
         let result = command.status();
         self.metrics.hook_running.dec();
 
-        let (hook, path) = (self.hook, job.path.display());
+        let (option, path) = (self.option, job.path.display());
         match result {
             Ok(status) if status.success() => {
                 self.metrics.hook_completed.inc();
                 return;
             }
-            Ok(status) => error!("{hook} failed for {path}: {status}"),
-            Err(e) => error!("{hook} {} could not run for {path}: {e}", args[0]),
+            Ok(status) => error!("{option} failed for {path}: {status}"),
+            Err(e) => error!("{option} {} could not run for {path}: {e}", args[0]),
         }
         self.metrics.hook_errors.inc();
     }
@@ -265,10 +245,9 @@ mod tests {
 
     #[test]
     fn unknown_placeholders_are_rejected() {
-        assert!(check_placeholders(Hook::Exec, "%p").is_ok());
-        assert!(check_placeholders(Hook::Exec, "%%").is_ok());
-        assert!(check_placeholders(Hook::Exec, "%x").is_err());
-        assert!(check_placeholders(Hook::Exec, "50%").is_err());
-        assert_eq!(Hook::ExpireExec.to_string(), "--expire-exec");
+        assert!(check_placeholders("-x", "%p").is_ok());
+        assert!(check_placeholders("-x", "%%").is_ok());
+        assert!(check_placeholders("-x", "%x").is_err());
+        assert!(check_placeholders("-x", "50%").is_err());
     }
 }

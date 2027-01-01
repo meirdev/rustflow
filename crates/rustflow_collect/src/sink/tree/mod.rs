@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::time::Duration;
 
 use expire::{Expirer, Expiry};
-use hook::{FileHook, Hook, Job};
+use hook::{FileHook, Job};
 use jiff::Timestamp;
 pub use layout::{LEVEL_3_MINUTES, Layout, MAX_PARTITION_LEVEL, Partitioning};
 
@@ -91,15 +91,15 @@ impl Tree {
         now: Timestamp,
     ) -> io::Result<Self> {
         let layout = config.layout;
-        let hook = |hook, command: Option<String>| {
+        let hook = |option, command: Option<String>| {
             command
-                .map(|command| FileHook::spawn(hook, &command, &layout.root, metrics))
+                .map(|command| FileHook::spawn(option, &command, &layout.root, metrics))
                 .transpose()
         };
         // Before the first file, so that a command that cannot run leaves
         // none.
-        let exec = hook(Hook::Exec, config.exec)?;
-        let expire_exec = hook(Hook::ExpireExec, config.expire_exec)?;
+        let exec = hook("-x", config.exec)?;
+        let expire_exec = hook("--expire-exec", config.expire_exec)?;
 
         let current = Current::open(&layout, &encoding, now)?;
         let expirer = config
@@ -109,8 +109,9 @@ impl Tree {
                     layout: layout.clone(),
                     max_age,
                     hook: expire_exec,
+                    metrics: metrics.clone(),
                 };
-                Expirer::spawn(expiry, metrics)
+                Expirer::spawn(expiry)
             })
             .transpose()?;
         Ok(Self {
@@ -176,7 +177,7 @@ impl Tree {
 mod tests {
     use super::*;
     use crate::encoder::Serialization;
-    use crate::schema::Schema;
+    use crate::fields::Schema;
 
     #[test]
     fn a_window_ends_when_the_clock_is_set_back_before_it() {
@@ -193,7 +194,7 @@ mod tests {
         let metrics = OutputMetrics::default();
         let encoding = Encoding {
             serialization: Serialization::Ndjson,
-            schema: Schema::new(&[]).unwrap(),
+            schema: Schema::new(&[], &[]).unwrap(),
             bytes: metrics.bytes.clone(),
         };
         let time = |seconds| Timestamp::from_second(seconds).unwrap();

@@ -1,6 +1,3 @@
-use std::net::IpAddr;
-use std::time::Instant;
-
 use super::extra::{ExtraFields, add_extra};
 use super::fields::{ExportTime, Sampling, record_flow};
 use super::options::ExporterOptions;
@@ -10,22 +7,22 @@ use super::{CommonFlow, FlowType};
 use crate::information_element::ElementId;
 use crate::ipfix::Packet;
 use crate::net::Protocol;
+use crate::reader::Datagram;
 use crate::value::Value;
 
 /// IEEE 802.3 Ethernet, as `dataLinkFrameType` names it.
 const DATA_LINK_FRAME_TYPE_ETHERNET: u64 = 0x0001;
 
-/// Adds a flow to `flows` for each data record of `packet`, with the values
-/// of `extra` from the record.
+/// Adds a flow to `flows` for each data record of `packet`, the packet of
+/// `datagram`, with the values of `extra` from the record.
 pub fn from_ipfix(
     packet: &Packet,
-    sampler_address: IpAddr,
-    time_received_ns: i64,
+    datagram: &Datagram<'_>,
     options: &mut ExporterOptions,
     extra: &ExtraFields,
-    now: Instant,
     flows: &mut Vec<CommonFlow>,
 ) {
+    let now = datagram.now;
     let header = &packet.header;
     let domain = header.observation_domain_id;
 
@@ -40,8 +37,8 @@ pub fn from_ipfix(
         observation_domain_id: Some(domain),
         ..CommonFlow::new(
             FlowType::Ipfix,
-            time_received_ns,
-            sampler_address,
+            datagram.received_ns(),
+            datagram.from.ip(),
             header.sequence_number,
         )
     };

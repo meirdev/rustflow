@@ -1,6 +1,5 @@
 use super::{Encoder, IN_MEMORY};
-use crate::field::Value;
-use crate::schema::Schema;
+use crate::fields::{Schema, Value};
 
 /// Newline-delimited JSON, one object per record, with a member for each
 /// field that has a value.

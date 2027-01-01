@@ -1,3 +1,4 @@
+use std::collections::hash_map::Entry;
 use std::hash::Hash;
 use std::time::{Duration, Instant};
 
@@ -23,7 +24,7 @@ impl<V> TimedEntry<V> {
     }
 }
 
-impl<K: Hash + Eq + Clone, V> BoundedTimedMap<K, V> {
+impl<K: Hash + Eq, V> BoundedTimedMap<K, V> {
     pub fn new(capacity: usize, ttl: Duration) -> Self {
         Self {
             map: FxHashMap::default(),
@@ -44,12 +45,7 @@ impl<K: Hash + Eq + Clone, V> BoundedTimedMap<K, V> {
         if self.capacity == 0 {
             return None;
         }
-        if self.map.len() >= self.capacity && !self.map.contains_key(&key) {
-            self.purge_expired_at(now);
-            if self.map.len() >= self.capacity {
-                self.evict_oldest();
-            }
-        }
+        self.make_room_for(&key, now);
 
         let entry = TimedEntry {
             value,
@@ -71,16 +67,40 @@ impl<K: Hash + Eq + Clone, V> BoundedTimedMap<K, V> {
         now: Instant,
         default: impl FnOnce() -> V,
     ) -> Option<&mut V> {
-        if self.get_at(&key, now).is_none() {
-            self.insert_at(key.clone(), default(), now);
+        if self.capacity == 0 {
+            return None;
         }
-        let entry = self.map.get_mut(&key)?;
+        self.make_room_for(&key, now);
+
+        let ttl = self.ttl;
+        let entry = match self.map.entry(key) {
+            Entry::Occupied(entry) => {
+                let entry = entry.into_mut();
+                if !entry.is_live(now, ttl) {
+                    entry.value = default();
+                }
+                entry
+            }
+            Entry::Vacant(entry) => entry.insert(TimedEntry {
+                value: default(),
+                refreshed_at: now,
+            }),
+        };
         entry.refreshed_at = now;
         Some(&mut entry.value)
     }
 
     pub fn remove(&mut self, key: &K) -> Option<V> {
         self.map.remove(key).map(|entry| entry.value)
+    }
+
+    fn make_room_for(&mut self, key: &K, now: Instant) {
+        if self.map.len() >= self.capacity && !self.map.contains_key(key) {
+            self.purge_expired_at(now);
+            if self.map.len() >= self.capacity {
+                self.evict_oldest();
+            }
+        }
     }
 
     fn purge_expired_at(&mut self, now: Instant) {
@@ -201,6 +221,43 @@ mod tests {
         let t0 = Instant::now();
         let mut map = BoundedTimedMap::new(0, TTL);
         assert_eq!(map.insert_at(1, "a", t0), None);
+        assert_eq!(map.get_or_insert_with_at(1, t0, || "a"), None);
         assert!(map.map.is_empty());
+    }
+
+    #[test]
+    fn get_or_insert_keeps_a_live_value_and_refreshes_it() {
+        let t0 = Instant::now();
+        let mut map = BoundedTimedMap::new(4, TTL);
+        assert_eq!(map.get_or_insert_with_at(1, t0, || "a"), Some(&mut "a"));
+
+        let later = t0 + Duration::from_secs(30);
+        assert_eq!(map.get_or_insert_with_at(1, later, || "b"), Some(&mut "a"));
+        assert_eq!(map.get_at(&1, t0 + Duration::from_secs(80)), Some(&"a"));
+    }
+
+    #[test]
+    fn get_or_insert_replaces_an_expired_value() {
+        let t0 = Instant::now();
+        let mut map = BoundedTimedMap::new(4, TTL);
+        map.insert_at(1, "a", t0);
+
+        let now = t0 + TTL;
+        assert_eq!(map.get_or_insert_with_at(1, now, || "b"), Some(&mut "b"));
+        assert_eq!(map.get_at(&1, now), Some(&"b"));
+    }
+
+    #[test]
+    fn get_or_insert_makes_room_in_a_full_map() {
+        let t0 = Instant::now();
+        let mut map = BoundedTimedMap::new(2, TTL);
+        map.insert_at(1, "a", t0);
+        map.insert_at(2, "b", t0 + Duration::from_secs(10));
+
+        let now = t0 + Duration::from_secs(20);
+        assert_eq!(map.get_or_insert_with_at(3, now, || "c"), Some(&mut "c"));
+        assert_eq!(map.map.len(), 2);
+        assert_eq!(map.get_at(&1, now), None);
+        assert_eq!(map.get_at(&2, now), Some(&"b"));
     }
 }

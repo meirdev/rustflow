@@ -4,12 +4,14 @@ use super::fields::ExportTime;
 use super::{CommonFlow, FlowType};
 use crate::net::{ETHER_TYPE_IPV4, IP_PROTOCOL_ICMP};
 use crate::netflow_v5::{FlowRecord, Header, Packet};
+use crate::reader::Datagram;
 
+/// A flow for each record of `packet`, the packet of `datagram`.
 pub fn from_netflow_v5(
     packet: &Packet,
-    sampler_address: IpAddr,
-    time_received_ns: i64,
-) -> impl Iterator<Item = CommonFlow> + '_ {
+    datagram: &Datagram<'_>,
+) -> impl Iterator<Item = CommonFlow> {
+    let (sampler_address, time_received_ns) = (datagram.from.ip(), datagram.received_ns());
     let header = &packet.header;
     let export = ExportTime::new(header.unix_time(), Some(header.sys_uptime));
     packet

@@ -1,6 +1,6 @@
 //! `--expire`: removes rotated files older than a given age.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -26,38 +26,28 @@ pub struct Expiry {
     pub max_age: Duration,
     /// Told about every complete file removed, after the fact.
     pub hook: Option<FileHook>,
-}
-
-#[derive(Debug, Default)]
-pub struct Outcome {
-    pub removed: u64,
-    pub failures: u64,
-    /// The first removal that failed.
-    pub first_failure: Option<(PathBuf, io::Error)>,
+    pub metrics: OutputMetrics,
 }
 
 impl Expiry {
     /// Removes every file whose window ended before `now - max_age`.
-    pub fn run(&self, now: Timestamp) -> Outcome {
-        let mut outcome = Outcome::default();
+    fn sweep(&self, now: Timestamp) {
         let expired = now.as_second() - self.max_age.as_secs() as i64;
         let old = self.layout.ended_before(expired);
+        let mut removed = 0;
+        let mut failed = Vec::new();
         for entry in old.files {
-            match remove_file(&entry.path) {
-                Ok(()) => {
-                    outcome.removed += 1;
-                    // A temporary file was never anyone's to know about.
-                    if let (Some(hook), false) = (&self.hook, entry.temporary) {
-                        hook.run(Job {
-                            path: entry.path,
-                            window: entry.window,
-                        });
-                    }
-                }
-                Err(error) => {
-                    outcome.failures += 1;
-                    outcome.first_failure.get_or_insert((entry.path, error));
-                }
+            if let Err(error) = remove_file(&entry.path) {
+                failed.push((entry.path, error));
+                continue;
+            }
+            removed += 1;
+            // A temporary file was never anyone's to know about.
+            if let (Some(hook), false) = (&self.hook, entry.temporary) {
+                hook.run(Job {
+                    path: entry.path,
+                    window: entry.window,
+                });
             }
         }
         // Deepest first, so a directory emptied here can go in turn.
@@ -65,13 +55,19 @@ impl Expiry {
         for dir in old.dirs {
             let _ = fs::remove_dir(dir);
         }
-        outcome
-    }
 
-    /// Waits for the commands still queued for removed files.
-    pub fn finish(self) {
-        if let Some(hook) = self.hook {
-            hook.finish();
+        self.metrics.expired_files.inc_by(removed);
+        self.metrics.expire_errors.inc_by(failed.len() as u64);
+        let root = self.layout.root.display();
+        if removed > 0 {
+            info!("Removed {removed} expired files under {root}");
+        }
+        if let Some((path, error)) = failed.first() {
+            error!(
+                "Could not remove {} expired files under {root}; first: {}: {error}",
+                failed.len(),
+                path.display()
+            );
         }
     }
 }
@@ -100,14 +96,12 @@ pub struct Expirer {
 }
 
 impl Expirer {
-    pub fn spawn(expiry: Expiry, metrics: &OutputMetrics) -> io::Result<Self> {
-        let every = sweep_every(expiry.max_age, expiry.layout.interval);
-        let metrics = metrics.clone();
-        let (tx, rx) = mpsc::channel();
+    pub fn spawn(expiry: Expiry) -> io::Result<Self> {
+        let (stop, stopped) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("expire".into())
-            .spawn(move || run(expiry, every, &metrics, rx))?;
-        Ok(Self { stop: tx, worker })
+            .spawn(move || run(expiry, &stopped))?;
+        Ok(Self { stop, worker })
     }
 
     /// Lets a sweep in progress complete, then stops.
@@ -117,41 +111,26 @@ impl Expirer {
     }
 }
 
-fn run(expiry: Expiry, every: Duration, metrics: &OutputMetrics, rx: Receiver<()>) {
+fn run(expiry: Expiry, stopped: &Receiver<()>) {
+    let every = sweep_every(expiry.max_age, expiry.layout.interval);
     loop {
-        let outcome = expiry.run(Timestamp::now());
-        metrics.expired_files.inc_by(outcome.removed);
-        metrics.expire_errors.inc_by(outcome.failures);
-        if outcome.removed > 0 {
-            info!(
-                "Removed {} expired files under {}",
-                outcome.removed,
-                expiry.layout.root.display()
-            );
-        }
-        if let Some((path, error)) = &outcome.first_failure {
-            error!(
-                "Could not remove {} expired files under {}; first: {}: {error}",
-                outcome.failures,
-                expiry.layout.root.display(),
-                path.display()
-            );
-        }
+        expiry.sweep(Timestamp::now());
         // Nothing is ever sent; the channel closing is the stop signal.
-        match rx.recv_timeout(every) {
-            Err(RecvTimeoutError::Timeout) => {}
-            Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+        if stopped.recv_timeout(every) != Err(RecvTimeoutError::Timeout) {
+            break;
         }
     }
-    expiry.finish();
+    if let Some(hook) = expiry.hook {
+        hook.finish();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs::File;
+    use std::path::PathBuf;
 
     use super::*;
-    use crate::sink::tree::hook::Hook;
     use crate::sink::tree::layout::tests::{plain, stamp};
 
     fn expiry(root: &Path, max_age: Duration) -> Expiry {
@@ -159,7 +138,14 @@ mod tests {
             layout: plain(root),
             max_age,
             hook: None,
+            metrics: OutputMetrics::default(),
         }
+    }
+
+    /// The files removed so far, and those that could not be.
+    fn counts(expiry: &Expiry) -> (u64, u64) {
+        let metrics = &expiry.metrics;
+        (metrics.expired_files.get(), metrics.expire_errors.get())
     }
 
     #[test]
@@ -177,7 +163,7 @@ mod tests {
             File::create(root.join(name)).unwrap();
         }
         let hook = FileHook::spawn(
-            Hook::ExpireExec,
+            "--expire-exec",
             &format!("touch {}/%t", heard.display()),
             root,
             &OutputMetrics::default(),
@@ -186,10 +172,10 @@ mod tests {
         let mut expiry = expiry(root, Duration::from_secs(86400));
         expiry.hook = Some(hook);
 
-        let outcome = expiry.run(stamp("20260820T120000Z"));
-        expiry.finish();
+        expiry.sweep(stamp("20260820T120000Z"));
+        assert_eq!(counts(&expiry), (3, 0));
+        expiry.hook.unwrap().finish();
 
-        assert_eq!((outcome.removed, outcome.failures), (3, 0));
         let mut told: Vec<_> = fs::read_dir(&heard)
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -234,10 +220,9 @@ mod tests {
         ];
 
         let expiry = expiry(root, Duration::from_secs(24 * 3600));
-        let outcome = expiry.run(stamp("20260820T123000Z"));
+        expiry.sweep(stamp("20260820T123000Z"));
 
-        assert_eq!(outcome.removed, old.len() as u64, "{outcome:?}");
-        assert_eq!(outcome.failures, 0);
+        assert_eq!(counts(&expiry), (old.len() as u64, 0));
         for path in &old {
             assert!(!path.exists(), "{}", path.display());
         }
@@ -252,8 +237,8 @@ mod tests {
         assert!(root.exists());
 
         // A second sweep finds nothing.
-        let again = expiry.run(stamp("20260820T123000Z"));
-        assert_eq!((again.removed, again.failures), (0, 0));
+        expiry.sweep(stamp("20260820T123000Z"));
+        assert_eq!(counts(&expiry), (old.len() as u64, 0));
     }
 
     #[test]
@@ -265,9 +250,9 @@ mod tests {
         File::create(&before).unwrap();
 
         let expiry = expiry(dir.path(), Duration::from_secs(3600));
-        let outcome = expiry.run(stamp("20260820T120500Z"));
+        expiry.sweep(stamp("20260820T120500Z"));
 
-        assert_eq!(outcome.removed, 1);
+        assert_eq!(counts(&expiry), (1, 0));
         assert!(at.exists());
         assert!(!before.exists());
     }
@@ -289,7 +274,7 @@ mod tests {
             Path::new("/nonexistent/rustflow-output"),
             Duration::from_secs(3600),
         );
-        let outcome = expiry.run(Timestamp::now());
-        assert_eq!((outcome.removed, outcome.failures), (0, 0));
+        expiry.sweep(Timestamp::now());
+        assert_eq!(counts(&expiry), (0, 0));
     }
 }

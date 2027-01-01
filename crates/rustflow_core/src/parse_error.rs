@@ -56,7 +56,9 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::time::Instant;
 
-    use crate::reader::{NetflowProcessor, Processor, ReadError};
+    use jiff::Timestamp;
+
+    use crate::reader::{Datagram, NetflowProcessor, Processor, ReadError};
 
     #[test]
     fn says_what_is_malformed() {
@@ -65,9 +67,13 @@ mod tests {
         // A flow set shorter than its own header.
         packet.extend([0, 0, 0, 2]);
 
-        let read_error = NetflowProcessor::default()
-            .parse((Ipv4Addr::LOCALHOST, 2055).into(), &packet, Instant::now())
-            .unwrap_err();
+        let datagram = Datagram {
+            payload: &packet,
+            from: (Ipv4Addr::LOCALHOST, 2055).into(),
+            received: Timestamp::UNIX_EPOCH,
+            now: Instant::now(),
+        };
+        let read_error = NetflowProcessor::default().parse(&datagram).unwrap_err();
         assert_eq!(
             read_error.to_string(),
             "the NETFLOW_V9 packet does not parse: invalid flow set length; \

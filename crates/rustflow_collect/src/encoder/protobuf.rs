@@ -4,8 +4,7 @@ use prost::encoding::{WireType, encode_key, encode_varint};
 use rustflow_core::common_flow::FlowType;
 
 use super::Encoder;
-use crate::field::Value;
-use crate::schema::Schema;
+use crate::fields::{Schema, Value};
 
 fn encode_number(buf: &mut Vec<u8>, number: u32, value: u64) {
     encode_key(number, WireType::Varint, buf);

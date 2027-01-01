@@ -13,7 +13,7 @@ use std::time::Instant;
 use criterion::{BatchSize, Criterion, Throughput, criterion_group, criterion_main};
 use jiff::Timestamp;
 use rustflow_core::reader::{
-    NetflowProcessor, PcapSource, Processor, Recv, SflowProcessor, Source,
+    Datagram, NetflowProcessor, PcapSource, Processor, Recv, SflowProcessor, Source,
 };
 
 struct Capture {
@@ -42,13 +42,22 @@ impl Capture {
         }
     }
 
+    fn datagram<'a>(&self, (from, payload): &'a (SocketAddr, Vec<u8>)) -> Datagram<'a> {
+        Datagram {
+            payload,
+            from: *from,
+            received: self.received,
+            now: self.now,
+        }
+    }
+
     /// Reads every datagram, which leaves the processor knowing the
     /// capture's templates.
     fn process<P: Processor>(&self, processor: &mut P) -> usize {
         let mut flows = Vec::new();
-        for (from, payload) in self.templates.iter().chain(&self.datagrams) {
+        for datagram in self.templates.iter().chain(&self.datagrams) {
             processor
-                .process(*from, payload, self.received, self.now, &mut flows)
+                .process(&self.datagram(datagram), &mut flows)
                 .expect("the datagram parses");
         }
         flows.len()
@@ -206,8 +215,8 @@ fn bench_capture<P: Processor + Default>(criterion: &mut Criterion, name: &str, 
     group.throughput(Throughput::Elements(flows as u64));
     group.bench_function("parse", |bencher| {
         bencher.iter(|| {
-            for (from, payload) in &capture.datagrams {
-                black_box(processor.parse(*from, payload, capture.now)).expect("it parses");
+            for datagram in &capture.datagrams {
+                black_box(processor.parse(&capture.datagram(datagram))).expect("it parses");
             }
         });
     });
@@ -215,9 +224,9 @@ fn bench_capture<P: Processor + Default>(criterion: &mut Criterion, name: &str, 
         bencher.iter_batched_ref(
             || Vec::with_capacity(flows),
             |out| {
-                for (from, payload) in &capture.datagrams {
+                for datagram in &capture.datagrams {
                     processor
-                        .process(*from, payload, capture.received, capture.now, out)
+                        .process(&capture.datagram(datagram), out)
                         .expect("it parses");
                 }
             },
